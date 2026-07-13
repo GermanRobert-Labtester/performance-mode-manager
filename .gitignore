@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+*.swp
+.env
+.env.local
+package-lock.json
+yarn.lock
+.vscode/
+.idea/
+*.code-workspace

@@ -1,0 +1,405 @@
+// TUI color themes — palettes mirror the GUI themes in gui-themes.css.
+//
+// Colors are stored as hex and converted to ANSI at render time. Terminals that
+// advertise truecolor get exact 24-bit output; everything else is downsampled to
+// the 256-color cube so the themes stay legible over SSH and in basic consoles.
+
+// Text attributes. These are not colors, so they survive even on a no-color
+// terminal — which is exactly why the monitor's styles lean on them for the
+// visual variance colors alone can't provide.
+export const RESET = '\x1b[0m';
+export const BOLD = '\x1b[1m';
+export const DIM = '\x1b[2m';
+export const ITALIC = '\x1b[3m';
+export const UNDERLINE = '\x1b[4m';
+
+// Text styling utilities
+const STYLE_HEADER = BOLD;
+const STYLE_SUBTLE = DIM;
+const STYLE_EMPHASIS = BOLD;
+const STYLE_CODE = ITALIC;
+const STYLE_WARNING = BOLD + '\x1b[33m'; // Bold yellow
+const STYLE_SUCCESS = BOLD + '\x1b[32m'; // Bold green
+const STYLE_DANGER = BOLD + '\x1b[31m'; // Bold red
+const STYLE_INFO = BOLD + '\x1b[36m'; // Bold cyan
+
+// Terminals lie about color support in different ways, so check the two signals
+// that are actually reliable and let NO_COLOR / FORCE_COLOR override both.
+export function detectColorSupport(env = process.env, stream = process.stdout) {
+  if (env.NO_COLOR !== undefined) return 'none';
+  if (env.FORCE_COLOR === '0') return 'none';
+  if (env.FORCE_COLOR === '3') return 'truecolor';
+  if (!stream.isTTY && env.FORCE_COLOR === undefined) return 'none';
+  if (env.COLORTERM === 'truecolor' || env.COLORTERM === '24bit') return 'truecolor';
+  if (/-256(color)?$/i.test(env.TERM ?? '')) return 'ansi256';
+  if (env.TERM === 'dumb') return 'none';
+  return 'ansi256';
+}
+
+function hexToRgb(hex) {
+  const clean = hex.replace('#', '');
+  return {
+    r: parseInt(clean.slice(0, 2), 16),
+    g: parseInt(clean.slice(2, 4), 16),
+    b: parseInt(clean.slice(4, 6), 16)
+  };
+}
+
+// Map an 8-bit channel onto the 6 levels of the xterm color cube.
+function channelToCubeIndex(value) {
+  if (value < 48) return 0;
+  if (value < 115) return 1;
+  return Math.min(5, Math.round((value - 35) / 40));
+}
+
+function rgbToAnsi256(r, g, b) {
+  // Near-grays land in the dedicated 24-step grayscale ramp, which is much
+  // finer than anything the 6x6x6 cube can express.
+  if (Math.abs(r - g) < 8 && Math.abs(g - b) < 8) {
+    if (r < 8) return 16;
+    if (r > 248) return 231;
+    return 232 + Math.round(((r - 8) / 247) * 23);
+  }
+  return 16 + 36 * channelToCubeIndex(r) + 6 * channelToCubeIndex(g) + channelToCubeIndex(b);
+}
+
+export function hexToAnsi(hex, mode) {
+  if (mode === 'none') return '';
+  const { r, g, b } = hexToRgb(hex);
+  if (mode === 'truecolor') return `\x1b[38;2;${r};${g};${b}m`;
+  return `\x1b[38;5;${rgbToAnsi256(r, g, b)}m`;
+}
+
+// Palette definitions. `dark` marks whether the theme expects a dark terminal
+// background — used to pick sensible defaults and to group them in the picker.
+const PALETTES = {
+  dark: {
+    name: 'Dark', dark: true,
+    primary: '#3b82f6', secondary: '#64748b', accent: '#f59e0b',
+    success: '#22c55e', warning: '#eab308', error: '#ef4444', info: '#06b6d4',
+    text: '#e2e8f0', muted: '#64748b'
+  },
+  light: {
+    name: 'Light', dark: false,
+    primary: '#2563eb', secondary: '#475569', accent: '#d97706',
+    success: '#16a34a', warning: '#ca8a04', error: '#dc2626', info: '#0891b2',
+    text: '#1e293b', muted: '#64748b'
+  },
+  neon: {
+    name: 'Neon', dark: true,
+    primary: '#ff00ff', secondary: '#7b2fbe', accent: '#ffe600',
+    success: '#00ffa3', warning: '#ffe600', error: '#ff2d55', info: '#00e5ff',
+    text: '#f0f0ff', muted: '#8b7fa8'
+  },
+  nord: {
+    name: 'Nord', dark: true,
+    primary: '#88c0d0', secondary: '#4c566a', accent: '#d08770',
+    success: '#a3be8c', warning: '#ebcb8b', error: '#bf616a', info: '#81a1c1',
+    text: '#eceff4', muted: '#616e88'
+  },
+  dracula: {
+    name: 'Dracula', dark: true,
+    primary: '#bd93f9', secondary: '#6272a4', accent: '#ffb86c',
+    success: '#50fa7b', warning: '#f1fa8c', error: '#ff5555', info: '#8be9fd',
+    text: '#f8f8f2', muted: '#6272a4'
+  },
+  solarized: {
+    name: 'Solarized', dark: true,
+    primary: '#268bd2', secondary: '#586e75', accent: '#cb4b16',
+    success: '#859900', warning: '#b58900', error: '#dc322f', info: '#2aa198',
+    text: '#93a1a1', muted: '#657b83'
+  },
+  cyberpunk: {
+    name: 'Cyberpunk', dark: true,
+    primary: '#00f0ff', secondary: '#6b21a8', accent: '#fcee0a',
+    success: '#00ff9f', warning: '#fcee0a', error: '#ff003c', info: '#00f0ff',
+    text: '#e0f7ff', muted: '#7a5c9e'
+  },
+  'tokyo-night': {
+    name: 'Tokyo Night', dark: true,
+    primary: '#7aa2f7', secondary: '#565f89', accent: '#ff9e64',
+    success: '#9ece6a', warning: '#e0af68', error: '#f7768e', info: '#7dcfff',
+    text: '#c0caf5', muted: '#565f89'
+  },
+  gruvbox: {
+    name: 'Gruvbox', dark: true,
+    primary: '#83a598', secondary: '#665c54', accent: '#fe8019',
+    success: '#b8bb26', warning: '#fabd2f', error: '#fb4934', info: '#8ec07c',
+    text: '#ebdbb2', muted: '#928374'
+  },
+  catppuccin: {
+    name: 'Catppuccin', dark: true,
+    primary: '#cba6f7', secondary: '#585b70', accent: '#fab387',
+    success: '#a6e3a1', warning: '#f9e2af', error: '#f38ba8', info: '#89dceb',
+    text: '#cdd6f4', muted: '#6c7086'
+  },
+  monokai: {
+    name: 'Monokai', dark: true,
+    primary: '#66d9ef', secondary: '#75715e', accent: '#fd971f',
+    success: '#a6e22e', warning: '#e6db74', error: '#f92672', info: '#66d9ef',
+    text: '#f8f8f2', muted: '#75715e'
+  },
+  'one-dark': {
+    name: 'One Dark', dark: true,
+    primary: '#61afef', secondary: '#5c6370', accent: '#d19a66',
+    success: '#98c379', warning: '#e5c07b', error: '#e06c75', info: '#56b6c2',
+    text: '#abb2bf', muted: '#5c6370'
+  },
+  'rose-pine': {
+    name: 'Rosé Pine', dark: true,
+    primary: '#c4a7e7', secondary: '#6e6a86', accent: '#ebbcba',
+    success: '#9ccfd8', warning: '#f6c177', error: '#eb6f92', info: '#31748f',
+    text: '#e0def4', muted: '#6e6a86'
+  },
+  everforest: {
+    name: 'Everforest', dark: true,
+    primary: '#a7c080', secondary: '#5c6a72', accent: '#e69875',
+    success: '#a7c080', warning: '#dbbc7f', error: '#e67e80', info: '#7fbbb3',
+    text: '#d3c6aa', muted: '#859289'
+  },
+  'ayu-mirage': {
+    name: 'Ayu Mirage', dark: true,
+    primary: '#73d0ff', secondary: '#5c6773', accent: '#ffcc66',
+    success: '#bae67e', warning: '#ffcc66', error: '#f28779', info: '#95e6cb',
+    text: '#cbccc6', muted: '#5c6773'
+  },
+  paper: {
+    name: 'Paper', dark: false,
+    primary: '#1e6fd9', secondary: '#57606a', accent: '#bc4c00',
+    success: '#1a7f37', warning: '#9a6700', error: '#cf222e', info: '#0969da',
+    text: '#24292f', muted: '#57606a'
+  },
+  synthwave: {
+    name: 'Synthwave', dark: true,
+    primary: '#ff7edb', secondary: '#495495', accent: '#03edf9',
+    success: '#72f1b8', warning: '#fede5d', error: '#fe4450', info: '#03edf9',
+    text: '#f4eeff', muted: '#b893ce'
+  },
+  kanagawa: {
+    name: 'Kanagawa', dark: true,
+    primary: '#7e9cd8', secondary: '#54546d', accent: '#ffa066',
+    success: '#98bb6c', warning: '#e6c384', error: '#e46876', info: '#7fb4ca',
+    text: '#dcd7ba', muted: '#727169'
+  },
+  'high-contrast': {
+    name: 'High Contrast', dark: true,
+    primary: '#40b0ff', secondary: '#e0e0e0', accent: '#ffd700',
+    success: '#00e000', warning: '#ffd700', error: '#ff4040', info: '#40b0ff',
+    text: '#ffffff', muted: '#e0e0e0'
+  },
+  // Terminal-only themes. These have no GUI counterpart — they exist because a
+  // terminal can do things a browser window can't: inherit the user's own
+  // palette, or drop color entirely for logs and screen readers.
+  matrix: {
+    name: 'Matrix', dark: true,
+    primary: '#00ff41', secondary: '#008f11', accent: '#00ff41',
+    success: '#00ff41', warning: '#9fef00', error: '#ff0000', info: '#00d936',
+    text: '#00ff41', muted: '#008f11'
+  },
+  amber: {
+    name: 'Amber CRT', dark: true,
+    primary: '#ffb000', secondary: '#a06800', accent: '#ffcc00',
+    success: '#ffb000', warning: '#ffcc00', error: '#ff5f00', info: '#ffd700',
+    text: '#ffb000', muted: '#a06800'
+  },
+  mono: {
+    name: 'Monochrome', dark: true,
+    primary: '#ffffff', secondary: '#808080', accent: '#d0d0d0',
+    success: '#ffffff', warning: '#c0c0c0', error: '#ffffff', info: '#e0e0e0',
+    text: '#ffffff', muted: '#808080'
+  },
+  'no-color': {
+    name: 'No Color (accessible)', dark: true,
+    noColor: true,
+    primary: '#ffffff', secondary: '#ffffff', accent: '#ffffff',
+    success: '#ffffff', warning: '#ffffff', error: '#ffffff', info: '#ffffff',
+    text: '#ffffff', muted: '#ffffff'
+  }
+};
+
+const SEMANTIC_KEYS = [
+  'primary', 'secondary', 'accent', 'success',
+  'warning', 'error', 'info', 'text', 'muted'
+];
+
+function buildTheme(key, palette, mode) {
+  // A no-color theme must stay readable, so it keeps bold/dim (which are
+  // attributes, not colors) while emitting no color escapes at all.
+  const effectiveMode = palette.noColor ? 'none' : mode;
+  const theme = { key, name: palette.name, dark: palette.dark, mode: effectiveMode };
+
+  for (const semantic of SEMANTIC_KEYS) {
+    theme[semantic] = hexToAnsi(palette[semantic], effectiveMode);
+  }
+
+  // The semantic keys above are pre-converted to escape sequences, but the
+  // monitor's styles need to blend a raw color with the palette, so keep the
+  // source hex around for them.
+  theme.primaryHex = palette.primary;
+  theme.reset = RESET;
+  theme.bold = BOLD;
+  theme.dim = DIM;
+  return theme;
+}
+
+// Themes are rebuilt whenever color support changes so a single palette source
+// can serve truecolor, 256-color, and no-color terminals alike.
+export function buildThemes(mode = detectColorSupport()) {
+  return Object.fromEntries(
+    Object.entries(PALETTES).map(([key, palette]) => [key, buildTheme(key, palette, mode)])
+  );
+}
+
+export const THEME_KEYS = Object.keys(PALETTES);
+export const THEMES = buildThemes();
+
+export class ProgressBar {
+  constructor(width = 30, theme = THEMES.dark) {
+    this.width = width;
+    this.theme = theme;
+  }
+
+  // The bar must re-read its theme when the user switches, otherwise it keeps
+  // rendering the palette it was constructed with.
+  setTheme(theme) {
+    this.theme = theme;
+  }
+
+  render(value, max = 100, label = '') {
+    const safeValue = Number.isFinite(value) ? value : 0;
+    const percent = Math.min(100, Math.max(0, (safeValue / max) * 100));
+    const filled = Math.round((percent / 100) * this.width);
+    const empty = this.width - filled;
+
+    const barColor = percent > 70 ? this.theme.error :
+                     percent > 50 ? this.theme.warning :
+                     percent > 25 ? this.theme.accent :
+                     this.theme.success;
+
+    const bar = '█'.repeat(filled) + '░'.repeat(empty);
+    const percentStr = `${percent.toFixed(0)}%`.padStart(4, ' ');
+    const { dim, reset } = this.theme;
+
+    return `${label}${dim}[${reset}${barColor}${bar}${reset}${dim}]${reset} ${percentStr}`;
+  }
+
+  renderSpinner(frame, label = '') {
+    const spinners = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    const spinner = spinners[frame % spinners.length];
+    return `${this.theme.primary}${spinner}${this.theme.reset} ${label}`;
+  }
+}
+
+export function formatBytes(bytes) {
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = Number.isFinite(bytes) ? bytes : 0;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex++;
+  }
+  return `${value.toFixed(1)}${units[unitIndex]}`;
+}
+
+export function formatTemp(celsius) {
+  if (!Number.isFinite(celsius) || celsius <= 0) return '⚪';
+  if (celsius > 80) return '🔴';
+  if (celsius > 60) return '🟠';
+  if (celsius > 40) return '🟡';
+  return '🟢';
+}
+
+// Enhanced text formatting functions
+export function formatHeader(text) {
+  return STYLE_HEADER + text + RESET;
+}
+
+export function formatSubtle(text) {
+  return STYLE_SUBTLE + text + RESET;
+}
+
+export function formatEmphasis(text) {
+  return STYLE_EMPHASIS + text + RESET;
+}
+
+export function formatCode(text) {
+  return STYLE_CODE + text + RESET;
+}
+
+export function formatWarning(text) {
+  return STYLE_WARNING + text + RESET;
+}
+
+export function formatSuccess(text) {
+  return STYLE_SUCCESS + text + RESET;
+}
+
+export function formatDanger(text) {
+  return STYLE_DANGER + text + RESET;
+}
+
+export function formatInfo(text) {
+  return STYLE_INFO + text + RESET;
+}
+
+export function formatServiceName(name, theme) {
+  return theme.primary + BOLD + name + RESET;
+}
+
+export function formatImpact(impact, theme) {
+  const colors = {
+    low: theme.success,
+    medium: theme.warning,
+    high: theme.error,
+    unknown: theme.muted
+  };
+  const color = colors[impact.toLowerCase()] || theme.muted;
+  return color + BOLD + impact + RESET;
+}
+
+export function formatBox(content, theme, style = 'info') {
+  const styles = {
+    info: { border: theme.info, textColor: theme.text },
+    success: { border: theme.success, textColor: theme.text },
+    warning: { border: theme.warning, textColor: theme.text },
+    error: { border: theme.error, textColor: theme.text }
+  };
+  const { border, textColor } = styles[style] || styles.info;
+  
+  const lines = content.split('\n');
+  const maxLength = Math.max(...lines.map(l => l.length), content.length);
+  const horizontal = '─'.repeat(Math.min(maxLength + 4, 60));
+  
+  return (
+    border + '┌' + horizontal + '┐\n' +
+    lines.map(line => border + '│ ' + textColor + line.padEnd(maxLength) + ' │').join('\n') + '\n' +
+    border + '└' + horizontal + '┘' + RESET
+  );
+}
+
+export function formatList(items, theme) {
+  return items.map(item => `  • ${theme.primary}●${RESET} ${item}`).join('\n');
+}
+
+export default {
+  THEMES,
+  THEME_KEYS,
+  buildThemes,
+  detectColorSupport,
+  hexToAnsi,
+  ProgressBar,
+  formatBytes,
+  formatTemp,
+  formatHeader,
+  formatSubtle,
+  formatEmphasis,
+  formatCode,
+  formatWarning,
+  formatSuccess,
+  formatDanger,
+  formatInfo,
+  formatServiceName,
+  formatImpact,
+  formatBox,
+  formatList
+};

@@ -1,0 +1,1085 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Scripts are local-only; 'unsafe-inline' is needed for styles because the
+       theme overrides below live in an inline <style> block.
+       fonts.googleapis.com is in style-src because the font <link> below is a
+       stylesheet, not a font — without it the CSP blocked the sheet outright and
+       Inter/Fira Code silently never loaded. -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none';
+                 script-src 'self';
+                 style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
+                 img-src 'self' data:;
+                 font-src 'self' https://fonts.gstatic.com;
+                 connect-src 'none';
+                 form-action 'none';
+                 base-uri 'none';
+                 object-src 'none'">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fira+Code:wght@400;500;600&display=swap" rel="stylesheet">
+  <title>Performance Mode Manager v2.0</title>
+  <link rel="stylesheet" href="gui-themes.css">
+  <link rel="stylesheet" href="gui-monitor.css">
+  <style>
+    /* Font imports and base typography */
+    :root {
+      --font-main: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'Fira Code', 'Courier New', monospace;
+      --font-weight-normal: 400;
+      --font-weight-medium: 500;
+      --font-weight-semibold: 600;
+      --font-weight-bold: 700;
+    }
+
+    body {
+      font-family: var(--font-main);
+      font-weight: var(--font-weight-normal);
+      line-height: 1.6;
+    }
+
+    h1, h2, h3, h4, .service-detail-title {
+      font-family: var(--font-main);
+      font-weight: var(--font-weight-bold);
+      line-height: 1.2;
+    }
+
+    .item-name, .item-description, .status-badge, .action-btn {
+      font-weight: var(--font-weight-medium);
+    }
+
+    .usage-example, code, pre {
+      font-family: var(--font-mono);
+      font-weight: var(--font-weight-normal);
+    }
+
+    .impact-indicator, .fedora-badge {
+      font-weight: var(--font-weight-semibold);
+    }
+  </style>
+  <style>
+    /* Local overrides */
+    .mode-btn {
+      flex: 1;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-tertiary);
+      border: 2px solid var(--border);
+      border-radius: 8px;
+      color: var(--text-primary);
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .mode-btn:hover {
+      border-color: var(--primary);
+      background: var(--primary);
+    }
+
+    .mode-btn .icon {
+      font-size: 28px;
+    }
+
+    .custom-mode-header {
+      margin-bottom: 20px;
+    }
+
+    .quick-modes {
+      display: flex;
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    .custom-sections {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      margin-bottom: 20px;
+    }
+
+    .custom-section {
+      background: var(--bg-tertiary);
+      padding: 16px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+
+    .custom-section h4 {
+      margin-bottom: 12px;
+      color: var(--primary);
+    }
+
+    .custom-list {
+      max-height: 300px;
+      overflow-y: auto;
+    }
+
+    .custom-checkbox {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px;
+      margin-bottom: 8px;
+      background: var(--bg-secondary);
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.9em;
+    }
+
+    .custom-checkbox:hover {
+      background: var(--bg-primary);
+    }
+
+    /* Enhanced Service Item Hover Effects */
+    .service-item {
+      position: relative;
+      padding: var(--space-md);
+      margin-bottom: var(--space-sm);
+      background: var(--bg-secondary);
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      transition: all var(--duration-normal) ease;
+      cursor: pointer;
+    }
+
+    .service-item:hover {
+      background: var(--bg-primary);
+      border-color: var(--primary);
+      box-shadow: 0 2px 8px var(--shadow);
+      transform: translateY(-1px);
+      z-index: 1;
+    }
+
+    .service-item-caution {
+      border-left: 4px solid var(--warning);
+    }
+
+    .service-item-caution:hover {
+      border-left: 4px solid var(--warning);
+      background: color-mix(in srgb, var(--bg-primary) 80%, var(--warning) 20%);
+    }
+
+    /* Service Item Layout */
+    .item-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .item-name {
+      display: flex;
+      align-items: center;
+      gap: var(--space-xs);
+      font-weight: 600;
+      font-size: 0.95em;
+      color: var(--text-primary);
+      margin-bottom: calc(var(--space-xs) / 2);
+    }
+
+    .item-description {
+      display: var(--show-descriptions);
+      font-size: 0.85em;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+
+    /* Enhanced Tooltip System */
+    .service-tooltip {
+      position: absolute;
+      left: 0;
+      width: 100%;
+      max-width: 400px;
+      background: var(--bg-primary);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: var(--space-sm);
+      box-shadow: 0 4px 12px var(--shadow);
+      font-size: 0.85em;
+      color: var(--text-primary);
+      line-height: 1.5;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--duration-fast) ease, transform var(--duration-fast) ease;
+      z-index: 100;
+      margin: var(--space-xs) 0;
+    }
+
+    .service-tooltip.bottom {
+      bottom: 100%;
+      transform: translateY(10px);
+    }
+
+    .service-tooltip.bottom.visible {
+      transform: translateY(0);
+    }
+
+    .service-tooltip.top {
+      top: 100%;
+      transform: translateY(-10px);
+    }
+
+    .service-tooltip.top.visible {
+      transform: translateY(0);
+    }
+
+    .service-tooltip.visible {
+      opacity: 1;
+    }
+
+    /* Smart tooltip positioning - will be set via JavaScript */
+    .service-tooltip.smart-bottom {
+      bottom: 100%;
+      top: auto;
+    }
+
+    .service-tooltip.smart-top {
+      top: 100%;
+      bottom: auto;
+    }
+
+    .service-tooltip.smart-overlay {
+      position: fixed;
+      z-index: 1000;
+    }
+
+    .service-item:hover .service-tooltip {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Detailed Service Info Panel */
+    .service-detail-panel {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 600px;
+      max-width: 90vw;
+      background: var(--bg-primary);
+      border: 2px solid var(--primary);
+      border-radius: var(--radius-md);
+      padding: var(--space-lg);
+      box-shadow: 0 8px 24px var(--shadow);
+      z-index: 1000;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--duration-normal) ease, transform var(--duration-normal) ease;
+    }
+
+    .service-detail-panel.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translate(-50%, -50%) scale(1);
+    }
+
+    .service-detail-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: var(--space-md);
+      padding-bottom: var(--space-sm);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .service-detail-title {
+      font-size: 1.2em;
+      font-weight: 600;
+      color: var(--primary);
+    }
+
+    .service-detail-close {
+      background: none;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 1.5em;
+      cursor: pointer;
+      width: 32px;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      transition: all var(--duration-fast) ease;
+    }
+
+    .service-detail-close:hover {
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+    }
+
+    .service-detail-section {
+      margin-bottom: var(--space-md);
+    }
+
+    .service-detail-section h4 {
+      color: var(--primary);
+      margin-bottom: var(--space-xs);
+      font-size: 1em;
+    }
+
+    .service-detail-section p,
+    .service-detail-section ul {
+      color: var(--text-primary);
+      font-size: 0.9em;
+      line-height: 1.6;
+    }
+
+    .service-detail-section ul {
+      padding-left: var(--space-md);
+    }
+
+    .service-detail-section ul li {
+      margin-bottom: calc(var(--space-xs) / 2);
+    }
+
+    /* Fedora-Specific Info Badges */
+    .fedora-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-xs);
+      background: color-mix(in srgb, var(--primary) 20%, transparent);
+      color: var(--primary);
+      padding: calc(var(--space-xs) / 2) var(--space-sm);
+      border-radius: var(--radius-sm);
+      font-size: 0.8em;
+      font-weight: 500;
+      margin-left: var(--space-xs);
+    }
+
+    .fedora-badge::before {
+      content: "🐧";
+    }
+
+    /* Usage Examples */
+    .usage-example {
+      background: var(--bg-tertiary);
+      border-left: 3px solid var(--success);
+      padding: var(--space-sm);
+      margin: var(--space-xs) 0;
+      border-radius: var(--radius-sm);
+      font-family: monospace;
+      font-size: 0.85em;
+      color: var(--success);
+    }
+
+    /* Impact Indicators */
+    .impact-indicator {
+      display: inline-block;
+      padding: calc(var(--space-xs) / 2) var(--space-sm);
+      border-radius: var(--radius-sm);
+      font-size: 0.75em;
+      font-weight: 600;
+      margin-left: var(--space-xs);
+    }
+
+    .impact-low {
+      background: color-mix(in srgb, var(--success) 20%, transparent);
+      color: var(--success);
+    }
+
+    .impact-medium {
+      background: color-mix(in srgb, var(--warning) 20%, transparent);
+      color: var(--warning);
+    }
+
+    .impact-high {
+      background: color-mix(in srgb, var(--danger) 20%, transparent);
+      color: var(--danger);
+    }
+
+    /* Enhanced Action Buttons */
+    .action-btn {
+      padding: var(--space-xs) var(--space-sm);
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      cursor: pointer;
+      transition: all var(--duration-fast) ease;
+      font-size: 0.85em;
+      font-weight: 500;
+    }
+
+    .action-btn:hover {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: white;
+      transform: scale(1.05);
+    }
+
+    .action-btn.stop {
+      background: color-mix(in srgb, var(--danger) 15%, transparent);
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+
+    .action-btn.stop:hover {
+      background: var(--danger);
+      color: white;
+    }
+
+    .action-btn.start {
+      background: color-mix(in srgb, var(--success) 15%, transparent);
+      border-color: var(--success);
+      color: var(--success);
+    }
+
+    .action-btn.start:hover {
+      background: var(--success);
+      color: white;
+    }
+
+    /* Status Badges */
+    .status-badge {
+      padding: var(--space-xs) var(--space-sm);
+      border-radius: var(--radius-sm);
+      font-size: 0.8em;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .status-badge.active {
+      background: color-mix(in srgb, var(--success) 20%, transparent);
+      color: var(--success);
+    }
+
+    .status-badge.inactive {
+      background: color-mix(in srgb, var(--text-secondary) 20%, transparent);
+      color: var(--text-secondary);
+    }
+
+    /* Info Icon for Hover Triggers */
+    .info-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--bg-tertiary);
+      color: var(--text-secondary);
+      font-size: 0.75em;
+      cursor: help;
+      transition: all var(--duration-fast) ease;
+      margin-left: var(--space-xs);
+    }
+
+    .info-icon:hover {
+      background: var(--primary);
+      color: white;
+      transform: scale(1.2);
+    }
+
+    /* Service Item Layout with Info Icon */
+    .service-item-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .service-item-actions {
+      display: flex;
+      gap: var(--space-xs);
+      align-items: center;
+    }
+
+    /* Caution text styling */
+    .caution-text {
+      color: var(--warning);
+      font-style: italic;
+      font-size: 0.85em;
+      margin-top: calc(var(--space-xs) / 2);
+    }
+
+    /* Enhanced hover effects for effects=full */
+    [data-effects="full"] .service-item:hover {
+      transform: translateY(-2px) scale(1.01);
+      box-shadow: 0 4px 16px var(--shadow);
+    }
+
+    [data-effects="full"] .info-icon:hover {
+      transform: scale(1.3) rotate(15deg);
+    }
+
+    /* Reduced effects for accessibility */
+    [data-effects="reduced"] .service-item:hover {
+      transform: none;
+      box-shadow: none;
+    }
+
+    [data-effects="reduced"] .info-icon:hover {
+      transform: none;
+    }
+
+    /* Compact density adjustments */
+    [data-density="compact"] .service-tooltip {
+      font-size: 0.8em;
+      padding: calc(var(--space-sm) / 2);
+    }
+
+    [data-density="compact"] .service-detail-panel {
+      width: 500px;
+    }
+
+    /* Spacious density adjustments */
+    [data-density="spacious"] .service-item {
+      padding: calc(var(--space-md) * 1.5);
+    }
+
+    [data-density="spacious"] .service-tooltip {
+      font-size: 0.9em;
+      padding: var(--space-md);
+    }
+
+    /* Animation for tooltip */
+    @keyframes tooltipSlideUp {
+      from {
+        opacity: 0;
+        transform: translateY(10px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    /* Animation for detail panel */
+    @keyframes panelFadeIn {
+      from {
+        opacity: 0;
+        transform: translate(-50%, -40%) scale(0.9);
+      }
+      to {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1);
+      }
+    }
+
+    .service-detail-panel.visible {
+      animation: panelFadeIn var(--duration-normal) ease-out;
+    }
+
+    .service-tooltip {
+      animation: tooltipSlideUp var(--duration-fast) ease-out;
+    }
+
+    /* The System Monitor's own styling lives in gui-monitor.css, alongside the
+       15 styles and 6 layouts it has to coordinate with. */
+    .monitor-hint {
+      color: var(--text-secondary);
+      font-size: 0.9em;
+      margin-bottom: 16px;
+    }
+
+    .custom-empty {
+      color: var(--text-secondary);
+      font-size: 0.85em;
+      font-style: italic;
+    }
+
+    .apply-custom-btn {
+      width: 100%;
+      padding: 12px;
+      background: linear-gradient(135deg, var(--primary), var(--primary-light));
+      border: none;
+      border-radius: 8px;
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+      transition: all 0.3s;
+    }
+
+    .apply-custom-btn:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 12px var(--shadow);
+    }
+
+    .theme-selector {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    .theme-btn {
+      padding: 8px 16px;
+      background: var(--bg-tertiary);
+      border: 2px solid var(--border);
+      border-radius: 6px;
+      color: var(--text-primary);
+      cursor: pointer;
+      transition: all 0.2s;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .theme-btn:hover {
+      border-color: var(--primary);
+    }
+
+    .theme-btn.active {
+      background: var(--primary);
+      border-color: var(--primary);
+    }
+
+    .notification {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      padding: 16px 24px;
+      background: var(--bg-secondary);
+      border: 2px solid var(--border);
+      border-radius: 8px;
+      color: var(--text-primary);
+      box-shadow: 0 4px 12px var(--shadow);
+      animation: slideIn 0.3s ease-out;
+      z-index: 1000;
+    }
+
+    .notification-success {
+      border-color: var(--success);
+      background: var(--success-tint);
+      color: var(--success);
+    }
+
+    .notification-error {
+      border-color: var(--danger);
+      background: var(--danger-tint);
+      color: var(--danger);
+    }
+
+    .notification-info {
+      border-color: var(--primary);
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+    }
+
+    @keyframes slideIn {
+      from {
+        transform: translateX(400px);
+        opacity: 0;
+      }
+      to {
+        transform: translateX(0);
+        opacity: 1;
+      }
+    }
+
+    .confirm-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 2000;
+      padding: 24px;
+    }
+
+    .confirm-dialog {
+      width: min(520px, 100%);
+      max-height: 85vh;
+      overflow-y: auto;
+      background: var(--bg-primary);
+      border: 2px solid var(--warning);
+      border-radius: 12px;
+      padding: 24px;
+      box-shadow: 0 12px 32px var(--shadow);
+    }
+
+    .confirm-dialog h3 {
+      margin: 0 0 8px;
+      color: var(--warning);
+    }
+
+    .confirm-dialog p {
+      margin: 0 0 16px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+
+    .confirm-dialog ul {
+      margin: 0 0 16px;
+      padding-left: 20px;
+      color: var(--text-primary);
+      line-height: 1.6;
+    }
+
+    .confirm-dialog .confirm-risks {
+      color: var(--danger);
+      font-size: 0.92em;
+    }
+
+    .confirm-actions {
+      display: flex;
+      gap: 12px;
+      justify-content: flex-end;
+      margin-top: 20px;
+    }
+
+    .confirm-btn {
+      padding: 10px 18px;
+      border-radius: 8px;
+      border: 2px solid var(--border);
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+      cursor: pointer;
+      font-weight: 600;
+    }
+
+    .confirm-btn:hover {
+      border-color: var(--primary);
+    }
+
+    .confirm-btn-danger {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #fff;
+    }
+
+    .confirm-btn-danger:hover {
+      filter: brightness(1.1);
+    }
+  </style>
+</head>
+<body data-theme="dark" data-density="cozy" data-effects="auto">
+  <div class="container">
+    <header class="header">
+      <h1>⚡ Performance Mode Manager v2.0</h1>
+      <p>Advanced system optimization with multiple themes</p>
+    </header>
+
+    <div class="main-content">
+      <aside class="sidebar">
+        <!-- Theme Selector -->
+        <div class="themes">
+          <h3>🎨 Themes</h3>
+          <div class="theme-selector">
+            <button class="theme-btn active" data-theme-option="dark">Dark</button>
+            <button class="theme-btn" data-theme-option="light">Light</button>
+            <button class="theme-btn" data-theme-option="neon">Neon</button>
+            <button class="theme-btn" data-theme-option="nord">Nord</button>
+            <button class="theme-btn" data-theme-option="dracula">Dracula</button>
+            <button class="theme-btn" data-theme-option="solarized">Solarized</button>
+            <button class="theme-btn" data-theme-option="cyberpunk">Cyberpunk</button>
+            <button class="theme-btn" data-theme-option="tokyo-night">Tokyo Night</button>
+            <button class="theme-btn" data-theme-option="gruvbox">Gruvbox</button>
+            <button class="theme-btn" data-theme-option="catppuccin">Catppuccin</button>
+            <button class="theme-btn" data-theme-option="monokai">Monokai</button>
+            <button class="theme-btn" data-theme-option="one-dark">One Dark</button>
+            <button class="theme-btn" data-theme-option="rose-pine">Rosé Pine</button>
+            <button class="theme-btn" data-theme-option="everforest">Everforest</button>
+            <button class="theme-btn" data-theme-option="ayu-mirage">Ayu Mirage</button>
+            <button class="theme-btn" data-theme-option="paper">Paper</button>
+            <button class="theme-btn" data-theme-option="synthwave">Synthwave</button>
+            <button class="theme-btn" data-theme-option="kanagawa">Kanagawa</button>
+            <button class="theme-btn" data-theme-option="matrix">Matrix</button>
+            <button class="theme-btn" data-theme-option="amber-crt">Amber CRT</button>
+            <button class="theme-btn" data-theme-option="monochrome">Monochrome</button>
+            <button class="theme-btn" data-theme-option="high-contrast">High Contrast</button>
+            <button class="theme-btn" data-theme-option="no-color">No Color</button>
+          </div>
+        </div>
+
+        <!-- Appearance: density / effects / font / zoom -->
+        <div class="appearance">
+          <h3>🖥️ Appearance</h3>
+          <div class="appearance-row">
+            <label>Density</label>
+            <div class="seg">
+              <button class="seg-btn" data-density-option="compact" title="Tight one-line rows, narrow sidebar">Compact</button>
+              <button class="seg-btn" data-density-option="cozy" title="Balanced spacing (default)">Cozy</button>
+              <button class="seg-btn" data-density-option="spacious" title="Generous spacing, large touch targets">Spacious</button>
+            </div>
+          </div>
+          <div class="appearance-row">
+            <label>Effects</label>
+            <div class="seg">
+              <button class="seg-btn" data-effects-option="auto" title="Follow the system's reduced-motion preference">Auto</button>
+              <button class="seg-btn" data-effects-option="full" title="Animations, shadows, hover motion — even if the OS prefers reduced motion">Full</button>
+              <button class="seg-btn" data-effects-option="reduced" title="No animations or shadows — lightest on the GPU">Reduced</button>
+            </div>
+          </div>
+          <div class="appearance-row">
+            <label>Font size</label>
+            <div class="seg">
+              <button class="seg-btn" data-font-action="dec" title="Smaller letters">A−</button>
+              <span class="seg-value" id="font-scale-label">100%</span>
+              <button class="seg-btn" data-font-action="inc" title="Larger letters">A+</button>
+              <button class="seg-btn" data-font-action="reset" title="Reset font size">↺</button>
+            </div>
+          </div>
+          <div class="appearance-row">
+            <label>Zoom <span class="hint">(Ctrl +/−/0)</span></label>
+            <div class="seg">
+              <button class="seg-btn" data-zoom-action="dec" title="Zoom out">−</button>
+              <span class="seg-value" id="zoom-label">100%</span>
+              <button class="seg-btn" data-zoom-action="inc" title="Zoom in">+</button>
+              <button class="seg-btn" data-zoom-action="reset" title="Reset zoom">↺</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Profiles -->
+        <div class="profiles">
+          <h3>⚡ Profiles</h3>
+          <button class="profile-btn" data-profile="balanced">
+            <span class="icon">⚖️</span>
+            <span>Balanced</span>
+          </button>
+          <button class="profile-btn" data-profile="power-saver">
+            <span class="icon">🔋</span>
+            <span>Power Saver</span>
+          </button>
+          <button class="profile-btn" data-profile="performance">
+            <span class="icon">🚀</span>
+            <span>Performance</span>
+          </button>
+          <button class="profile-btn" data-profile="extreme-power">
+            <span class="icon">🔌</span>
+            <span>Extreme Power</span>
+          </button>
+          <button class="profile-btn" data-profile="extreme-performance">
+            <span class="icon">⚡</span>
+            <span>Extreme Perf</span>
+          </button>
+          <button class="profile-btn" data-profile="custom" id="custom-toggle">
+            <span class="icon">⚙️</span>
+            <span>Custom Mode</span>
+          </button>
+        </div>
+
+        <!-- Stats Panel -->
+        <div class="stats-panel">
+          <h3>📊 System Stats</h3>
+          <div class="stat">
+            <label>CPU</label>
+            <div class="bar-container">
+              <div class="bar cpu-bar"></div>
+            </div>
+            <span class="value cpu-value">0%</span>
+          </div>
+          <div class="stat">
+            <label>RAM</label>
+            <div class="bar-container">
+              <div class="bar ram-bar"></div>
+            </div>
+            <span class="value ram-value">0%</span>
+          </div>
+          <div class="stat">
+            <label>GPU</label>
+            <div class="bar-container">
+              <div class="bar gpu-bar"></div>
+            </div>
+            <span class="value gpu-value">0%</span>
+          </div>
+          <div class="stat">
+            <label>Power</label>
+            <span class="value power-value">0W</span>
+          </div>
+          <div class="stat">
+            <label>Temp</label>
+            <span class="value temp-value">0°C</span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="content">
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="services">Services</button>
+          <button class="tab-btn" data-tab="processes">Processes</button>
+          <button class="tab-btn" data-tab="monitor">System Monitor</button>
+          <button class="tab-btn" data-tab="modes">Modes & Custom</button>
+          <button class="tab-btn" data-tab="info">Info</button>
+        </div>
+
+        <!-- Services Tab -->
+        <div id="services" class="tab-content active">
+          <h2>System Services</h2>
+          <div class="search-box">
+            <input type="text" id="service-search" placeholder="Search services...">
+          </div>
+          <div class="services-list" id="services-list">
+            <div class="loading">Loading services...</div>
+          </div>
+        </div>
+
+        <!-- Processes Tab -->
+        <div id="processes" class="tab-content">
+          <h2>Running Processes</h2>
+          <div class="search-box">
+            <input type="text" id="process-search" placeholder="Search processes...">
+          </div>
+          <!-- The four view modes are rendered by gui-processes.js, the same
+               component the System Monitor's Split View uses. -->
+          <div class="sort-controls" id="process-modes"></div>
+          <div class="processes-list" id="processes-list">
+            <div class="loading">Loading processes...</div>
+          </div>
+        </div>
+
+        <!-- System Monitor Tab. The data-* attributes are the styling contract:
+             gui-monitor.js sets them, gui-themes.css does everything else. -->
+        <div id="monitor" class="tab-content"
+             data-monitor-style="solid-blocks"
+             data-monitor-layout="dashboard"
+             data-legend="top"
+             data-monitor-bold="true"
+             data-monitor-underline="false">
+          <h2>System Monitor</h2>
+          <p class="monitor-hint">Pick the parameters to display, then a style and layout. Everything is saved automatically.</p>
+
+          <div class="monitor-controls" id="monitor-controls"></div>
+
+          <div class="monitor-body">
+            <div id="monitor-content" class="monitor-content">
+              <div class="loading">Enable parameters to see live data…</div>
+            </div>
+            <aside class="monitor-settings" id="monitor-settings"></aside>
+          </div>
+        </div>
+
+        <!-- Modes & Custom Tab -->
+        <div id="modes" class="tab-content">
+          <h2>Profiles & Custom Mode</h2>
+
+          <div class="custom-controls" id="custom-controls" style="display: none;">
+            <!-- Populated dynamically by GUIRenderer.renderCustomModePicker() -->
+          </div>
+
+          <div id="modes-info" style="display: none;">
+            <h3>Profile Information</h3>
+            <div class="profile-info">
+              <h4>🔌 Extreme Power Saver</h4>
+              <p>Maximizes battery life for laptops:</p>
+              <ul>
+                <li>CPU: -10% baseline usage</li>
+                <li>Power: -2-3W savings</li>
+                <li>Battery: +40-60% longer</li>
+                <li>Best for: Travel, emergency</li>
+              </ul>
+
+              <h4>⚡ Extreme Performance</h4>
+              <p>Maximizes system throughput:</p>
+              <ul>
+                <li>FPS: +20-30% improvement</li>
+                <li>Power: +3-5W consumption</li>
+                <li>Turbo: Always enabled</li>
+                <li>Best for: Gaming, rendering, compilation</li>
+              </ul>
+
+              <h4>⚙️ Custom Mode</h4>
+              <p>Fine-grained control over every setting:</p>
+              <ul>
+                <li>Choose individual services</li>
+                <li>Select processes to kill</li>
+                <li>Control CPU governor</li>
+                <li>Adjust swappiness</li>
+                <li>Set frequency limits</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- Info Tab -->
+        <div id="info" class="tab-content">
+          <h2>About Performance Mode Manager v2.0</h2>
+          <div class="info-content">
+            <section>
+              <h3>Key Features</h3>
+              <ul>
+                <li>✅ 6 Performance profiles (Balanced, Power Saver, Performance, Extreme Power, Extreme Perf, Custom)</li>
+                <li>✅ 23 Color themes — see the full list below</li>
+                <li>✅ System Monitor: 10 parameters, 15 visual styles, 6 layouts, and a key legend that docks top or side</li>
+                <li>✅ Monitor text controls: bold and underline toggles, plus per-style weight and italic variance</li>
+                <li>✅ Process views: Top 20 by RAM, CPU, or Priority, or a combined 10+10 — click to switch</li>
+                <li>✅ Layout density modes: Compact, Cozy, Spacious (spacing, sidebar width, row height)</li>
+                <li>✅ Effects modes: Auto (follows OS reduced-motion), Full, or Reduced (no animations/shadows — minimal GPU load)</li>
+                <li>✅ Adjustable font size (A−/A+) and full UI zoom (Ctrl +/−/0)</li>
+                <li>✅ Real-time system monitoring (CPU, RAM, GPU, Power, Temperature) read directly from /proc & /sys</li>
+                <li>✅ Service management (start/stop)</li>
+                <li>✅ Process termination</li>
+                <li>✅ Custom mode with fine-grained control</li>
+                <li>✅ Synced GUI & TUI versions for testing</li>
+              </ul>
+            </section>
+
+            <section>
+              <h3>Performance Gains</h3>
+              <table style="width: 100%; border-collapse: collapse;">
+                <tr>
+                  <th>Profile</th>
+                  <th>CPU</th>
+                  <th>Power</th>
+                  <th>Battery</th>
+                  <th>FPS</th>
+                </tr>
+                <tr>
+                  <td>🔌 Extreme Power</td>
+                  <td>-10%</td>
+                  <td>-2-3W</td>
+                  <td>+50%</td>
+                  <td>-</td>
+                </tr>
+                <tr>
+                  <td>⚡ Extreme Perf</td>
+                  <td>-</td>
+                  <td>+3W</td>
+                  <td>-</td>
+                  <td>+25%</td>
+                </tr>
+              </table>
+            </section>
+
+            <section>
+              <h3>Theme Options</h3>
+              <p>Choose from 23 professional themes:</p>
+              <ul>
+                <li><strong>Dark</strong> - Blue tones, perfect for night</li>
+                <li><strong>Light</strong> - Minimal, office-friendly</li>
+                <li><strong>Neon</strong> - Cyberpunk vibes, gaming</li>
+                <li><strong>Nord</strong> - Arctic colors, professional</li>
+                <li><strong>Dracula</strong> - Purple, creative work</li>
+                <li><strong>Solarized</strong> - Scientific accuracy</li>
+                <li><strong>Cyberpunk</strong> - Hot pink + cyan, extreme</li>
+                <li><strong>Tokyo Night</strong> - Cool blue/purple, modern editor vibes</li>
+                <li><strong>Gruvbox</strong> - Warm retro contrast</li>
+                <li><strong>Catppuccin</strong> - Soft pastel mocha</li>
+                <li><strong>Monokai</strong> - Classic high-contrast editor theme</li>
+                <li><strong>One Dark</strong> - Atom-inspired balanced dark</li>
+                <li><strong>Rosé Pine</strong> - Muted rose/lavender aesthetic</li>
+                <li><strong>Everforest</strong> - Warm forest greens, low eye strain</li>
+                <li><strong>Ayu Mirage</strong> - Soft gold on deep blue-gray</li>
+                <li><strong>Paper</strong> - Warm cream light theme, easy on the eyes</li>
+                <li><strong>Synthwave</strong> - '84 retrowave pink & cyan</li>
+                <li><strong>Kanagawa</strong> - Ink-wash blues inspired by Hokusai</li>
+                <li><strong>Matrix</strong> - Terminal green on black</li>
+                <li><strong>Amber CRT</strong> - Retro amber phosphor monitor</li>
+                <li><strong>Monochrome</strong> - Pure grayscale, zero color distraction</li>
+                <li><strong>High Contrast</strong> - Maximum legibility (accessibility)</li>
+                <li><strong>No Color</strong> - Pure grayscale, no hue at all (accessibility)</li>
+              </ul>
+            </section>
+
+            <section>
+              <h3>Version Info</h3>
+              <p><strong>Performance Mode Manager v2.0 - Branched Edition</strong></p>
+              <p>3 synchronized versions:</p>
+              <ul>
+                <li>GUI (Electron) - 23 themes, density &amp; effects modes, font/zoom controls</li>
+                <li>TUI (Terminal) - 23 themes, compact/detailed density, truecolor, mouse-driven process views</li>
+                <li>Shared Core - Unified backend, /proc-based stats (no subprocess polling)</li>
+              </ul>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script type="module" src="gui-renderer.js"></script>
+</body>
+</html>

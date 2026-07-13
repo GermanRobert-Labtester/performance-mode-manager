@@ -1,0 +1,41 @@
+{
+  "name": "performance-mode-manager-branched",
+  "version": "2.0.0",
+  "description": "Advanced performance manager with GUI & TUI versions",
+  "main": "branches/gui/main.js",
+  "type": "module",
+  "scripts": {
+    "start": "npm run start:gui",
+    "start:gui": "electron branches/gui/main.js",
+    "start:tui": "node branches/tui/tui-app.js",
+    "start:both": "npm run start:gui & npm run start:tui",
+    "start:gui": "electron branches/gui/main.js",
+    "start:gui-sudo": "sudo electron branches/gui/main.js",
+    "start:tui": "node branches/tui/tui-app.js",
+    "start:tui-sudo": "sudo node branches/tui/tui-app.js",
+    "dev:gui": "electron branches/gui/main.js",
+    "dev:tui": "node branches/tui/tui-app.js",
+    "test:sync": "npm run start:both",
+    "build:gui": "electron-builder",
+    "lint": "eslint branches/**/*.js",
+    "format": "prettier --write branches/**/*.js"
+  },
+  "devDependencies": {
+    "electron": "^28.0.0",
+    "electron-builder": "^24.6.0",
+    "eslint": "^8.50.0",
+    "prettier": "^3.0.0"
+  },
+  "dependencies": {
+    "ps-tree": "^1.1.1"
+  },
+  "keywords": [
+    "performance",
+    "optimization",
+    "system",
+    "power-saving",
+    "gaming",
+    "electron",
+    "terminal"
+  ]
+}

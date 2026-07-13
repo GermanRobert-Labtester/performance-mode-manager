@@ -1,0 +1,12 @@
+#!/usr/bin/env xdg-open
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Performance Mode Manager
+Comment=Optimize system performance by managing services and processes
+Exec=npm start --cwd /home/robertsrff/performance-mode-manager
+Icon=system-run
+Terminal=false
+Categories=System;Utility;
+Keywords=performance;system;optimization;services;processes;
+StartupNotify=true

@@ -1,0 +1,602 @@
+/* System Monitor styling.
+ *
+ * gui-monitor.js sets five attributes on #monitor and then stays out of the way:
+ *
+ *   data-monitor-style      — one of the 15 shared styles
+ *   data-monitor-layout     — one of the 6 shared layouts
+ *   data-legend             — top | side
+ *   data-monitor-bold       — true | false
+ *   data-monitor-underline  — true | false
+ *
+ * Everything below keys off those, which is why adding a style is a palette
+ * entry plus a rule here, not a new render path in JavaScript.
+ */
+
+#monitor {
+  /* Styles override this; by default the monitor simply follows the global
+     theme, which is what makes the theme-synced styles safe everywhere. */
+  --monitor-accent: var(--primary);
+  --monitor-radius: var(--radius-md);
+  --monitor-border-width: 1px;
+  --monitor-border-style: solid;
+  --monitor-label-style: normal;
+  --monitor-value-weight: 500;
+  --monitor-heading-weight: 700;
+  --monitor-bar-radius: 4px;
+}
+
+/* ========== STYLE AXIS ==========
+ * Theme-synced styles: no accent of their own, so they inherit the global
+ * theme's primary and can never clash with any of the 23 palettes.
+ */
+#monitor[data-monitor-style="solid-blocks"] {
+  --monitor-radius: var(--radius-md);
+  --monitor-border-width: 3px;
+  --monitor-border-style: double;
+}
+#monitor[data-monitor-style="slim-lines"] {
+  --monitor-radius: var(--radius-sm);
+  --monitor-heading-weight: 500;
+  --monitor-value-weight: 400;
+  --monitor-bar-radius: 0;
+}
+#monitor[data-monitor-style="minimalist-dots"] {
+  --monitor-radius: 18px;
+  --monitor-border-style: dashed;
+  --monitor-heading-weight: 500;
+  --monitor-label-style: italic;
+  --monitor-bar-radius: 999px;
+}
+#monitor[data-monitor-style="retro-ascii"] {
+  --monitor-radius: 0;
+  --monitor-border-width: 2px;
+  --monitor-bar-radius: 0;
+  font-family: var(--font-mono);
+}
+#monitor[data-monitor-style="braille-micro"] {
+  --monitor-radius: 0;
+  --monitor-heading-weight: 500;
+  --monitor-value-weight: 400;
+  --monitor-bar-radius: 0;
+  font-family: var(--font-mono);
+}
+#monitor[data-monitor-style="heavy-impact"] {
+  --monitor-radius: 0;
+  --monitor-border-width: 4px;
+  --monitor-bar-radius: 0;
+  --monitor-heading-weight: 800;
+}
+#monitor[data-monitor-style="paper-trail"] {
+  --monitor-radius: var(--radius-sm);
+  --monitor-heading-weight: 500;
+  --monitor-value-weight: 400;
+  --monitor-label-style: italic;
+  --monitor-bar-radius: 0;
+}
+
+/* Fixed-accent styles: these carry a signature hue. The override at the bottom
+ * of this section is what keeps them usable on light and colorless themes. */
+#monitor[data-monitor-style="cyberpunk-gauges"] {
+  --monitor-accent: #00f0ff;
+  --monitor-radius: 0;
+  --monitor-border-width: 3px;
+  --monitor-bar-radius: 0;
+}
+#monitor[data-monitor-style="matrix-rain"] {
+  --monitor-accent: #00ff41;
+  --monitor-radius: 0;
+  --monitor-border-width: 3px;
+  --monitor-border-style: double;
+  font-family: var(--font-mono);
+}
+#monitor[data-monitor-style="synthwave-sunset"] {
+  --monitor-accent: #ff7edb;
+  --monitor-radius: 18px;
+  --monitor-border-width: 3px;
+  --monitor-border-style: double;
+  --monitor-label-style: italic;
+}
+#monitor[data-monitor-style="nordic-frost"] {
+  --monitor-accent: #88c0d0;
+  --monitor-heading-weight: 500;
+  --monitor-value-weight: 400;
+  --monitor-label-style: italic;
+}
+#monitor[data-monitor-style="dracula-nightshade"] {
+  --monitor-accent: #bd93f9;
+  --monitor-value-weight: 400;
+}
+#monitor[data-monitor-style="gruvbox-retro"] {
+  --monitor-accent: #fe8019;
+  --monitor-radius: var(--radius-sm);
+  --monitor-border-width: 4px;
+}
+#monitor[data-monitor-style="tokyo-nights"] {
+  --monitor-accent: #7aa2f7;
+  --monitor-radius: 18px;
+  --monitor-value-weight: 400;
+  --monitor-label-style: italic;
+}
+#monitor[data-monitor-style="catppuccin-mocha"] {
+  --monitor-accent: #cba6f7;
+  --monitor-radius: 18px;
+  --monitor-border-style: dashed;
+  --monitor-heading-weight: 500;
+  --monitor-value-weight: 400;
+  --monitor-label-style: italic;
+  --monitor-bar-radius: 999px;
+}
+
+/* The harmony rule, in one selector.
+ *
+ * A signature accent is only honored on a dark, color-capable theme. On a light
+ * background it would be illegible, and on the accessible no-color theme it
+ * would defeat the point of choosing that theme — so in both cases the global
+ * theme's own primary takes the accent back. This is the CSS twin of
+ * resolveAccentHex() in shared/monitor-styles.js, and it is why all 15 styles
+ * combine safely with all 23 themes without a per-pair override matrix. */
+body[data-theme-light="true"] #monitor[data-monitor-style],
+body[data-theme="no-color"] #monitor[data-monitor-style] {
+  --monitor-accent: var(--primary);
+}
+
+/* ========== TEXT AXIS ========== */
+#monitor[data-monitor-bold="false"] {
+  --monitor-heading-weight: 400;
+}
+#monitor[data-monitor-underline="true"] .monitor-card h4,
+#monitor[data-monitor-underline="true"] .process-section-title {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--monitor-accent);
+}
+
+/* ========== CONTROLS ========== */
+.monitor-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  align-items: flex-end;
+  padding: var(--space-md);
+  margin-bottom: var(--space-md);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.monitor-control {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.monitor-control > label {
+  font-size: 0.78em;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.monitor-select {
+  padding: 8px 10px;
+  min-width: 190px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: calc(13px * var(--font-scale));
+  cursor: pointer;
+}
+
+.monitor-select:focus-visible {
+  outline: 2px solid var(--monitor-accent);
+  outline-offset: 1px;
+}
+
+.monitor-accent-note {
+  min-height: 1em;
+  font-size: 0.72em;
+  font-style: italic;
+  color: var(--text-secondary);
+}
+
+/* ========== LEGEND POSITION ========== */
+.monitor-body {
+  display: grid;
+  gap: var(--space-md);
+  align-items: start;
+}
+
+#monitor[data-legend="top"] .monitor-body {
+  grid-template-columns: 1fr;
+}
+
+/* Field toggles read as a horizontal strip above the panels — the original
+   arrangement, and the default. */
+#monitor[data-legend="top"] .monitor-settings {
+  order: -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+#monitor[data-legend="side"] .monitor-body {
+  grid-template-columns: minmax(0, 1fr) 210px;
+}
+
+/* Pinned so the keys stay put while the panels scroll past them. */
+#monitor[data-legend="side"] .monitor-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  position: sticky;
+  top: var(--space-md);
+  padding: var(--space-sm);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.monitor-settings .custom-checkbox {
+  margin-bottom: 0;
+}
+
+/* ========== LAYOUT AXIS ========== */
+.monitor-content {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+#monitor[data-monitor-layout="dashboard"] .monitor-content {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+
+#monitor[data-monitor-layout="grid"] .monitor-content {
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: var(--space-sm);
+}
+#monitor[data-monitor-layout="grid"] .monitor-card {
+  padding: var(--space-sm);
+  font-size: 0.9em;
+}
+
+/* Sidebar and Focus both show one panel at a time; they differ only in whether
+   the panel picker is a column or a pair of arrows. */
+#monitor[data-monitor-layout="sidebar"] .monitor-content {
+  grid-template-columns: 200px minmax(0, 1fr);
+}
+
+#monitor[data-monitor-layout="focus"] .monitor-content,
+#monitor[data-monitor-layout="split"] .monitor-content,
+#monitor[data-monitor-layout="ticker"] .monitor-content {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#monitor[data-monitor-layout="focus"] .monitor-card {
+  padding: var(--space-lg);
+  font-size: 1.05em;
+}
+
+.monitor-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.monitor-nav-item {
+  padding: 10px 12px;
+  text-align: left;
+  background: transparent;
+  color: var(--text-secondary);
+  border: none;
+  border-left: 3px solid transparent;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  cursor: pointer;
+  font-size: 0.9em;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.monitor-nav-item:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.monitor-nav-item.active {
+  background: var(--bg-tertiary);
+  border-left-color: var(--monitor-accent);
+  color: var(--monitor-accent);
+  font-weight: var(--monitor-heading-weight);
+}
+
+.monitor-focus-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding-bottom: var(--space-sm);
+  color: var(--text-secondary);
+  font-size: 0.9em;
+}
+
+/* ========== CARDS ========== */
+.monitor-card {
+  min-width: 0;
+  padding: var(--space-md);
+  background: var(--bg-tertiary);
+  border: var(--monitor-border-width) var(--monitor-border-style) var(--border);
+  border-radius: var(--monitor-radius);
+}
+
+.monitor-card h4 {
+  margin-bottom: var(--space-sm);
+  color: var(--monitor-accent);
+  font-weight: var(--monitor-heading-weight);
+  font-size: 0.95em;
+}
+
+.monitor-stat-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: 5px 0;
+  font-size: 0.9em;
+  border-bottom: 1px solid var(--border);
+}
+
+.monitor-stat-row:last-child {
+  border-bottom: none;
+}
+
+.monitor-stat-row > span:first-child {
+  color: var(--text-secondary);
+  font-style: var(--monitor-label-style);
+}
+
+.monitor-stat-row > span:last-child {
+  color: var(--text-primary);
+  font-weight: var(--monitor-value-weight);
+  text-align: right;
+}
+
+.monitor-core-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: var(--space-sm);
+}
+
+.monitor-core {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.78em;
+  color: var(--text-secondary);
+  font-style: var(--monitor-label-style);
+}
+
+.monitor-core .bar-container {
+  height: 6px;
+  margin-bottom: 0;
+}
+
+.monitor-disk {
+  display: grid;
+  grid-template-columns: 1fr 2fr auto;
+  gap: var(--space-sm);
+  align-items: center;
+  padding: 5px 0;
+  font-size: 0.85em;
+}
+
+.monitor-disk-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-style: var(--monitor-label-style);
+}
+
+.monitor-disk-size {
+  color: var(--text-primary);
+  font-weight: var(--monitor-value-weight);
+  white-space: nowrap;
+}
+
+.monitor-disk .bar-container {
+  margin-bottom: 0;
+}
+
+.pill {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--primary-tint);
+  color: var(--monitor-accent);
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+.pill-on {
+  background: var(--success-tint);
+  color: var(--success);
+}
+
+.pill-off {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+/* Bars take the style's accent, but a machine under real pressure still goes
+   amber and then red — no style gets to dress up a box that is on fire. */
+.monitor-card .bar,
+.monitor-strip .bar {
+  border-radius: var(--monitor-bar-radius);
+  background: var(--monitor-accent);
+}
+
+.monitor-card .bar[data-load="mid"] {
+  background: var(--warning);
+}
+
+.monitor-card .bar[data-load="high"] {
+  background: var(--danger);
+}
+
+.monitor-card .bar-container {
+  border-radius: var(--monitor-bar-radius);
+}
+
+/* ========== SPLIT / TICKER STRIPS ========== */
+.monitor-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-md);
+  padding: var(--space-md);
+  background: var(--bg-tertiary);
+  border: var(--monitor-border-width) var(--monitor-border-style) var(--border);
+  border-radius: var(--monitor-radius);
+}
+
+.monitor-ticker {
+  align-items: center;
+  font-size: 0.92em;
+}
+
+.monitor-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--text-primary);
+  font-weight: var(--monitor-value-weight);
+  white-space: nowrap;
+}
+
+.monitor-chip em {
+  color: var(--monitor-accent);
+  font-style: normal;
+  font-weight: var(--monitor-heading-weight);
+  text-transform: uppercase;
+  font-size: 0.78em;
+  letter-spacing: 0.06em;
+}
+
+/* ========== PROCESS LIST (shared with the Processes tab) ========== */
+.monitor-process-modes,
+.sort-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-sm);
+}
+
+.monitor-process-list {
+  max-height: 460px;
+  overflow-y: auto;
+}
+
+.process-section + .process-section {
+  margin-top: var(--space-md);
+}
+
+.process-section-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 0;
+  margin-bottom: var(--space-xs);
+  background: var(--bg-tertiary);
+  color: var(--monitor-accent);
+  font-weight: var(--monitor-heading-weight);
+  font-size: 0.85em;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+#processes .process-section-title {
+  background: var(--bg-secondary);
+}
+
+.process-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  margin-bottom: var(--space-xs);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+#monitor .process-item {
+  background: var(--bg-primary);
+}
+
+.process-item .item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.process-item .item-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.process-item .item-description {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 0.78em;
+  font-style: var(--monitor-label-style);
+}
+
+.process-metrics {
+  display: flex;
+  gap: var(--space-md);
+}
+
+.process-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 62px;
+  color: var(--text-secondary);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--monitor-value-weight);
+}
+
+.process-metric em {
+  font-style: normal;
+  font-size: 0.72em;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.65;
+}
+
+/* The column the list is actually ranked by, so the ordering is never a
+   mystery. */
+.process-metric.is-ranked {
+  color: var(--monitor-accent);
+  font-weight: 700;
+}
+
+.process-metric.is-ranked em {
+  opacity: 1;
+}
+
+@media (max-width: 900px) {
+  #monitor[data-legend="side"] .monitor-body,
+  #monitor[data-monitor-layout="sidebar"] .monitor-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .process-metrics {
+    display: none;
+  }
+}
