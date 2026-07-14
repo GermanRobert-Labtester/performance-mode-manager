@@ -17,7 +17,9 @@ import {
 import { PROCESS_VIEW_IDS, DEFAULT_PROCESS_VIEW } from '../shared/process-views.js';
 import { formatBytes, formatBytesPerSec, formatUptime } from '../shared/format.js';
 import { escapeHtml, bar, truncate } from './gui-dom.js';
-import { renderProcessPanel, renderProcessModes } from './gui-processes.js';
+import {
+  renderProcessPanel, renderProcessModes, renderProcessListOnly, syncProcessModeButtons
+} from './gui-processes.js';
 
 const STORAGE_KEY = 'monitorSettings';
 const LEGACY_FIELDS_KEY = 'monitorFields'; // what the 4-field version wrote
@@ -224,11 +226,33 @@ const CARDS = {
 };
 
 export class MonitorView {
-  constructor({ getStats, onKill }) {
+  constructor({ getStats, onKill, onProcessViewChange }) {
     this.getStats = getStats;
     this.onKill = onKill;
+    this.onProcessViewChange = onProcessViewChange;
     this.settings = loadSettings();
     this.stats = null;
+    this.pointerActive = false;
+    this.pendingRender = false;
+    this.renderFingerprint = '';
+  }
+
+  layoutFingerprint() {
+    const fields = MONITOR_FIELD_IDS.filter(id => this.settings.fields[id]).join(',');
+    return [
+      this.settings.layout,
+      this.settings.style,
+      this.settings.processView,
+      this.settings.focusIndex,
+      fields
+    ].join('|');
+  }
+
+  setProcessView(viewId) {
+    if (!PROCESS_VIEW_IDS.includes(viewId) || this.settings.processView === viewId) return;
+    this.settings.processView = viewId;
+    this.save();
+    this.render();
   }
 
   save() {
@@ -355,27 +379,68 @@ export class MonitorView {
       });
     });
 
-    // Delegated: the panel is re-rendered on every tick, so binding to the
-    // buttons themselves would leak listeners and go stale immediately.
+    // Delegated on the whole monitor tab. Polling re-renders the panel on a timer;
+    // deferring render while the pointer is down keeps clicks from being cancelled
+    // when the DOM is replaced between mousedown and mouseup.
+    const monitorRoot = this.root;
     const content = document.getElementById('monitor-content');
-    content?.addEventListener('click', (event) => {
+
+    const releasePointer = () => {
+      // Let the click event finish before replacing DOM (poll was nuking buttons
+      // between mousedown and mouseup).
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          this.pointerActive = false;
+          if (this.pendingRender) {
+            this.pendingRender = false;
+            this.render();
+          }
+        });
+      });
+    };
+
+    monitorRoot?.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'mouse' || event.pointerType === 'pen') {
+        this.pointerActive = true;
+      }
+    });
+    monitorRoot?.addEventListener('pointerup', releasePointer);
+    monitorRoot?.addEventListener('pointercancel', releasePointer);
+
+    const applyProcessView = (viewId) => {
+      if (!viewId || viewId === this.settings.processView) return;
+      this.settings.processView = viewId;
+      this.save();
+      this.onProcessViewChange?.(viewId);
+      this.renderFingerprint = '';
+      this.render();
+    };
+
+    const handleMonitorPointerDown = (event) => {
+      if (event.button !== 0) return;
       const viewBtn = event.target.closest('[data-process-view]');
       if (viewBtn) {
-        this.settings.processView = viewBtn.dataset.processView;
-        this.save();
-        this.render();
+        event.preventDefault();
+        applyProcessView(viewBtn.dataset.processView);
         return;
       }
       const navBtn = event.target.closest('[data-panel-index]');
       if (navBtn) {
+        event.preventDefault();
         this.settings.focusIndex = Number(navBtn.dataset.panelIndex);
         this.save();
+        this.renderFingerprint = '';
         this.render();
-        return;
       }
+    };
+
+    const handleMonitorClick = (event) => {
       const killBtn = event.target.closest('[data-action="kill"]');
       if (killBtn) this.onKill?.(killBtn.dataset.pid);
-    });
+    };
+
+    monitorRoot?.addEventListener('pointerdown', handleMonitorPointerDown);
+    content?.addEventListener('click', handleMonitorClick);
   }
 
   // The attributes are the whole styling contract: CSS keys every style, layout,
@@ -425,6 +490,10 @@ export class MonitorView {
       container.innerHTML = '<div class="loading">Failed to load extended stats.</div>';
       return;
     }
+    if (this.pointerActive) {
+      this.pendingRender = true;
+      return;
+    }
     this.render();
   }
 
@@ -439,22 +508,105 @@ export class MonitorView {
       }));
   }
 
+  updateTopProcessesCard(article) {
+    const modes = article.querySelector('.monitor-process-modes');
+    const list = article.querySelector('.monitor-process-list');
+    if (!modes || !list) return false;
+    syncProcessModeButtons(modes, this.settings.processView);
+    list.innerHTML = renderProcessListOnly(
+      this.stats?.topProcesses ?? [],
+      this.settings.processView
+    );
+    return true;
+  }
+
+  updateValuesInPlace(cards) {
+    const container = document.getElementById('monitor-content');
+    if (!container) return false;
+    const layout = this.settings.layout;
+
+    if (layout === 'ticker') {
+      const strip = container.querySelector('.monitor-ticker');
+      if (!strip) return false;
+      strip.innerHTML = this.chips(cards);
+      return true;
+    }
+
+    if (layout === 'split') {
+      const strip = container.querySelector('.monitor-strip:not(.monitor-ticker)');
+      if (!strip) return false;
+      const metrics = cards.filter(card => card.id !== 'topProcesses');
+      strip.innerHTML = metrics.length
+        ? this.chips(metrics)
+        : '<span class="custom-empty">No metric panels enabled.</span>';
+      const procCard = cards.find(card => card.id === 'topProcesses');
+      if (procCard) {
+        const article = container.querySelector('[data-field="topProcesses"]');
+        if (!article || !this.updateTopProcessesCard(article)) return false;
+      }
+      return true;
+    }
+
+    if (SINGLE_PANEL_LAYOUTS.has(layout)) {
+      const index = this.settings.focusIndex;
+      const current = cards[index];
+      if (!current) return false;
+      const article = container.querySelector(`[data-field="${current.id}"]`);
+      if (!article) return false;
+      if (current.id === 'topProcesses') {
+        if (!this.updateTopProcessesCard(article)) return false;
+      } else {
+        const body = article.querySelector('.monitor-card-body');
+        if (!body) return false;
+        body.innerHTML = current.html;
+      }
+      container.querySelectorAll('[data-panel-index]').forEach(btn => {
+        const active = Number(btn.dataset.panelIndex) === index;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+      return true;
+    }
+
+    for (const card of cards) {
+      const article = container.querySelector(`[data-field="${card.id}"]`);
+      if (!article) return false;
+      if (card.id === 'topProcesses') {
+        if (!this.updateTopProcessesCard(article)) return false;
+        continue;
+      }
+      const body = article.querySelector('.monitor-card-body');
+      if (!body) return false;
+      body.innerHTML = card.html;
+    }
+    return true;
+  }
+
   render() {
     const container = document.getElementById('monitor-content');
     if (!container) return;
     if (!this.anyFieldEnabled()) {
       container.innerHTML = '<div class="loading">Enable parameters to see live data…</div>';
+      this.renderFingerprint = '';
       return;
     }
 
     const cards = this.buildCards();
     if (cards.length === 0) {
       container.innerHTML = '<div class="loading">Collecting system data…</div>';
+      this.renderFingerprint = '';
       return;
     }
 
     const layout = this.settings.layout;
     this.settings.focusIndex = Math.min(this.settings.focusIndex, cards.length - 1);
+    const fingerprint = this.layoutFingerprint();
+
+    if (fingerprint === this.renderFingerprint && this.updateValuesInPlace(cards)) {
+      return;
+    }
+
+    this.renderFingerprint = fingerprint;
     container.innerHTML = SINGLE_PANEL_LAYOUTS.has(layout)
       ? this.renderSinglePanel(cards, layout)
       : layout === 'split' ? this.renderSplit(cards)
@@ -466,7 +618,7 @@ export class MonitorView {
     return `
       <article class="monitor-card" data-field="${card.id}">
         <h4>${escapeHtml(card.title)}</h4>
-        ${card.html}
+        <div class="monitor-card-body">${card.html}</div>
       </article>`;
   }
 

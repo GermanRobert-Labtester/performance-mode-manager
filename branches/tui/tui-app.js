@@ -18,14 +18,21 @@ import {
   formatHeader, formatSubtle, formatWarning, formatSuccess, formatInfo,
   formatServiceName, formatImpact
 } from './themes.js';
-import { createRenderContext, joinHorizontal, padTo } from './monitor-render.js';
+import { createRenderContext, joinHorizontal, padTo, plainWidth } from './monitor-render.js';
 import { buildFieldBlocks } from './monitor-fields.js';
 import { renderLayout, layoutOverhead } from './monitor-layouts.js';
-import { enableMouse, disableMouse, isMouseSequence, parseClicks, hitTest } from './monitor-mouse.js';
+import {
+  enableMouse, disableMouse, createTerminalInput, hitTest
+} from './monitor-input.js';
 import readline from 'readline';
 import fs from 'fs/promises';
+import { readFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PACKAGE_JSON = JSON.parse(readFileSync(path.join(__dirname, '../../package.json'), 'utf8'));
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'performance-mode-manager');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'tui-config.json');
@@ -89,8 +96,16 @@ class PerformanceModeTUI {
     process.stdout.write(ALT_SCREEN_ENTER);
     this.clear();
     this.printHeader();
-    console.log(`${this.theme.info}Loading system data...${this.theme.reset}`);
-    await this.loadData();
+    
+    this.showLoading('Loading system data');
+    try {
+      await this.loadData();
+      this.clearLoading();
+      this.showSuccess('System data loaded');
+    } catch (error) {
+      this.clearLoading();
+      this.showError(`Failed to load system data: ${error.message}`);
+    }
 
     this.rl = readline.createInterface({
       input: process.stdin,
@@ -278,15 +293,25 @@ class PerformanceModeTUI {
   // its clickable regions, so the header is built as lines and printed from them
   // rather than logged as one multi-line template.
   headerLines() {
-    const { primary, bold, reset, dim } = this.theme;
+    const { primary, bold, reset, dim, success, accent } = this.theme;
+    const version = PACKAGE_JSON.version || '1.0.0';
+    
     if (this.density === 'compact') {
-      return [`${primary}${bold}⚡ Performance Mode Manager${reset} ${dim}· TUI${reset}`];
+      const profileIndicator = `${accent}${this.selectedProfile.toUpperCase()}${reset}`;
+      const themeIndicator = `${dim}${this.theme.name}${reset}`;
+      return [`${primary}${bold}⚡ Performance Mode Manager${reset} ${dim}·${reset} ${profileIndicator} ${dim}·${reset} ${themeIndicator} ${dim}· v${version}${reset}`];
     }
+    
+    // Enhanced header with version and status information
+    const profileStatus = `${accent}${this.selectedProfile.toUpperCase()}${reset} ${dim}·${reset} ${this.theme.name}`;
+    const activeIndicator = `${success}●${reset} ${dim}Active${reset}`;
+    
     const box = [
-      '╔════════════════════════════════════════════════════════════╗',
-      '║     ⚡ Performance Mode Manager - Terminal Edition ⚡      ║',
-      '║          System Performance Optimization CLI               ║',
-      '╚════════════════════════════════════════════════════════════╝'
+      '╔═══════════════════════════════════════════════════════════════════════╗',
+      `║    ⚡ Performance Mode Manager - Terminal Edition v${version} ${activeIndicator.padEnd(20)}║`,
+      '║                                                                              ║',
+      `║     🎯 ${bold}Active Profile:${reset} ${profileStatus.padEnd(50)}║`,
+      '╚═══════════════════════════════════════════════════════════════════════╝'
     ];
     return ['', ...box.map(line => `${primary}${bold}${line}${reset}`)];
   }
@@ -296,72 +321,113 @@ class PerformanceModeTUI {
   }
 
   printStats() {
-    const { bold, dim, reset, accent, primary, warning } = this.theme;
+    const { bold, dim, reset, accent, primary, warning, success } = this.theme;
     const { cpu, ram, gpu, power, temp } = this.stats;
 
-    console.log(`${bold}📊 System Statistics${reset}`);
-    console.log(this.progressBar.render(cpu, 100, 'CPU:  '));
-    console.log(this.progressBar.render(ram, 100, 'RAM:  '));
-    console.log(this.progressBar.render(gpu, 100, 'GPU:  '));
-
-    // Power is only exposed on battery-backed hardware; desktops read 0.
-    const powerText = power > 0 ? `${accent}${power.toFixed(2)}W${reset}` : `${dim}n/a${reset}`;
-    const tempText = temp > 0
-      ? `${formatTemp(temp)} ${temp.toFixed(1)}°C`
-      : `${formatTemp(temp)} ${dim}n/a${reset}`;
+    // Enhanced stats display with better visual hierarchy
     if (this.density === 'compact') {
-      console.log(
-        `${powerText} · ${tempText} · ${primary}${this.selectedProfile.toUpperCase()}${reset}` +
-        ` · ${dim}${this.theme.name}${reset}`
-      );
+      console.log(`${bold}📊 CPU${reset} ${this.progressBar.render(cpu, 100, '')} ${dim}${cpu.toFixed(1)}%${reset}`);
+      console.log(`${bold}🖥️ RAM${reset} ${this.progressBar.render(ram, 100, '')} ${dim}${ram.toFixed(1)}%${reset}`);
+      console.log(`${bold}🎮 GPU${reset} ${this.progressBar.render(gpu, 100, '')} ${dim}${gpu.toFixed(1)}%${reset}`);
+      
+      const powerText = power > 0 ? `${accent}${power.toFixed(2)}W${reset}` : `${dim}n/a${reset}`;
+      const tempText = temp > 0
+        ? `${formatTemp(temp)} ${accent}${temp.toFixed(1)}°C${reset}`
+        : `${formatTemp(temp)} ${dim}n/a${reset}`;
+      
+      console.log(`${bold}⚡ PWR${reset}: ${powerText}  ${bold}🌡️ TMP${reset}: ${tempText}`);
     } else {
-      console.log(`${dim}─────────────────────────────────────${reset}`);
-      console.log(`Power:          ${powerText}`);
-      console.log(`Temp:           ${tempText}`);
-      console.log(`Active Profile: ${primary}${this.selectedProfile.toUpperCase()}${reset}`);
-      console.log(`Theme:          ${primary}${this.theme.name}${reset}`);
-    }
-
-    const customCount = this.customServices.size + this.customProcesses.size;
-    if (customCount > 0) {
-      console.log(
-        `${warning}Custom selection: ${this.customServices.size} services, ` +
-        `${this.customProcesses.size} processes${reset}`
-      );
+      console.log(`${primary}╭─────────────────────────────────────────────────────────────────${reset}`);
+      console.log(`│ ${bold}📊 SYSTEM STATISTICS${reset}`);
+      console.log(`├─────────────────────────────────────────────────────────────────${reset}`);
+      
+      // CPU with visual indicator
+      const cpuStatus = cpu > 80 ? warning : cpu > 60 ? accent : success;
+      console.log(`│ ${bold}CPU:${reset}  ${this.progressBar.render(cpu, 100, '')} ${cpuStatus}${cpu.toFixed(1)}%${reset}`);
+      
+      // RAM with visual indicator  
+      const ramStatus = ram > 85 ? warning : ram > 70 ? accent : success;
+      console.log(`│ ${bold}RAM:${reset}  ${this.progressBar.render(ram, 100, '')} ${ramStatus}${ram.toFixed(1)}%${reset}`);
+      
+      // GPU with visual indicator
+      const gpuStatus = gpu > 80 ? warning : gpu > 60 ? accent : success;
+      console.log(`│ ${bold}GPU:${reset}  ${this.progressBar.render(gpu, 100, '')} ${gpuStatus}${gpu.toFixed(1)}%${reset}`);
+      
+      console.log(`│`);
+      
+      // Power and temperature section
+      const powerText = power > 0 ? `${accent}${power.toFixed(2)}W${reset}` : `${dim}n/a${reset}`;
+      const tempText = temp > 0
+        ? `${formatTemp(temp)} ${accent}${temp.toFixed(1)}°C${reset}`
+        : `${formatTemp(temp)} ${dim}n/a${reset}`;
+      
+      console.log(`│ ${bold}Power:${reset} ${powerText.padEnd(20)} ${bold}Temp:${reset} ${tempText}`);
+      
+      // Status section
+      console.log(`│`);
+      console.log(`│ ${bold}Active Profile:${reset} ${primary}${this.selectedProfile.toUpperCase()}${reset}`);
+      console.log(`│ ${bold}Theme:${reset}          ${primary}${this.theme.name}${reset}`);
+      
+      const customCount = this.customServices.size + this.customProcesses.size;
+      if (customCount > 0) {
+        console.log(`│ ${bold}Custom:${reset}        ${warning}${this.customServices.size} services, ${this.customProcesses.size} processes${reset}`);
+      }
+      
+      console.log(`╰─────────────────────────────────────────────────────────────────${reset}`);
     }
   }
 
   printMenu() {
-    const { bold, reset, dim } = this.theme;
+    const { bold, reset, dim, success, primary, info } = this.theme;
+    
+    // Add keyboard shortcuts legend
+    const shortcutsLegend = `${dim}[↑↓] Navigate · [Enter] Select · [Esc/q] Exit · [?] Help${reset}`;
+    
     if (this.density === 'compact') {
       const parts = PROFILE_ORDER.map((key, idx) => {
-        const marker = this.selectedProfile === key ? `${this.theme.success}●${reset}` : '';
+        const marker = this.selectedProfile === key ? `${success}●${reset}` : `${dim}○${reset}`;
         return `${idx + 1}${marker} ${PROFILES[key].name}`;
       });
       console.log(`\n${bold}${parts.join(`${dim} · ${reset}`)}${reset}`);
       console.log(
         `${dim}6 Custom · 7 Services · 8 Processes · 9 Themes · m Monitor · ` +
-        `d Density · l Live:${this.liveRedraw ? 'on' : 'off'} · r Refresh · 0 Exit${reset}`
+        `d Density · l Live:${this.liveRedraw ? success + 'ON' : dim + 'off'}${reset} · ` +
+        `r Refresh · 0 Exit${reset}`
       );
+      console.log(`\n${shortcutsLegend}`);
       return;
     }
-    console.log(`\n${bold}🎯 Profiles${reset}`);
+    
+    // Enhanced detailed menu with better visual hierarchy
+    console.log(`\n${primary}╭─────────────────────────────────────────────────────${reset}`);
+    console.log(`│ ${bold}🎯 PROFILES${reset} ${shortcutsLegend}`);
+    console.log(`├─────────────────────────────────────────────────────${reset}`);
+    
     PROFILE_ORDER.forEach((key, idx) => {
       const profile = PROFILES[key];
-      const marker = this.selectedProfile === key ? `${this.theme.success}●${reset}` : ' ';
-      console.log(`${marker} ${idx + 1}. ${profile.icon}  ${profile.name} ${dim}— ${profile.description}${reset}`);
+      const marker = this.selectedProfile === key ? `${success}●${reset}` : `${dim}○${reset}`;
+      const activeIndicator = this.selectedProfile === key ? `${primary}← Active${reset}` : '';
+      console.log(`│ ${marker} ${idx + 1}. ${profile.icon}  ${bold}${profile.name}${reset} ${dim}— ${profile.description}${reset} ${activeIndicator}`);
     });
 
-    console.log(`\n${bold}🔧 Tools${reset}`);
-    console.log(`  6. ⚙️  Custom Mode (pick services/processes)`);
-    console.log(`  7. 📋 View Services`);
-    console.log(`  8. 💻 View Processes`);
-    console.log(`  9. 🎨 Theme Settings`);
-    console.log(`  m. 🌡️  System Monitor (temps, per-core CPU, disk, network...)`);
-    console.log(`  d. 📐 Density: ${this.density} (toggle compact/detailed)`);
-    console.log(`  l. 🔴 Live redraw: ${this.liveRedraw ? 'ON' : 'off'} (toggle)`);
-    console.log(`  r. 🔄 Refresh data`);
-    console.log(`  0. 🚪 Exit`);
+    console.log(`│`);
+    console.log(`│ ${bold}🔧 TOOLS & SETTINGS${reset}`);
+    console.log(`├─────────────────────────────────────────────────────${reset}`);
+    console.log(`│  6. ⚙️  ${bold}Custom Mode${reset} ${dim}— pick services/processes${reset}`);
+    console.log(`│  7. 📋 ${bold}View Services${reset}`);
+    console.log(`│  8. 💻 ${bold}View Processes${reset}`);
+    console.log(`│  9. 🎨 ${bold}Theme Settings${reset}`);
+    console.log(`│  m. 🌡️  ${bold}System Monitor${reset} ${dim}— temps, CPU, disk, network...${reset}`);
+    console.log(`│`);
+    console.log(`│ ${bold}⚡ QUICK ACTIONS${reset}`);
+    console.log(`├─────────────────────────────────────────────────────${reset}`);
+    console.log(`│  d. 📐 ${bold}Density${reset}: ${this.density === 'detailed' ? primary + 'detailed' : dim + 'compact'}${reset} ${dim}— toggle${reset}`);
+    console.log(`│  l. 🔴 ${bold}Live Redraw${reset}: ${this.liveRedraw ? success + 'ON' : dim + 'off'}${reset} ${dim}— toggle${reset}`);
+    console.log(`│  r. 🔄 ${bold}Refresh Data${reset}`);
+    console.log(`│`);
+    console.log(`╰─────────────────────────────────────────────────────${reset}`);
+    console.log(`│  0. 🚪 ${bold}Exit${reset}${' '.repeat(40)}q. 🚪 ${bold}Exit${reset}`);
+    console.log(`╰─────────────────────────────────────────────────────${reset}`);
   }
 
   // --- Input helpers ---------------------------------------------------------
@@ -394,6 +460,83 @@ class PerformanceModeTUI {
     await this.ask(`\n${this.theme.dim}Press Enter to continue...${this.theme.reset}`);
   }
 
+  // --- Loading & Feedback -------------------------------------------------------
+
+  showLoading(message = 'Loading...') {
+    const { info, dim, reset } = this.theme;
+    process.stdout.write(`${info}⏳ ${message}${dim}...${reset}`);
+  }
+
+  clearLoading() {
+    // Move cursor up and clear the loading line
+    process.stdout.write('\x1b[1A\x1b[2K');
+  }
+
+  delay(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  showSuccess(message) {
+    const { success, reset } = this.theme;
+    console.log(`${success}✓ ${message}${reset}`);
+  }
+
+  showWarning(message) {
+    const { warning, reset } = this.theme;
+    console.log(`${warning}⚠ ${message}${reset}`);
+  }
+
+  showError(message) {
+    const { error, reset } = this.theme;
+    console.log(`${error}✗ ${message}${reset}`);
+  }
+
+  // --- Help System -------------------------------------------------------------
+
+  showHelp() {
+    const { bold, reset, dim, primary, success, info } = this.theme;
+    
+    this.clear();
+    this.printHeader();
+    
+    console.log(`${primary}╭─────────────────────────────────────────────────────────────────${reset}`);
+    console.log(`│ ${bold}📖 HELP & KEYBOARD SHORTCUTS${reset}`);
+    console.log(`├─────────────────────────────────────────────────────────────────${reset}`);
+    
+    console.log(`│ ${bold}NAVIGATION:${reset}`);
+    console.log(`│   ${dim}↑↓${reset} Arrow keys       ${dim}—${reset} Navigate between options`);
+    console.log(`│   ${dim}Enter${reset}            ${dim}—${reset} Select highlighted option`);
+    console.log(`│   ${dim}Esc${reset} / ${dim}q${reset}            ${dim}—${reset} Exit current screen`);
+    console.log(`│   ${dim}?${reset}               ${dim}—${reset} Show this help screen`);
+    
+    console.log(`│`);
+    console.log(`│ ${bold}MAIN MENU SHORTCUTS:${reset}`);
+    console.log(`│   ${dim}1-5${reset}              ${dim}—${reset} Select performance profiles`);
+    console.log(`│   ${dim}6${reset}               ${dim}—${reset} Custom mode (services/processes)`);
+    console.log(`│   ${dim}7${reset}               ${dim}—${reset} View system services`);
+    console.log(`│   ${dim}8${reset}               ${dim}—${reset} View running processes`);
+    console.log(`│   ${dim}9${reset}               ${dim}—${reset} Theme settings`);
+    console.log(`│   ${dim}m${reset}               ${dim}—${reset} System monitor`);
+    console.log(`│   ${dim}d${reset}               ${dim}—${reset} Toggle density (compact/detailed)`);
+    console.log(`│   ${dim}l${reset}               ${dim}—${reset} Toggle live redraw`);
+    console.log(`│   ${dim}r${reset}               ${dim}—${reset} Refresh system data`);
+    console.log(`│   ${dim}0${reset} / ${dim}q${reset}           ${dim}—${reset} Exit application`);
+    
+    console.log(`│`);
+    console.log(`│ ${bold}VISUAL INDICATORS:${reset}`);
+    console.log(`│   ${success}●${reset} ${dim}—${reset} Currently active selection`);
+    console.log(`│   ${dim}○${reset} ${dim}—${reset} Available option`);
+    console.log(`│   ${primary}← Active${reset}   ${dim}—${reset} Currently applied setting`);
+    
+    console.log(`│`);
+    console.log(`│ ${bold}STATUS COLORS:${reset}`);
+    console.log(`│   ${success}Green${reset}          ${dim}—${reset} Normal operation`);
+    console.log(`│   ${accent}Yellow${reset}         ${dim}—${reset} Moderate usage`);
+    console.log(`│   ${warning}Orange/Red${reset}    ${dim}—${reset} High usage/warning`);
+    
+    console.log(`╰─────────────────────────────────────────────────────────────────${reset}`);
+  }
+
   // --- Main loop -------------------------------------------------------------
 
   async menuLoop() {
@@ -421,6 +564,10 @@ class PerformanceModeTUI {
     }
 
     switch (normalized) {
+      case '?': 
+        this.showHelp();
+        await this.pause();
+        break;
       case '6': await this.showCustomMode(); break;
       case '7': await this.showServices(); break;
       case '8': await this.showProcesses(); break;
@@ -436,8 +583,16 @@ class PerformanceModeTUI {
         await this.saveConfig();
         break;
       case 'r':
-        console.log(`${this.theme.info}Refreshing...${this.theme.reset}`);
-        await this.loadData();
+        this.showLoading('Refreshing system data');
+        try {
+          await this.loadData();
+          this.clearLoading();
+          this.showSuccess('Data refreshed successfully');
+        } catch (error) {
+          this.clearLoading();
+          this.showError(`Failed to refresh data: ${error.message}`);
+        }
+        await this.pause();
         break;
       case '0':
       case 'q':
@@ -445,8 +600,8 @@ class PerformanceModeTUI {
         break;
       default:
         if (normalized !== '') {
-          console.log(`${this.theme.error}Unknown option: ${choice}${this.theme.reset}`);
-          await this.delay(800);
+          this.showError(`Unknown option: ${choice}`);
+          await this.delay(1000);
         }
     }
   }
@@ -694,26 +849,23 @@ class PerformanceModeTUI {
   // a click can be resolved back to a view without re-deriving the geometry.
   processButtonRow(ctx, row) {
     const { dim, reset } = this.theme;
-    const prefix = '   Processes: ';
     let line = `   ${dim}Processes:${reset} `;
-    let col = prefix.length + 1; // terminal columns are 1-indexed
     const targets = [];
 
     PROCESS_VIEWS.forEach(view => {
       const text = ` ${view.label} `;
       const active = view.id === this.processView;
-      line += active
+      const colStart = plainWidth(line) + 1;
+      const segment = active
         ? `${ctx.accent}${ctx.text.header}[${text}]${reset} `
         : `${dim}[${text}]${reset} `;
-
-      const width = text.length + 2; // the two brackets
+      line += segment;
       targets.push({
         row,
-        colStart: col,
-        colEnd: col + width - 1,
+        colStart,
+        colEnd: plainWidth(line),
         action: { type: 'processView', id: view.id }
       });
-      col += width + 1; // + the separating space
     });
 
     return { line, targets };
@@ -757,10 +909,10 @@ class PerformanceModeTUI {
     if (this.showsProcessPanel()) {
       // The strip sits in the fixed chrome rather than the scrolling body, so a
       // click always lands on the button the user can see.
-      const row = lines.length + 1;
-      const { line, targets: hits } = this.processButtonRow(ctx, row);
+      const { line, targets: hits } = this.processButtonRow(ctx, lines.length + 1);
       lines.push(line);
-      targets.push(...hits);
+      const processRow = lines.length;
+      hits.forEach(target => targets.push({ ...target, row: processRow }));
     }
 
     lines.push(rule);
@@ -878,8 +1030,8 @@ class PerformanceModeTUI {
     const wasPaused = process.stdin.isPaused();
     process.stdin.setRawMode(true);
     process.stdin.resume();
-    readline.emitKeypressEvents(process.stdin);
     enableMouse();
+    const terminalInput = createTerminalInput();
 
     let keepRunning = true;
 
@@ -889,96 +1041,98 @@ class PerformanceModeTUI {
       await this.saveConfig();
     };
 
-    // Mouse clicks arrive on the raw stream; Node's keypress parser has no idea
-    // what they are, so they are read here and filtered out of onKeypress below.
-    const onData = async (chunk) => {
-      if (!keepRunning) return;
-      const actions = parseClicks(chunk)
-        .map(click => hitTest(this.clickTargets, click))
-        .filter(Boolean);
-      if (actions.length === 0) return;
-
-      let changed = false;
-      for (const action of actions) {
-        if (action.type === 'processView' && action.id !== this.processView) {
-          this.processView = action.id;
-          changed = true;
+    const handleInput = async ({ clicks, keys }) => {
+      if (clicks.length > 0) {
+        const actions = clicks
+          .map(click => hitTest(this.clickTargets, click))
+          .filter(Boolean);
+        let changed = false;
+        for (const action of actions) {
+          if (action.type === 'processView' && action.id !== this.processView) {
+            this.processView = action.id;
+            changed = true;
+          }
+        }
+        if (changed) {
+          await this.saveConfig();
+          this.drawMonitorScreen(stats);
+          return;
         }
       }
-      if (!changed) return;
-      await this.saveConfig();
-      this.drawMonitorScreen(stats);
-    };
 
-    const onKeypress = async (str, key) => {
-      if (!keepRunning) return;
-      if (key && isMouseSequence(key.sequence)) return;
+      for (const key of keys) {
+        const str = key.str ?? '';
+        const name = key.name;
 
-      const name = key?.name;
-      if (str === 'q' || name === 'escape' || (key?.ctrl && name === 'c')) {
-        keepRunning = false;
+        if (str === 'q' || name === 'escape' || (key.ctrl && name === 'ctrl-c')) {
+          keepRunning = false;
+          return;
+        }
+
+        const field = MONITOR_FIELDS.find(entry => entry.key === str);
+        if (field) {
+          await applyFieldToggle(field.id);
+        } else if (name === 'up' || str === 'w' || str === 'k') {
+          this.monitorScrollOffset = Math.max(0, this.monitorScrollOffset - 1);
+        } else if (name === 'down' || str === 's' || str === 'j') {
+          this.monitorScrollOffset = Math.min(this.monitorMaxScroll, this.monitorScrollOffset + 1);
+        } else if (name === 'pageup') {
+          this.monitorScrollOffset = Math.max(0, this.monitorScrollOffset - 5);
+        } else if (name === 'pagedown') {
+          this.monitorScrollOffset = Math.min(this.monitorMaxScroll, this.monitorScrollOffset + 5);
+        } else if (name === 'left' || name === 'right') {
+          if (SINGLE_PANEL_LAYOUTS.has(this.monitorLayout)) {
+            const step = name === 'right' ? 1 : -1;
+            this.monitorFocusIndex = Math.max(0, this.monitorFocusIndex + step);
+            this.monitorScrollOffset = 0;
+          }
+        } else if (str === 'a') {
+          this.monitorAutoRedraw = !this.monitorAutoRedraw;
+          startTimer();
+          await this.saveConfig();
+        } else if (str === 't' || str === 'T') {
+          const step = str === 'T' ? prevIn : nextIn;
+          this.setMonitorStyle(step(STYLE_IDS, this.monitorStyleId));
+          await this.saveConfig();
+        } else if (str === 'v' || str === 'V') {
+          const step = str === 'V' ? prevIn : nextIn;
+          this.monitorLayout = step(MONITOR_LAYOUT_IDS, this.monitorLayout);
+          this.monitorScrollOffset = 0;
+          await this.saveConfig();
+        } else if (str === 'h') {
+          this.monitorLegend = nextIn(LEGEND_POSITIONS, this.monitorLegend);
+          await this.saveConfig();
+        } else if (str === 'b') {
+          this.monitorBold = !this.monitorBold;
+          await this.saveConfig();
+        } else if (str === 'l') {
+          this.monitorUnderline = !this.monitorUnderline;
+          await this.saveConfig();
+        } else if (str === 'c') {
+          this.processView = nextProcessView(this.processView);
+          await this.saveConfig();
+        } else if (str === 'p') {
+          this.monitorPrecision = (this.monitorPrecision + 1) % PRECISION_STEPS;
+          await this.saveConfig();
+        } else if (str === 'u') {
+          this.monitorRefreshRateMs = nextIn(REFRESH_RATES_MS, this.monitorRefreshRateMs);
+          startTimer();
+          await this.saveConfig();
+        } else {
+          continue;
+        }
+
+        this.drawMonitorScreen(stats);
         return;
       }
-
-      const field = MONITOR_FIELDS.find(entry => entry.key === str);
-      if (field) {
-        await applyFieldToggle(field.id);
-      } else if (name === 'up' || str === 'w' || str === 'k') {
-        this.monitorScrollOffset = Math.max(0, this.monitorScrollOffset - 1);
-      } else if (name === 'down' || str === 's' || str === 'j') {
-        this.monitorScrollOffset = Math.min(this.monitorMaxScroll, this.monitorScrollOffset + 1);
-      } else if (name === 'pageup') {
-        this.monitorScrollOffset = Math.max(0, this.monitorScrollOffset - 5);
-      } else if (name === 'pagedown') {
-        this.monitorScrollOffset = Math.min(this.monitorMaxScroll, this.monitorScrollOffset + 5);
-      } else if (name === 'left' || name === 'right') {
-        // Only Sidebar and Focus show one panel at a time, so only they have a
-        // selection for these keys to move.
-        if (SINGLE_PANEL_LAYOUTS.has(this.monitorLayout)) {
-          const step = name === 'right' ? 1 : -1;
-          this.monitorFocusIndex = Math.max(0, this.monitorFocusIndex + step);
-          this.monitorScrollOffset = 0;
-        }
-      } else if (str === 'a') {
-        this.monitorAutoRedraw = !this.monitorAutoRedraw;
-        startTimer();
-        await this.saveConfig();
-      } else if (str === 't' || str === 'T') {
-        // Shift steps backwards, so a style you overshot is one keypress away
-        // rather than fourteen.
-        const step = str === 'T' ? prevIn : nextIn;
-        this.setMonitorStyle(step(STYLE_IDS, this.monitorStyleId));
-        await this.saveConfig();
-      } else if (str === 'v' || str === 'V') {
-        const step = str === 'V' ? prevIn : nextIn;
-        this.monitorLayout = step(MONITOR_LAYOUT_IDS, this.monitorLayout);
-        this.monitorScrollOffset = 0;
-        await this.saveConfig();
-      } else if (str === 'h') {
-        this.monitorLegend = nextIn(LEGEND_POSITIONS, this.monitorLegend);
-        await this.saveConfig();
-      } else if (str === 'b') {
-        this.monitorBold = !this.monitorBold;
-        await this.saveConfig();
-      } else if (str === 'l') {
-        this.monitorUnderline = !this.monitorUnderline;
-        await this.saveConfig();
-      } else if (str === 'c') {
-        this.processView = nextProcessView(this.processView);
-        await this.saveConfig();
-      } else if (str === 'p') {
-        this.monitorPrecision = (this.monitorPrecision + 1) % PRECISION_STEPS;
-        await this.saveConfig();
-      } else if (str === 'u') {
-        this.monitorRefreshRateMs = nextIn(REFRESH_RATES_MS, this.monitorRefreshRateMs);
-        startTimer();
-        await this.saveConfig();
-      }
-
-      this.drawMonitorScreen(stats);
     };
 
-    process.stdin.on('keypress', onKeypress);
+    // Own the raw stream — do not use readline.emitKeypressEvents here.
+    const onData = async (chunk) => {
+      if (!keepRunning) return;
+      await handleInput(terminalInput.feed(chunk));
+    };
+
     process.stdin.on('data', onData);
 
     while (keepRunning) {
@@ -989,7 +1143,7 @@ class PerformanceModeTUI {
     // on the way out or the user's shell fills with escape sequences.
     if (redrawTimer) clearInterval(redrawTimer);
     disableMouse();
-    process.stdin.removeListener('keypress', onKeypress);
+    terminalInput.reset();
     process.stdin.removeListener('data', onData);
     process.stdin.setRawMode(wasRaw);
     if (wasPaused) process.stdin.pause();

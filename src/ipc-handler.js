@@ -5,7 +5,7 @@ import { promisify } from 'util';
 const execAsync = promisify(exec);
 
 // IPC handler for getting system services
-ipcMain.handle('get-services', async () => {
+ipcMain.handle('getServices', async () => {
   try {
     const { stdout } = await execAsync('systemctl list-units --type=service --all --no-pager --output=json');
     const services = JSON.parse(stdout);
@@ -37,7 +37,7 @@ ipcMain.handle('get-services', async () => {
 });
 
 // IPC handler for getting running processes
-ipcMain.handle('get-processes', async () => {
+ipcMain.handle('getProcesses', async () => {
   try {
     const { stdout } = await execAsync('ps aux --no-headers');
     const lines = stdout.trim().split('\n');
@@ -60,7 +60,7 @@ ipcMain.handle('get-processes', async () => {
 });
 
 // IPC handler for system stats
-ipcMain.handle('get-system-stats', async () => {
+ipcMain.handle('getSystemStats', async () => {
   try {
     let cpu = 0;
     let ram = 0;
@@ -108,8 +108,17 @@ ipcMain.handle('get-system-stats', async () => {
 });
 
 // IPC handler for stopping a service
-ipcMain.handle('stop-service', async (event, serviceName) => {
+ipcMain.handle('stopService', async (event, serviceName) => {
   try {
+    if (!serviceName || typeof serviceName !== 'string') {
+      return { success: false, error: 'Invalid service name' };
+    }
+    
+    // Basic validation to prevent command injection
+    if (!/^[a-zA-Z0-9_.@-]+$/.test(serviceName)) {
+      return { success: false, error: 'Invalid service name format' };
+    }
+    
     await execAsync(`pkexec systemctl stop ${serviceName}.service`);
     return { success: true };
   } catch (error) {
@@ -119,8 +128,17 @@ ipcMain.handle('stop-service', async (event, serviceName) => {
 });
 
 // IPC handler for starting a service
-ipcMain.handle('start-service', async (event, serviceName) => {
+ipcMain.handle('startService', async (event, serviceName) => {
   try {
+    if (!serviceName || typeof serviceName !== 'string') {
+      return { success: false, error: 'Invalid service name' };
+    }
+    
+    // Basic validation to prevent command injection
+    if (!/^[a-zA-Z0-9_.@-]+$/.test(serviceName)) {
+      return { success: false, error: 'Invalid service name format' };
+    }
+    
     await execAsync(`pkexec systemctl start ${serviceName}.service`);
     return { success: true };
   } catch (error) {
@@ -130,9 +148,19 @@ ipcMain.handle('start-service', async (event, serviceName) => {
 });
 
 // IPC handler for killing a process
-ipcMain.handle('kill-process', async (event, pid) => {
+ipcMain.handle('killProcess', async (event, pid) => {
   try {
-    process.kill(parseInt(pid), 'SIGTERM');
+    const pidNum = parseInt(pid);
+    if (isNaN(pidNum) || pidNum <= 0) {
+      return { success: false, error: 'Invalid PID' };
+    }
+    
+    // Don't allow killing critical system processes
+    if (pidNum === 1 || pidNum === process.pid) {
+      return { success: false, error: 'Cannot kill critical process' };
+    }
+    
+    process.kill(pidNum, 'SIGTERM');
     return { success: true };
   } catch (error) {
     console.error(`Error killing process ${pid}:`, error);
@@ -141,7 +169,7 @@ ipcMain.handle('kill-process', async (event, pid) => {
 });
 
 // IPC handler for applying profiles
-ipcMain.handle('apply-profile', async (event, profile) => {
+ipcMain.handle('applyProfile', async (event, profile) => {
   try {
     for (const service of profile.services) {
       await execAsync(`pkexec systemctl stop ${service}.service 2>/dev/null || true`);

@@ -1,12 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('api', {
-  getServices: () => ipcRenderer.invoke('get-services'),
-  getProcesses: () => ipcRenderer.invoke('get-processes'),
-  getSystemStats: () => ipcRenderer.invoke('get-system-stats'),
-  stopService: (name) => ipcRenderer.invoke('stop-service', name),
-  startService: (name) => ipcRenderer.invoke('start-service', name),
-  killProcess: (pid) => ipcRenderer.invoke('kill-process', pid),
-  applyProfile: (profile) => ipcRenderer.invoke('apply-profile', profile),
+  getServices: () => ipcRenderer.invoke('getServices'),
+  getProcesses: () => ipcRenderer.invoke('getProcesses'),
+  getSystemStats: () => ipcRenderer.invoke('getSystemStats'),
+  stopService: (name) => ipcRenderer.invoke('stopService', name),
+  startService: (name) => ipcRenderer.invoke('startService', name),
+  killProcess: (pid) => ipcRenderer.invoke('killProcess', pid),
+  applyProfile: (profile) => ipcRenderer.invoke('applyProfile', profile),
   onStatsUpdate: (callback) => ipcRenderer.on('stats-update', callback)
 });

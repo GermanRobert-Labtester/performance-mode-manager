@@ -531,6 +531,20 @@ body[data-theme="no-color"] #monitor[data-monitor-style] {
 
 #monitor .process-item {
   background: var(--bg-primary);
+  cursor: default;
+}
+
+#monitor .process-item:hover {
+  background: var(--bg-secondary);
+  border-color: var(--monitor-accent);
+}
+
+#monitor .process-item .action-btn {
+  cursor: pointer;
+}
+
+#monitor .monitor-process-modes .sort-btn {
+  cursor: pointer;
 }
 
 .process-item .item-info {

@@ -43,6 +43,28 @@ function processRow(proc, metric, killable) {
   `;
 }
 
+export function renderProcessListOnly(processes, viewId, { killable = true } = {}) {
+  const sections = selectProcesses(processes, viewId);
+  if (sections.every(section => section.rows.length === 0)) {
+    return '<div class="loading">No matching processes found</div>';
+  }
+  return sections.map(section => `
+    <section class="process-section">
+      <h4 class="process-section-title">${escapeHtml(section.title)}</h4>
+      ${section.rows.map(proc => processRow(proc, section.metric, killable)).join('')}
+    </section>
+  `).join('');
+}
+
+export function syncProcessModeButtons(container, activeView) {
+  if (!container) return;
+  container.querySelectorAll('[data-process-view]').forEach(btn => {
+    const active = btn.dataset.processView === activeView;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+
 export function renderProcessPanel(processes, viewId, { killable = true } = {}) {
   const sections = selectProcesses(processes, viewId);
   if (sections.every(section => section.rows.length === 0)) {

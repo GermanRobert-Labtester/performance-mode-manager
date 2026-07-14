@@ -18,14 +18,30 @@
   --text-primary: #ffffff;
   --text-secondary: #b0b0b0;
   --border: #404040;
+  
+  /* Text enhancement variables */
+  --font-base: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  --text-antialiasing: antialiased;
+  --text-rendering: optimizeLegibility;
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-family: var(--font-base);
   background: var(--bg-primary);
   color: var(--text-primary);
   overflow: hidden;
   height: 100vh;
+  
+  /* Text rendering enhancements */
+  -webkit-font-smoothing: var(--text-antialiasing);
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: var(--text-rendering);
+  font-smooth: always;
+  
+  /* Improved readability */
+  line-height: 1.5;
+  text-size-adjust: 100%;
 }
 
 .container {
@@ -38,16 +54,27 @@ body {
   background: linear-gradient(135deg, var(--primary), var(--primary-dark));
   padding: 20px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  
+  /* Enhanced header text */
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 .header h1 {
-  font-size: 24px;
-  margin-bottom: 5px;
+  font-size: 28px;
+  margin-bottom: 8px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+  
+  /* High-resolution text rendering */
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
 }
 
 .header p {
-  font-size: 12px;
+  font-size: 14px;
   opacity: 0.9;
+  font-weight: 400;
+  letter-spacing: 0.2px;
 }
 
 .main-content {
@@ -78,19 +105,24 @@ body {
 
 .profile-btn {
   width: 100%;
-  padding: 12px;
-  margin-bottom: 8px;
+  padding: 14px;
+  margin-bottom: 10px;
   background: var(--bg-tertiary);
   border: 1px solid var(--border);
   color: var(--text-primary);
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
   transition: all 0.2s ease;
+  
+  /* Enhanced text rendering */
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 .profile-btn:hover {
@@ -173,15 +205,20 @@ body {
 }
 
 .tab-btn {
-  padding: 15px 20px;
+  padding: 16px 24px;
   background: transparent;
   border: none;
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
   transition: all 0.2s ease;
   position: relative;
+  
+  /* Enhanced text rendering */
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  letter-spacing: 0.3px;
 }
 
 .tab-btn:hover {
@@ -215,9 +252,15 @@ body {
 }
 
 .tab-content h2 {
-  font-size: 18px;
-  margin-bottom: 16px;
+  font-size: 20px;
+  margin-bottom: 18px;
   color: var(--text-primary);
+  font-weight: 600;
+  letter-spacing: -0.4px;
+  
+  /* High-resolution text rendering */
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
 }
 
 .search-box {
@@ -309,13 +352,19 @@ body {
 .item-name {
   font-weight: 500;
   color: var(--text-primary);
-  font-size: 14px;
+  font-size: 15px;
+  letter-spacing: -0.2px;
+  
+  /* Enhanced text rendering */
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 .item-desc {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-secondary);
-  margin-top: 2px;
+  margin-top: 3px;
+  line-height: 1.4;
 }
 
 .item-stats {
@@ -364,6 +413,10 @@ body {
   height: 100%;
 }
 
+.loading.error {
+  color: var(--danger);
+}
+
 .info-content {
   flex: 1;
   overflow-y: auto;
@@ -375,8 +428,14 @@ body {
 
 .info-content h3 {
   color: var(--primary-light);
-  margin-bottom: 12px;
-  font-size: 16px;
+  margin-bottom: 14px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  
+  /* Enhanced text rendering */
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 .info-content ul,
@@ -385,10 +444,11 @@ body {
 }
 
 .info-content li {
-  margin-bottom: 8px;
+  margin-bottom: 10px;
   color: var(--text-secondary);
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.6;
+  letter-spacing: 0.1px;
 }
 
 .info-content p {

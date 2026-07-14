@@ -43,7 +43,9 @@ export class SystemController {
     this.lastCpuSample = null;
     this.lastPerCoreSample = null;
     this.tempZonePath = undefined;   // undefined = not probed, null = unavailable
-    this.powerSupplyPath = undefined;
+    this.raplPath = undefined;       // undefined = not probed, null = unavailable
+    this.lastRaplSample = null;      // { energyUj, timestamp } for package-power delta
+    this.lastRaplPower = 0;
     this.gpuSource = undefined;      // { kind: 'nvidia' } | { kind: 'amd', path } | null
     this.netInterface = undefined;   // undefined = not probed, null = unavailable
     this.lastNetSample = null;       // { rx, tx, timestamp } for throughput deltas
@@ -283,18 +285,24 @@ export class SystemController {
         const capStr  = await readField('capacity'); // 0–100
         const energyNow  = parseInt(await readField('energy_now')  || '0', 10);
         const energyFull = parseInt(await readField('energy_full') || '0', 10);
-        const powerNow   = parseInt(await readField('power_now')   || '0', 10);
+        const powerUw = await this.readSupplyPowerMicrowatts(base);
 
         const capacity = capStr ? parseInt(capStr, 10) : (energyFull > 0 ? Math.round((energyNow / energyFull) * 100) : null);
         let timeRemainingMin = null;
-        if (powerNow > 0) {
+        if (powerUw > 0) {
           if (status === 'Discharging' && energyNow > 0) {
-            timeRemainingMin = Math.round((energyNow / powerNow) * 60);
+            timeRemainingMin = Math.round((energyNow / powerUw) * 60);
           } else if (status === 'Charging' && energyFull > 0 && energyNow < energyFull) {
-            timeRemainingMin = Math.round(((energyFull - energyNow) / powerNow) * 60);
+            timeRemainingMin = Math.round(((energyFull - energyNow) / powerUw) * 60);
           }
         }
-        return { name: supply, status: status || 'Unknown', capacity, timeRemainingMin, powerNowW: powerNow > 0 ? powerNow / 1e6 : null };
+        return {
+          name: supply,
+          status: status || 'Unknown',
+          capacity,
+          timeRemainingMin,
+          powerNowW: powerUw > 0 ? powerUw / 1e6 : null
+        };
       }
       return null; // no battery (desktop)
     } catch (e) {
@@ -579,33 +587,139 @@ export class SystemController {
     }
   }
 
-  async findPowerSupply() {
+  // power_now is in microwatts; current_now × voltage_now also yields microwatts.
+  async readSupplyPowerMicrowatts(basePath) {
+    let uw = 0;
+    try {
+      uw = parseInt(await readSysFile(`${basePath}/power_now`), 10) || 0;
+    } catch (e) { /* no power_now */ }
+    if (uw > 0) return uw;
+
+    try {
+      const currentUa = parseInt(await readSysFile(`${basePath}/current_now`), 10) || 0;
+      const voltageUv = parseInt(await readSysFile(`${basePath}/voltage_now`), 10) || 0;
+      if (currentUa > 0 && voltageUv > 0) {
+        uw = Math.round((currentUa * voltageUv) / 1e6);
+      }
+    } catch (e) { /* no current/voltage */ }
+    return uw;
+  }
+
+  async readPowerFromSupplies() {
     try {
       const supplies = await fs.readdir('/sys/class/power_supply');
+      let totalUw = 0;
       for (const supply of supplies) {
-        if (!supply.startsWith('BAT')) continue;
-        const path = `/sys/class/power_supply/${supply}/power_now`;
+        totalUw += await this.readSupplyPowerMicrowatts(`/sys/class/power_supply/${supply}`);
+      }
+      return totalUw / 1e6;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  async findRaplEnergyPath() {
+    const preferred = [
+      '/sys/devices/virtual/powercap/intel-rapl/intel-rapl:0/intel-rapl:0:0/energy_uj',
+      '/sys/devices/virtual/powercap/intel-rapl/intel-rapl:0/energy_uj',
+    ];
+    for (const path of preferred) {
+      try {
+        await fs.access(path);
+        return path;
+      } catch (e) { /* try next */ }
+    }
+    try {
+      const caps = await fs.readdir('/sys/devices/virtual/powercap');
+      for (const cap of caps) {
+        const path = `/sys/devices/virtual/powercap/${cap}/energy_uj`;
         try {
           await fs.access(path);
           return path;
-        } catch (e) { /* battery without power_now; skip */ }
+        } catch (e) { /* not at this level */ }
       }
-      return null;
+    } catch (e) { /* no powercap */ }
+    return null;
+  }
+
+  async sampleRaplPowerWatts() {
+    if (this.raplPath === undefined) {
+      this.raplPath = await this.findRaplEnergyPath();
+    }
+    if (!this.raplPath) return 0;
+
+    let energyUj;
+    try {
+      energyUj = parseInt(await readSysFile(this.raplPath), 10);
+      if (!Number.isFinite(energyUj)) return this.lastRaplPower;
     } catch (e) {
-      return null;
+      return this.lastRaplPower;
+    }
+
+    const now = Date.now();
+    const previous = this.lastRaplSample;
+    this.lastRaplSample = { energyUj, timestamp: now };
+
+    if (!previous) {
+      const firstUj = energyUj;
+      const firstTime = now;
+      await new Promise(r => setTimeout(r, 150));
+      try {
+        const secondUj = parseInt(await readSysFile(this.raplPath), 10);
+        const secondTime = Date.now();
+        this.lastRaplSample = { energyUj: secondUj, timestamp: secondTime };
+        const deltaSec = (secondTime - firstTime) / 1000;
+        if (deltaSec <= 0) return 0;
+        const deltaUj = secondUj - firstUj;
+        this.lastRaplPower = Math.max(0, (deltaUj / 1e6) / deltaSec);
+        return this.lastRaplPower;
+      } catch (e) {
+        return 0;
+      }
+    }
+
+    let deltaUj = energyUj - previous.energyUj;
+    if (deltaUj < 0) deltaUj = 0; // counter wrapped or reset
+    const deltaSec = (now - previous.timestamp) / 1000;
+    if (deltaSec <= 0) return this.lastRaplPower;
+    this.lastRaplPower = Math.max(0, (deltaUj / 1e6) / deltaSec);
+    return this.lastRaplPower;
+  }
+
+  async readPowerFromHwmon() {
+    try {
+      const hwmons = (await fs.readdir('/sys/class/hwmon')).filter(name => name.startsWith('hwmon'));
+      let totalUw = 0;
+      for (const hwmon of hwmons) {
+        const base = `/sys/class/hwmon/${hwmon}`;
+        let entries;
+        try {
+          entries = await fs.readdir(base);
+        } catch (e) {
+          continue;
+        }
+        for (const entry of entries) {
+          if (!/^power\d+_input$/.test(entry)) continue;
+          try {
+            const uw = parseInt(await readSysFile(`${base}/${entry}`), 10) || 0;
+            if (uw > 0) totalUw += uw;
+          } catch (e) { /* unreadable sensor */ }
+        }
+      }
+      return totalUw / 1e6;
+    } catch (e) {
+      return 0;
     }
   }
 
   async readPowerDraw() {
-    if (this.powerSupplyPath === undefined) {
-      this.powerSupplyPath = await this.findPowerSupply();
-    }
-    if (!this.powerSupplyPath) return 0;
-    try {
-      return parseInt(await readSysFile(this.powerSupplyPath), 10) / 1e6;
-    } catch (e) {
-      return 0;
-    }
+    const supplyW = await this.readPowerFromSupplies();
+    if (supplyW > 0) return supplyW;
+
+    const raplW = await this.sampleRaplPowerWatts();
+    if (raplW > 0) return raplW;
+
+    return await this.readPowerFromHwmon();
   }
 
   async findGpuSource() {

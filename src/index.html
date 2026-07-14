@@ -17,20 +17,20 @@
       <aside class="sidebar">
         <div class="profiles">
           <h3>Quick Profiles</h3>
-          <button class="profile-btn" data-profile="balanced">
-            <span class="icon">⚖️</span>
+          <button class="profile-btn" data-profile="balanced" aria-label="Balanced profile">
+            <span class="icon" aria-hidden="true">⚖️</span>
             <span>Balanced</span>
           </button>
-          <button class="profile-btn" data-profile="performance">
-            <span class="icon">🚀</span>
+          <button class="profile-btn" data-profile="performance" aria-label="Performance profile">
+            <span class="icon" aria-hidden="true">🚀</span>
             <span>Performance</span>
           </button>
-          <button class="profile-btn" data-profile="power-saver">
-            <span class="icon">🔋</span>
+          <button class="profile-btn" data-profile="power-saver" aria-label="Power Saver profile">
+            <span class="icon" aria-hidden="true">🔋</span>
             <span>Power Saver</span>
           </button>
-          <button class="profile-btn" data-profile="custom">
-            <span class="icon">⚙️</span>
+          <button class="profile-btn" data-profile="custom" aria-label="Custom profile">
+            <span class="icon" aria-hidden="true">⚙️</span>
             <span>Custom</span>
           </button>
         </div>
@@ -66,17 +66,17 @@
       </aside>
 
       <main class="content">
-        <div class="tabs">
-          <button class="tab-btn active" data-tab="services">Services</button>
-          <button class="tab-btn" data-tab="processes">Processes</button>
-          <button class="tab-btn" data-tab="info">Info</button>
-          <button class="tab-btn" data-tab="monitor">Monitor</button>
+        <div class="tabs" role="tablist">
+          <button class="tab-btn active" data-tab="services" role="tab" aria-selected="true" aria-controls="services">Services</button>
+          <button class="tab-btn" data-tab="processes" role="tab" aria-selected="false" aria-controls="processes">Processes</button>
+          <button class="tab-btn" data-tab="info" role="tab" aria-selected="false" aria-controls="info">Info</button>
+          <button class="tab-btn" data-tab="monitor" role="tab" aria-selected="false" aria-controls="monitor">Monitor</button>
         </div>
 
-        <div id="services" class="tab-content active">
+        <div id="services" class="tab-content active" role="tabpanel" aria-labelledby="services-tab">
           <h2>System Services</h2>
           <div class="search-box">
-            <input type="text" id="service-search" placeholder="Search services...">
+            <input type="text" id="service-search" placeholder="Search services..." aria-label="Search services">
           </div>
           <div class="services-list" id="services-list">
             <div class="loading">Loading services...</div>
@@ -126,7 +126,7 @@
             </section>
             <section>
               <h3>Version</h3>
-              <p>Performance Mode Manager v1.0.0</p>
+              <p>Performance Mode Manager v2.0.0</p>
             </section>
           </div>
         </div>

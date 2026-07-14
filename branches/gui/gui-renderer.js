@@ -34,7 +34,8 @@ class GUIRenderer {
     this.processView = loadProcessView();
     this.monitor = new MonitorView({
       getStats: () => window.api.getExtendedStats(),
-      onKill: (pid) => this.killProcessById(pid)
+      onKill: (pid) => this.killProcessById(pid),
+      onProcessViewChange: (viewId) => this.syncProcessView(viewId, { skipMonitor: true })
     });
     this.appearance.init();
     this.monitor.mount();
@@ -296,11 +297,18 @@ class GUIRenderer {
     });
   }
 
-  setProcessView(viewId) {
+  syncProcessView(viewId, { skipMonitor = false } = {}) {
     if (!PROCESS_VIEW_IDS.includes(viewId)) return;
     this.processView = viewId;
     localStorage.setItem(PROCESS_VIEW_KEY, viewId);
     this.renderProcesses();
+    if (!skipMonitor) {
+      this.monitor.setProcessView(viewId);
+    }
+  }
+
+  setProcessView(viewId) {
+    this.syncProcessView(viewId);
   }
 
   showNotification(message, type = 'info') {
@@ -768,6 +776,9 @@ class GUIRenderer {
       result.success ? 'success' : 'error'
     );
     await this.reloadData();
+    if (document.getElementById('monitor')?.classList.contains('active')) {
+      await this.refreshMonitor();
+    }
   }
 }
 
