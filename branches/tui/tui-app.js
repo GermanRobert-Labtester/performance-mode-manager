@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 
 // Terminal UI Performance Mode Manager
-import systemController from '../shared/system-controller.js';
+import monitor from '../shared/monitoring/monitor-service.js';
+import tuning from '../shared/tuning/tuning-service.js';
+import diagnosis from '../shared/diagnosis/diagnosis-service.js';
 import { PROFILES, SAFE_SERVICES, PROFILES_REQUIRING_CONFIRMATION } from '../shared/tuning/core-profiles.js';
 import { formatBytes } from '../shared/format.js';
 import {
@@ -223,9 +225,9 @@ class PerformanceModeTUI {
 
   async loadData() {
     const [services, processes, stats] = await Promise.all([
-      systemController.getServices(),
-      systemController.getProcesses(),
-      systemController.getSystemStats()
+      monitor.getServices(),
+      monitor.getProcesses(),
+      monitor.getSystemStats()
     ]);
     this.services = services;
     this.processes = processes;
@@ -235,7 +237,7 @@ class PerformanceModeTUI {
   startStatsLoop() {
     this.statsTimer = setInterval(async () => {
       try {
-        this.stats = await systemController.getSystemStats();
+        this.stats = await monitor.getSystemStats();
       } catch (e) {
         // A transient stats read failure should not tear down the UI.
       }
@@ -659,7 +661,7 @@ class PerformanceModeTUI {
     console.log(`\n${this.theme.primary}Applying ${profile.name}...${this.theme.reset}`);
     console.log(`${this.theme.dim}${profile.description}${this.theme.reset}`);
 
-    const result = await systemController.applyProfile(profile);
+    const result = await tuning.applyProfile(profile, profileKey);
     this.reportResult(result, `${profile.name} applied successfully`);
 
     await this.loadData();
@@ -1000,7 +1002,7 @@ class PerformanceModeTUI {
     const fetchStats = async () => {
       if (!MONITOR_FIELD_IDS.some(id => this.monitorFields[id])) return;
       try {
-        stats = await systemController.getExtendedStats();
+        stats = await monitor.getExtendedStats();
       } catch (e) {
         // A failed sample should not tear the monitor down; keep the last one.
       }
@@ -1224,11 +1226,11 @@ class PerformanceModeTUI {
     }
 
     console.log(`\n${this.theme.primary}Applying custom configuration...${this.theme.reset}`);
-    const result = await systemController.applyProfile({
+    const result = await tuning.applyProfile({
       services: [...this.customServices],
       processes: [...this.customProcesses],
       settings: {}
-    });
+    }, 'custom');
 
     this.selectedProfile = 'custom';
     this.reportResult(result, 'Custom configuration applied');
