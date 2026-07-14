@@ -392,7 +392,7 @@ class PerformanceModeTUI {
       });
       console.log(`\n${bold}${parts.join(`${dim} · ${reset}`)}${reset}`);
       console.log(
-        `${dim}6 Custom · 7 Services · 8 Processes · 9 Themes · m Monitor · ` +
+        `${dim}6 Custom · 7 Services · 8 Processes · 9 Themes · m Monitor · g Diagnostics · ` +
         `d Density · l Live:${this.liveRedraw ? success + 'ON' : dim + 'off'}${reset} · ` +
         `r Refresh · 0 Exit${reset}`
       );
@@ -420,6 +420,7 @@ class PerformanceModeTUI {
     console.log(`│  8. 💻 ${bold}View Processes${reset}`);
     console.log(`│  9. 🎨 ${bold}Theme Settings${reset}`);
     console.log(`│  m. 🌡️  ${bold}System Monitor${reset} ${dim}— temps, CPU, disk, network...${reset}`);
+    console.log(`│  g. 🩺 ${bold}Diagnostics${reset} ${dim}— conflicts, drift, thermal warnings...${reset}`);
     console.log(`│`);
     console.log(`│ ${bold}⚡ QUICK ACTIONS${reset}`);
     console.log(`├─────────────────────────────────────────────────────${reset}`);
@@ -519,6 +520,7 @@ class PerformanceModeTUI {
     console.log(`│   ${dim}8${reset}               ${dim}—${reset} View running processes`);
     console.log(`│   ${dim}9${reset}               ${dim}—${reset} Theme settings`);
     console.log(`│   ${dim}m${reset}               ${dim}—${reset} System monitor`);
+    console.log(`│   ${dim}g${reset}               ${dim}—${reset} Diagnostics`);
     console.log(`│   ${dim}d${reset}               ${dim}—${reset} Toggle density (compact/detailed)`);
     console.log(`│   ${dim}l${reset}               ${dim}—${reset} Toggle live redraw`);
     console.log(`│   ${dim}r${reset}               ${dim}—${reset} Refresh system data`);
@@ -575,6 +577,7 @@ class PerformanceModeTUI {
       case '8': await this.showProcesses(); break;
       case '9': await this.showThemeSettings(); break;
       case 'm': await this.showSystemMonitor(); break;
+      case 'g': await this.showDiagnostics(); break;
       case 'd':
         this.setDensity(this.density === 'compact' ? 'detailed' : 'compact');
         await this.saveConfig();
@@ -1154,6 +1157,65 @@ class PerformanceModeTUI {
       input: process.stdin,
       output: process.stdout
     });
+  }
+
+  // --- Diagnostics -------------------------------------------------------------
+
+  async showDiagnostics() {
+    while (this.running) {
+      this.clear();
+      this.printHeader();
+      const { bold, dim, reset, success, warning, danger, primary } = this.theme;
+
+      console.log(`${bold}🩺 Diagnostics${reset}`);
+      this.showLoading('Checking system');
+      let findings = [];
+      try {
+        findings = await diagnosis.getFindings();
+        this.clearLoading();
+      } catch (error) {
+        this.clearLoading();
+        this.showError(`Failed to run diagnostics: ${error.message}`);
+      }
+
+      if (findings.length === 0) {
+        console.log(`${dim}No issues detected.${reset}`);
+        console.log(`\n${dim}Commands: r refresh · Enter back${reset}`);
+      } else {
+        const severityColor = { critical: danger, warning, info: primary };
+        findings.forEach((finding, idx) => {
+          const color = severityColor[finding.severity] || dim;
+          console.log(`${String(idx + 1).padStart(2)}. ${color}[${finding.severity.toUpperCase()}]${reset} ${bold}${finding.title}${reset}`);
+          console.log(`    ${dim}${finding.detail}${reset}`);
+          if (finding.suggestedFix) {
+            console.log(`    ${success}Fix available:${reset} ${finding.suggestedFix.label} ${dim}(type ${idx + 1} to apply)${reset}`);
+          }
+        });
+        console.log(`\n${dim}Commands: <number> apply fix · r refresh · Enter back${reset}`);
+      }
+
+      const answer = (await this.ask(`${this.theme.primary}> ${reset}`)).toLowerCase();
+      if (!this.running || answer === '') return;
+      if (answer === 'r') continue;
+
+      const index = parseInt(answer, 10) - 1;
+      const finding = findings[index];
+      if (!finding) {
+        this.showError(`Unknown option: ${answer}`);
+        await this.delay(800);
+        continue;
+      }
+      if (!finding.suggestedFix) {
+        this.showWarning('No automatic fix available for this finding.');
+        await this.delay(1000);
+        continue;
+      }
+
+      console.log(`\n${this.theme.primary}Applying: ${finding.suggestedFix.label}...${this.theme.reset}`);
+      const result = await diagnosis.applyFix(finding.id);
+      this.reportResult(result, `${finding.suggestedFix.label} applied`);
+      await this.pause();
+    }
   }
 
   async showCustomMode() {
