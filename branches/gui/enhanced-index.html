@@ -893,6 +893,7 @@
           <button class="tab-btn" data-tab="processes">Processes</button>
           <button class="tab-btn" data-tab="monitor">System Monitor</button>
           <button class="tab-btn" data-tab="modes">Modes & Custom</button>
+          <button class="tab-btn" data-tab="diagnostics">Diagnostics</button>
           <button class="tab-btn" data-tab="info">Info</button>
         </div>
 
@@ -981,6 +982,15 @@
                 <li>Set frequency limits</li>
               </ul>
             </div>
+          </div>
+        </div>
+
+        <!-- Diagnostics Tab -->
+        <div id="diagnostics" class="tab-content">
+          <h2>Diagnostics</h2>
+          <p class="monitor-hint">Checks for conflicting power tools, profile drift, thermal warnings, and more.</p>
+          <div class="diagnostics-list" id="diagnostics-content">
+            <div class="loading">Checking system…</div>
           </div>
         </div>
 

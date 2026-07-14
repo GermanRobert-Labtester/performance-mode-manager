@@ -5,6 +5,7 @@ import { PROFILES, SAFE_SERVICES, PROFILES_REQUIRING_CONFIRMATION } from '../sha
 import { DEFAULT_PROCESS_VIEW, PROCESS_VIEW_IDS } from '../shared/process-views.js';
 import { AppearanceManager } from './appearance.js';
 import { MonitorView } from './gui-monitor.js';
+import { DiagnosticsView } from './gui-diagnostics.js';
 import { renderProcessPanel, renderProcessModes } from './gui-processes.js';
 import { escapeHtml } from './gui-dom.js';
 
@@ -37,8 +38,13 @@ class GUIRenderer {
       onKill: (pid) => this.killProcessById(pid),
       onProcessViewChange: (viewId) => this.syncProcessView(viewId, { skipMonitor: true })
     });
+    this.diagnostics = new DiagnosticsView({
+      getFindings: () => window.api.getDiagnosticFindings(),
+      onApplyFix: (findingId) => this.applyDiagnosisFix(findingId)
+    });
     this.appearance.init();
     this.monitor.mount();
+    this.diagnostics.mount();
     this.setupEventListeners();
     this.reloadData();
   }
@@ -97,10 +103,25 @@ class GUIRenderer {
     target.classList.add('active');
     document.getElementById(tab).classList.add('active');
     if (tab === 'monitor') this.refreshMonitor();
+    if (tab === 'diagnostics') this.refreshDiagnostics();
   }
 
   refreshMonitor() {
     return this.monitor.refresh();
+  }
+
+  refreshDiagnostics() {
+    return this.diagnostics.refresh();
+  }
+
+  async applyDiagnosisFix(findingId) {
+    const result = await window.api.applyDiagnosisFix(findingId);
+    this.showNotification(
+      result.success ? 'Fix applied' : `Failed: ${result.error}`,
+      result.success ? 'success' : 'error'
+    );
+    await this.diagnostics.refresh();
+    await this.reloadData();
   }
 
   toggleCustomMode() {
@@ -208,7 +229,7 @@ class GUIRenderer {
       }
     };
 
-    const result = await window.api.applyProfile(customProfile);
+    const result = await window.api.applyProfile(customProfile, 'custom');
     const message = result.success
       ? 'Custom configuration applied!'
       : `Applied with issues: ${(result.warnings || [result.error]).filter(Boolean).join(', ')}`;
@@ -281,7 +302,7 @@ class GUIRenderer {
       btn.classList.add('active');
     }
 
-    const result = await window.api.applyProfile(profile);
+    const result = await window.api.applyProfile(profile, profileKey);
     const message = result.success
       ? 'Profile applied!'
       : `Profile applied with issues: ${(result.warnings || [result.error]).filter(Boolean).join(', ')}`;
