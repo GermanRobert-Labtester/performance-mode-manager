@@ -4,6 +4,7 @@
 import monitor from '../shared/monitoring/monitor-service.js';
 import tuning from '../shared/tuning/tuning-service.js';
 import diagnosis from '../shared/diagnosis/diagnosis-service.js';
+import { applyDiagnosisFix } from '../shared/apply-fix.js';
 import { PROFILES, SAFE_SERVICES, PROFILES_REQUIRING_CONFIRMATION } from '../shared/tuning/core-profiles.js';
 import { formatBytes } from '../shared/format.js';
 import {
@@ -1212,7 +1213,7 @@ class PerformanceModeTUI {
       }
 
       console.log(`\n${this.theme.primary}Applying: ${finding.suggestedFix.label}...${this.theme.reset}`);
-      const result = await diagnosis.applyFix(finding.id);
+      const result = await applyDiagnosisFix(finding.id);
       this.reportResult(result, `${finding.suggestedFix.label} applied`);
       await this.pause();
     }

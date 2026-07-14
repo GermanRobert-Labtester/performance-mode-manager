@@ -4,6 +4,7 @@ import path from 'path';
 import monitor from '../shared/monitoring/monitor-service.js';
 import tuning from '../shared/tuning/tuning-service.js';
 import diagnosis from '../shared/diagnosis/diagnosis-service.js';
+import { applyDiagnosisFix } from '../shared/apply-fix.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,23 +21,12 @@ for (const method of MONITOR_METHODS) {
 for (const method of TUNING_METHODS) {
   ipcMain.handle(method, (event, ...args) => tuning[method](...args));
 }
-// Finding.suggestedFix.action is a closure, and Electron's IPC serializes
-// return values with the structured clone algorithm, which cannot carry
-// functions across the process boundary — sending the raw Finding[] here
-// throws a clone error in the renderer. Strip action down to just the label
-// the UI needs to render the button; applyDiagnosisFix re-resolves the
-// actual action server-side by id, so the renderer never needs it directly.
-ipcMain.handle('getDiagnosticFindings', async () => {
-  const findings = await diagnosis.getFindings();
-  return findings.map(f => ({
-    id: f.id,
-    severity: f.severity,
-    title: f.title,
-    detail: f.detail,
-    suggestedFix: f.suggestedFix ? { label: f.suggestedFix.label } : undefined
-  }));
-});
-ipcMain.handle('applyDiagnosisFix', (event, findingId) => diagnosis.applyFix(findingId));
+// Finding.suggestedFix is a plain {label, type, params} descriptor (not a
+// closure), so it's already IPC-safe and needs no sanitizing before crossing
+// to the renderer. Resolving a fix into an actual Tuning call happens in
+// apply-fix.js, not in DiagnosisService — Diagnosis stays read-only.
+ipcMain.handle('getDiagnosticFindings', () => diagnosis.getFindings());
+ipcMain.handle('applyDiagnosisFix', (event, findingId) => applyDiagnosisFix(findingId));
 
 let mainWindow;
 
