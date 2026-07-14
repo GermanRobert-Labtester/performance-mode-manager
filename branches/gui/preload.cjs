@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('api', {
   setCPUGovernor: bridgeMethod('setCPUGovernor'),
   setSwappiness: bridgeMethod('setSwappiness'),
   setTurboBoost: bridgeMethod('setTurboBoost'),
+  getDiagnosticFindings: bridgeMethod('getDiagnosticFindings'),
+  applyDiagnosisFix: bridgeMethod('applyDiagnosisFix'),
   // Zoom stays in the preload (webFrame is renderer-local state, not a
   // privileged operation) with hard clamps so bad input can't blank the UI.
   setZoomFactor: (factor) => {

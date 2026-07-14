@@ -1,28 +1,27 @@
 import { app, BrowserWindow, Menu, ipcMain } from 'electron';
 import { fileURLToPath } from 'url';
 import path from 'path';
-import systemController from '../shared/system-controller.js';
+import monitor from '../shared/monitoring/monitor-service.js';
+import tuning from '../shared/tuning/tuning-service.js';
+import diagnosis from '../shared/diagnosis/diagnosis-service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const IPC_METHODS = [
-  'getServices',
-  'getProcesses',
-  'getSystemStats',
-  'getExtendedStats',
-  'stopService',
-  'startService',
-  'killProcess',
-  'applyProfile',
-  'setCPUGovernor',
-  'setSwappiness',
-  'setTurboBoost'
+const MONITOR_METHODS = ['getServices', 'getProcesses', 'getSystemStats', 'getExtendedStats'];
+const TUNING_METHODS = [
+  'stopService', 'startService', 'killProcess', 'applyProfile',
+  'setCPUGovernor', 'setSwappiness', 'setTurboBoost'
 ];
 
-for (const method of IPC_METHODS) {
-  ipcMain.handle(method, (event, ...args) => systemController[method](...args));
+for (const method of MONITOR_METHODS) {
+  ipcMain.handle(method, (event, ...args) => monitor[method](...args));
 }
+for (const method of TUNING_METHODS) {
+  ipcMain.handle(method, (event, ...args) => tuning[method](...args));
+}
+ipcMain.handle('getDiagnosticFindings', () => diagnosis.getFindings());
+ipcMain.handle('applyDiagnosisFix', (event, findingId) => diagnosis.applyFix(findingId));
 
 let mainWindow;
 
