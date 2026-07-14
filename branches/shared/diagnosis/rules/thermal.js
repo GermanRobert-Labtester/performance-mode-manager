@@ -12,6 +12,7 @@ export function thermalRule(context) {
     return [{
       id: 'thermal-critical',
       severity: 'critical',
+      category: 'thermal',
       title: `CPU temperature is critically high (${temp.toFixed(1)}°C)`,
       detail: `Sustained temperatures above ${THERMAL_CRITICAL_C}°C risk thermal ` +
         `throttling or shutdown. Switch to a cooler profile or check case airflow.`,
@@ -21,6 +22,7 @@ export function thermalRule(context) {
     return [{
       id: 'thermal-warning',
       severity: 'warning',
+      category: 'thermal',
       title: `CPU temperature is elevated (${temp.toFixed(1)}°C)`,
       detail: `Temperature is above ${THERMAL_WARNING_C}°C. Worth watching if this ` +
         `persists at idle.`,

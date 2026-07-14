@@ -46,18 +46,6 @@ export class DiagnosisService {
       return [];
     }
   }
-
-  async applyFix(findingId) {
-    try {
-      const findings = await this.getFindings();
-      const finding = findings.find(f => f.id === findingId);
-      if (!finding?.suggestedFix) return { success: false, error: 'No fix available for this finding' };
-      const result = await finding.suggestedFix.action();
-      return result ?? { success: true };
-    } catch (e) {
-      return { success: false, error: e.message };
-    }
-  }
 }
 
 export default new DiagnosisService();

@@ -1,7 +1,9 @@
 // Warns when the selected profile favors performance over battery life while
 // the battery is actually low and discharging.
-import tuning from '../../tuning/tuning-service.js';
-import { PROFILES } from '../../tuning/core-profiles.js';
+//
+// Read-only: only reads context.extendedStats/profileKey/profile. The
+// suggested fix is data (type + params), not a call into Tuning — see
+// ../../apply-fix.js.
 
 const LOW_BATTERY_THRESHOLD_PERCENT = 20;
 const PERFORMANCE_PROFILE_KEYS = new Set(['performance', 'extreme-performance']);
@@ -17,12 +19,14 @@ export function batteryMismatchRule(context) {
   return [{
     id: 'battery-mismatch',
     severity: 'warning',
+    category: 'battery',
     title: `Battery at ${battery.capacity}% while on ${profileName}`,
     detail: `${profileName} favors performance over battery life. At ${battery.capacity}% ` +
       `remaining and discharging, switching to Power Saver will extend runtime.`,
     suggestedFix: {
       label: 'Switch to Power Saver',
-      action: () => tuning.applyProfile(PROFILES['power-saver'], 'power-saver'),
+      type: 'applyProfile',
+      params: { profileKey: 'power-saver' },
     },
   }];
 }
