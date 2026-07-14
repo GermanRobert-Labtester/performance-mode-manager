@@ -14,16 +14,25 @@ export const TUNABLE_SETTINGS = [
     id: 'cpuGovernor',
     apply: (controller, value) => controller.setCPUGovernor(value),
     readCurrent: async (monitor) => (await monitor.readCpuDetails()).governor,
+    // Deliberately not a fixed enum: available governors depend on which
+    // cpufreq driver is loaded (intel_pstate, amd-pstate, acpi-cpufreq all
+    // expose different sets), so a hardcoded whitelist would false-reject
+    // valid values on hardware this wasn't tested against.
+    validate: (value) => typeof value === 'string' && value.length > 0,
   },
   {
     id: 'turbo',
     apply: (controller, value) => controller.setTurboBoost(value),
     readCurrent: async (monitor) => (await monitor.readCpuDetails()).turbo,
+    validate: (value) => typeof value === 'boolean',
   },
   {
     id: 'swappiness',
     apply: (controller, value) => controller.setSwappiness(value),
     readCurrent: async (monitor) => monitor.readSwappiness(),
+    // vm.swappiness is a kernel-documented 0-100 range; values outside it
+    // are silently accepted by sysctl but have no defined meaning.
+    validate: (value) => Number.isInteger(value) && value >= 0 && value <= 100,
   },
   {
     id: 'cpuFreqMax',

@@ -365,6 +365,10 @@ export class TuningService {
       for (const [key, value] of Object.entries(profile.settings || {})) {
         const entry = TUNABLE_SETTINGS.find(e => e.id === key);
         if (!entry) continue;
+        if (entry.validate && !entry.validate(value)) {
+          warnings.push(`${key}: invalid value ${JSON.stringify(value)}`);
+          continue;
+        }
         const result = await entry.apply(this, value, profile.settings);
         if (result && result.success === false) warnings.push(`${key}: ${result.error}`);
       }
