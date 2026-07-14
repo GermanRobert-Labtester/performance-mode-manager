@@ -1,7 +1,7 @@
 // Enhanced GUI renderer: data views, profiles, and custom mode.
 // All visual preferences (theme/density/effects/font/zoom) live in appearance.js,
 // and the System Monitor lives in gui-monitor.js.
-import { PROFILES, SAFE_SERVICES, PROFILES_REQUIRING_CONFIRMATION } from '../shared/core-profiles.js';
+import { PROFILES, SAFE_SERVICES, PROFILES_REQUIRING_CONFIRMATION } from '../shared/tuning/core-profiles.js';
 import { DEFAULT_PROCESS_VIEW, PROCESS_VIEW_IDS } from '../shared/process-views.js';
 import { AppearanceManager } from './appearance.js';
 import { MonitorView } from './gui-monitor.js';

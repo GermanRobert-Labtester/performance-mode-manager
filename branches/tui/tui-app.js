@@ -2,7 +2,7 @@
 
 // Terminal UI Performance Mode Manager
 import systemController from '../shared/system-controller.js';
-import { PROFILES, SAFE_SERVICES, PROFILES_REQUIRING_CONFIRMATION } from '../shared/core-profiles.js';
+import { PROFILES, SAFE_SERVICES, PROFILES_REQUIRING_CONFIRMATION } from '../shared/tuning/core-profiles.js';
 import { formatBytes } from '../shared/format.js';
 import {
   MONITOR_FIELDS, MONITOR_FIELD_IDS, MONITOR_LAYOUTS, MONITOR_LAYOUT_IDS,

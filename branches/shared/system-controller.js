@@ -3,7 +3,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs/promises';
 import os from 'os';
-import { SAFE_SERVICES } from './core-profiles.js';
+import { SAFE_SERVICES } from './tuning/core-profiles.js';
 
 const execFileAsync = promisify(execFile);
 const SERVICE_NAME_PATTERN = /^[a-zA-Z0-9_.@-]+$/;
