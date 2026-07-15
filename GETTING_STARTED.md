@@ -1,5 +1,10 @@
 # Getting Started with Performance Mode Manager
 
+> **⚠️ Deprecated (2026-07-15):** this document describes the original v1.0 `src/`
+> prototype, which is dead code — nothing in `package.json` references it. For the
+> current app, see [START_HERE.md](START_HERE.md), [AGENTS.md](AGENTS.md), and
+> [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Welcome! 👋
 
 You now have a complete **Performance Mode Manager** application ready to use. This guide walks you through everything step-by-step.

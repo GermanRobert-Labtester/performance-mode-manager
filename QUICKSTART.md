@@ -1,5 +1,11 @@
 # Performance Mode Manager - Quick Start
 
+> **⚠️ Deprecated (2026-07-15):** this document describes the original v1.0 `src/`
+> prototype, which is dead code — nothing in `package.json` references it. For the
+> current app's quick start, see [BRANCHED_QUICKSTART.md](BRANCHED_QUICKSTART.md) or
+> [START_HERE.md](START_HERE.md); for architecture, see [AGENTS.md](AGENTS.md) and
+> [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## 30-Second Setup
 
 ```bash

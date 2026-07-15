@@ -115,39 +115,25 @@ polkit.addRule(function(action, subject) {
 
 ### Authentication Cache
 
-**Code Location:** `branches/shared/system-controller.js`
+> **Correction (2026-07-15):** this section originally described an `authCache` /
+> `checkAuthCache()` / `addToAuthCache()` optimization. That code no longer exists
+> anywhere in `branches/` — it did not survive the 2026-07-14 backend split into
+> `branches/shared/{monitoring,tuning,diagnosis}/` (see [ARCHITECTURE.md](ARCHITECTURE.md)).
+> Current behavior: **every** privileged call goes through `pkexec` unconditionally
+> (`TuningService.runPrivilegedFile()` in `branches/shared/tuning/tuning-service.js`), so
+> non-root users get a password prompt on every profile/service/sysctl change, not just
+> the first one in a 5-minute window. If you're an agent about to "add" auth caching,
+> check with the user first — it's unclear whether this was dropped deliberately (e.g. to
+> avoid caching auth across unrelated privileged actions) or lost during the refactor.
 
-**Features:**
-- `isRoot` detection: Checks if running as root
-- `authCache`: Maps service names to successful authentications
-- `authCacheDuration`: 5-minute expiration (configurable)
-- Automatic cache cleanup
+**Code Location:** `branches/shared/tuning/tuning-service.js`
 
-**Methods Added:**
-- `checkAuthCache(serviceName)`: Check if service is in cache
-- `addToAuthCache(serviceName)`: Add service to cache
-- `clearAuthCache()`: Manually clear cache
-
-### Modified Methods
-
-All system modification methods now check the cache:
-- `stopService()`
-- `startService()`
-- `setCPUGovernor()`
-- `setSwappiness()`
-- `setTurboBoost()`
-
-**Logic:**
+**Current logic (`runPrivilegedFile`):**
 ```javascript
-const usePkexec = !this.isRoot && !this.checkAuthCache(name);
-
-if (usePkexec) {
-  await execFileAsync('pkexec', [...]);
-  this.addToAuthCache(name); // Cache successful auth
-} else {
-  // Running as root or using cached auth - no pkexec needed
-  await execFileAsync(...); // Direct command
+if (this.isRoot) {
+  return execFileAsync(command, args, options); // no pkexec needed
 }
+return execFileAsync('/usr/bin/pkexec', [command, ...args], options); // always prompts
 ```
 
 ---

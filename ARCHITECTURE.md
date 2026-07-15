@@ -1,354 +1,182 @@
 # Performance Mode Manager - Architecture & Technical Details
 
+> **Rewritten 2026-07-15.** This file previously described the legacy `src/`
+> single-GUI prototype (v1.0), which is now dead code — nothing in `package.json`
+> references it. This version documents the actual current app under `branches/`.
+> See [AGENTS.md](AGENTS.md) for the full "what's already implemented" checklist
+> aimed at AI coding agents working on this repo.
+
 ## Project Structure
 
 ```
-performance-mode-manager/
-├── src/
-│   ├── main.js              # Electron main process (app initialization)
-│   ├── preload.js           # Context isolation bridge for IPC
-│   ├── renderer.js          # Frontend logic and event handling
-│   ├── ipc-handler.js       # Backend IPC event handlers
-│   ├── index.html           # UI markup
-│   └── styles.css           # Styling (dark theme optimized for KDE)
-├── INSTALL.sh               # Automated installation script
-├── package.json             # Node dependencies and metadata
-├── performance-mode-manager.desktop  # Desktop launcher
-├── README.md                # Project overview
-├── QUICKSTART.md            # 5-minute setup guide
-├── USAGE_GUIDE.md           # Detailed usage instructions
-├── ARCHITECTURE.md          # This file (technical details)
-└── .gitignore               # Git ignore patterns
+branched-performance-mode-manager/
+├── branches/
+│   ├── shared/            # Backend, consumed by both GUI and TUI
+│   │   ├── monitoring/monitor-service.js
+│   │   ├── tuning/{tuning-service,core-profiles,tunable-settings,process-policy}.js
+│   │   ├── diagnosis/{diagnosis-service,finding}.js + rules/*.js
+│   │   ├── apply-fix.js
+│   │   ├── safe-path.js, safe-json.js, safe-iter.js, ipc-validate.js
+│   │   ├── error-recovery.js
+│   │   ├── perf/            # LRU cache, memoize, topK, binary search, debounce/throttle, ...
+│   │   └── process-views.js, format.js, monitor-config.js, monitor-styles.js
+│   ├── gui/                # Electron frontend
+│   │   ├── main.js, preload.cjs
+│   │   ├── gui-renderer.js, gui-dom.js, gui-monitor.js, gui-processes.js, gui-diagnostics.js
+│   │   ├── a11y.js, i18n.js, locales/{en,ar}.json, notifications.js, app-state.js, storage.js
+│   │   └── enhanced-index.html, gui-themes.css, gui-monitor.css, appearance.js
+│   └── tui/                # Terminal frontend
+│       ├── tui-app.js, themes.js
+│       └── monitor-{fields,input,layouts,render,mouse}.js
+├── src/                    # LEGACY v1 prototype — dead code, not part of the shipped app
+├── tests/                  # node --test suite (npm test)
+├── bin/performance-mode-manager   # thin launcher: npm --prefix <repo> start
+├── .eslintrc.cjs           # npm run lint
+└── package.json            # main: branches/gui/main.js
 ```
+
+`package.json` scripts point at `branches/gui/main.js` (`npm start` / `start:gui`) and
+`branches/tui/tui-app.js` (`start:tui`). `src/` is not referenced by any script — it
+predates the branched GUI/TUI split and is kept around only pending a deletion decision
+(see AGENTS.md §1/§4).
 
 ## Technology Stack
 
 | Component | Technology | Purpose |
 |-----------|-----------|---------|
-| **Framework** | Electron | Desktop app shell |
-| **Frontend** | Vanilla JS + CSS | UI and interactions |
-| **Backend** | Node.js | System command execution |
-| **IPC** | Electron IPC | Frontend-backend communication |
-| **System** | systemctl + ps | Service and process management |
-| **Security** | Context Isolation | Prevent XSS attacks |
+| **Framework** | Electron | GUI desktop shell |
+| **GUI Frontend** | Vanilla JS + CSS (25 themes) | UI and interactions |
+| **TUI Frontend** | Node.js + ANSI escapes | Terminal UI, shares the same backend |
+| **Backend** | Node.js, `branches/shared/` | System monitoring, tuning, diagnosis |
+| **IPC** | Electron IPC, `contextBridge` | Frontend-backend communication (GUI only; TUI calls the backend directly, no IPC) |
+| **System** | systemctl, ps, sysfs/procfs, pkexec | Service/process management, privileged writes |
+| **Security** | Context isolation, sandboxed renderer, IPC channel allowlist, path/JSON/process input validation | See "Security Model" below |
+| **Tests** | Node's built-in `node --test` | `tests/*.test.js`, 60 tests |
 
-## Data Flow Architecture
+## Backend: three-layer split
+
+The backend used to be a single `system-controller.js` god-class (deleted 2026-07-14).
+It's now split by responsibility, and each layer is a `default export` singleton:
+
+### 1. Monitoring (`branches/shared/monitoring/monitor-service.js`)
+Read-only system stats: CPU/RAM/GPU/power/temperature/disk/process sampling. Never
+mutates system state.
+
+### 2. Tuning (`branches/shared/tuning/`)
+- `tuning-service.js` — the only layer that mutates the system: start/stop services,
+  kill processes, apply profiles, set CPU governor/swappiness/etc. Privileged shell
+  commands go through `execFile` with array args (never string-interpolated
+  `exec`/`sh -c`), gated by a fixed command allowlist, rate limiting, and
+  same-uid enforcement on `killProcess`.
+- `core-profiles.js` — profile/service metadata (Balanced, Power Saver, Performance,
+  Extreme Power Saver, Extreme Performance, Custom).
+- `tunable-settings.js` — `TUNABLE_SETTINGS` registry; each setting has a `validate()`
+  enforced inside `TuningService.applyProfile` before anything is written (e.g.
+  `setSwappiness(999)` is rejected before it reaches `sysctl`).
+- `process-policy.js` — protected-process / killable-process allow-deny lists, with
+  shell-metacharacter rejection on process names before they're used anywhere.
+
+### 3. Diagnosis (`branches/shared/diagnosis/`)
+`diagnosis-service.js` exposes `getFindings()` only — **strictly read-only**, no
+`applyFix` method exists here. One rule file per check lives under `rules/` (thermal,
+swap pressure, profile drift, conflicting daemons, battery mismatch). A `Finding`'s
+`suggestedFix` is plain data (`{label, type, params}`), never a closure — closures can't
+survive Electron's structured-clone IPC serialization (see "Electron IPC gotcha" below),
+and this also keeps Diagnosis from importing Tuning directly.
+
+### The Diagnosis → Tuning bridge (`branches/shared/apply-fix.js`)
+The one place that resolves a `suggestedFix` descriptor into an actual `TuningService`
+call (`applyDiagnosisFix(findingId)`). It deliberately sits outside both `diagnosis/` and
+`tuning/`: it's the only module allowed to import both, because "UI picked a fix, now
+call Tuning" is exactly the coordination Diagnosis itself must never do.
+
+## Input-safety layer
+
+Added 2026-07-15, reviewed by a security-reviewer agent (no CRITICAL/HIGH findings in
+the shipped code path):
+
+- **`safe-path.js`** — restricts filesystem access to fixed `/proc/`, `/sys/`,
+  `/etc/os-release` (read) and a narrower `/proc/sys/`, `/sys/devices/...`, `/sys/block/`,
+  `/sys/class/` (write) allowlist. Rejects `..`, null bytes, backslashes, percent-encoding,
+  control characters, and `/proc` magic-link escape hatches (`root`, `cwd`, `fd`,
+  `map_files`, `ns`, `exe`, `attr`, `mem`).
+- **`safe-json.js`, `safe-iter.js`** — safe JSON parsing with fallback, safe iteration
+  over untrusted/malformed data.
+- **`ipc-validate.js`** — validates renderer-supplied IPC arguments (service names, PIDs,
+  profile keys, finding ids, custom profile shapes) before they reach any privileged call.
+- **`preload.cjs`** — `contextBridge`-exposed API restricted to an explicit
+  `ALLOWED_CHANNELS` allowlist with an arity cap; `contextIsolation`/`sandbox` on,
+  `nodeIntegration` off.
+
+## Data Flow (GUI)
 
 ```
-User UI (Renderer)
+Renderer (gui-renderer.js, gui-dom.js, ...)
+       ↓ window.api.<method>()
+preload.cjs (contextBridge, channel allowlist, arity cap)
+       ↓ ipcRenderer.invoke
+main.js ipcMain.handle(...)
        ↓
-  Event Listener
+branches/shared/{monitoring,tuning,diagnosis,apply-fix}.js
        ↓
-  IPC Request (preload.js)
-       ↓
-  IPC Handler (ipc-handler.js)
-       ↓
-  System Commands (systemctl, ps, etc.)
-       ↓
-  Response Object
-       ↓
-  IPC Callback
-       ↓
-  DOM Update (Renderer)
+System commands (systemctl, ps, sysfs reads/writes via safe-path.js)
 ```
 
-## Core Components
+TUI (`branches/tui/tui-app.js`) calls `branches/shared/` directly — no IPC layer, since
+it runs in a single Node process.
 
-### 1. Main Process (main.js)
-**Responsibility:** Electron lifecycle management
+## Electron IPC gotcha
 
-```javascript
-- app.on('ready') → Create browser window
-- Window configuration (size, security)
-- Menu setup
-- Import IPC handlers
-```
+`ipcMain.handle` return values are structured-cloned to the renderer, which cannot carry
+functions. This is what originally broke the GUI's Diagnostics tab when
+`Finding.suggestedFix.action` was still a closure. Fixed at the source: closures never
+enter a `Finding` at all now (see "Diagnosis" above). Worth remembering for any future IPC
+channel that might return an object containing a callback — Electron won't tell you why
+serialization failed in an obvious way.
 
-**Security features:**
-- nodeIntegration: false (prevents XSS)
-- contextIsolation: true (isolates renderer context)
-- Preload script: Safe API exposure
+## GUI-only feature modules
 
-### 2. Preload Script (preload.js)
-**Responsibility:** Safe bridge between renderer and main process
+- **`a11y.js`** — accessibility helpers; every GUI/TUI theme is WCAG-AA-contrast-checked
+  in `tests/accessibility.test.js`; `:focus-visible` states defined in `gui-themes.css`.
+- **`i18n.js` + `locales/{en,ar}.json`** — translation catalogue with RTL fallback.
+- **`notifications.js`** — grouped, bounded-queue, DND-aware notification center (not a
+  simple toast system).
+- **`app-state.js` + `storage.js`** — batched state updates with selector subscriptions,
+  allow-listed persistence to disk.
+- **`error-recovery.js`** (shared, used by GUI) — retry with bounded exponential backoff,
+  timeout, per-key serialization of concurrent retries, metrics.
 
-```javascript
-contextBridge.exposeInMainWorld('api', {
-  getServices,
-  getProcesses,
-  getSystemStats,
-  stopService,
-  startService,
-  killProcess,
-  applyProfile
-})
-```
+## Performance utilities (`branches/shared/perf/`)
 
-Prevents:
-- Direct node.js access from renderer
-- File system manipulation
-- Arbitrary command execution
+LRU cache (with TTL and single-flight `getOrSet`), `memoize`, `topK` (partial sort for
+large lists), binary search / `lowerBound`, `debounce`/`throttle`, compiled-regex cache,
+string interning, and a small cache-registry/invalidation bus.
 
-### 3. IPC Handlers (ipc-handler.js)
-**Responsibility:** System operations and command execution
+## Testing
 
-#### Get Services
-```bash
-systemctl list-units --type=service --all --no-pager --output=json
-```
-Returns: Array of services with status (active/inactive)
+`npm test` runs `node --test tests/*.test.js` — 60 tests as of this writing, covering
+accessibility/contrast, i18n, app-state, error-recovery, format helpers, IPC validation,
+TUI input/mouse handling, monitoring sampling, notifications, perf utilities, process
+views, safe-path, and tuning-service (including profile validation and process-policy
+enforcement). `npm run lint` runs ESLint (`.eslintrc.cjs`) over `branches/**` and
+`tests/**`.
 
-#### Get Processes
-```bash
-ps aux --no-headers
-```
-Parses output to extract:
-- PID, CPU %, Memory (MB), Command name
+## Known, deliberately-not-fixed quirks
 
-#### Get System Stats
-Multiple commands:
-- CPU: `top -bn1 | grep 'Cpu(s)'`
-- RAM: `free | grep Mem`
-- GPU: `nvidia-smi --query-gpu=utilization.gpu`
-- Power: `cat /sys/class/power_supply/BAT0/power_now`
-
-#### Stop/Start Service
-```bash
-pkexec systemctl stop/start servicename.service
-```
-Uses `pkexec` for privilege escalation (shows password prompt)
-
-#### Kill Process
-```javascript
-process.kill(pid, 'SIGTERM')
-```
-
-### 4. Renderer Process (renderer.js)
-**Responsibility:** Frontend logic and UI updates
-
-Key functions:
-- `loadServices()` - Fetch and display services
-- `loadProcesses()` - Fetch and display processes
-- `updateSystemStats()` - Poll stats every 2 seconds
-- `applyProfile(name)` - Apply preset configuration
-- Event listeners for tabs, search, sort, checkboxes
-
-### 5. UI (index.html + styles.css)
-**Responsibility:** User interface
-
-Layout:
-- Header: Title and branding
-- Sidebar: Profiles, live stats
-- Main content: Tabs for Services, Processes, Info
-- Styling: Dark theme optimized for KDE
-
-## Performance Considerations
-
-### Polling Strategy
-- System stats update every 2 seconds (not too frequent to avoid CPU spike)
-- Service/process lists load on tab switch (lazy loading)
-- Search and sort done in-memory (no re-fetch)
-
-### Caching
-- Services and processes cached in memory
-- Reduces system calls when searching/filtering
-- Automatically refreshed when user switches tabs
-
-### UI Responsiveness
-- Non-blocking IPC calls (all async/await)
-- DOM updates batched when possible
-- Loading indicators shown during operations
-
-## Security Model
-
-### Threat: XSS Attack
-**Mitigation:** Context isolation + preload script
-- Renderer can't access Node.js APIs directly
-- Only whitelisted methods exposed via preload
-- No eval() or dynamic script loading
-
-### Threat: Command Injection
-**Mitigation:** Using execAsync with proper escaping
-- Service names validated against known list
-- PIDs converted to integers
-- No string concatenation in commands
-
-### Threat: Privilege Escalation
-**Mitigation:** pkexec for sudo operations
-- User sees password prompt (no silent elevation)
-- Only specific systemctl operations allowed
-- Logs to system audit trail
-
-## Profiles Implementation
-
-### Profile Structure
-```javascript
-{
-  services: ['bluetooth', 'cups'],  // Services to stop
-  processes: ['firefox', 'chrome']  // Process names to kill
-}
-```
-
-### Predefined Profiles
-
-**Balanced**
-- No changes
-- Baseline configuration
-
-**Performance**
-- Stops: bluetooth, cups, avahi-daemon
-- Impact: -2% CPU, -100MB RAM
-
-**Power Saver**
-- Stops: bluetooth, cups, avahi-daemon, ModemManager, mysql, postgresql
-- Impact: -5% CPU, -300MB RAM, -1W power
-
-**Custom**
-- User-defined via checkboxes
-- Applied on profile selection
-
-## System Integration
-
-### Fedora-Specific Features
-- Uses dnf for package management (INSTALL.sh)
-- Targets KDE Plasma desktop environment
-- Uses systemd for service management
-- Support for polkit-kde for password dialogs
-
-### File Locations
-- Services: `/etc/systemd/system/`
-- Logs: `/var/log/` and `journalctl`
-- Battery: `/sys/class/power_supply/BAT0/`
-- Power: `/sys/class/power_supply/*/power_now`
-
-### Dependencies
-- **systemctl** - Service management
-- **ps/top** - Process monitoring
-- **nvidia-smi** - GPU monitoring (optional)
-- **pkexec** - Privilege escalation
-
-## Common Issues & Solutions
-
-### Issue: Services not responding to commands
-**Cause:** Incorrect service name format
-**Fix:** Ensure `.service` suffix is added only when needed
-
-### Issue: Stats showing 0%
-**Cause:** Commands not found or wrong syntax
-**Fix:** Install required tools (psmisc, procps-ng)
-
-### Issue: pkexec not working
-**Cause:** polkit password agent not running
-**Fix:** Start polkit-kde-agent-1 or use SUDO_ASKPASS
-
-### Issue: App hangs when executing commands
-**Cause:** Long-running commands blocking event loop
-**Fix:** Increase timeout or use --no-pager for systemctl
-
-## Performance Metrics
-
-### Memory Usage
-- Idle: ~150-200MB (Electron + Node overhead)
-- With full data: ~300-400MB (services + processes lists)
-
-### CPU Usage
-- Idle: <1% baseline
-- Stats update: <2% spike every 2 seconds
-- UI interactions: 1-5% during filtering/searching
-
-### Response Time
-- Service toggle: 300-800ms (including privilege prompt)
-- Process kill: <100ms
-- Stats refresh: <500ms
-- Search/filter: <50ms (in-memory)
-
-## Extension Points
-
-### Adding New Services
-Edit `ipc-handler.js` → `get-services`:
-```javascript
-const commonServices = [
-  'your-service.service',
-  ...existing
-]
-```
-
-### Adding New Profiles
-Edit `renderer.js` → `profiles` object:
-```javascript
-'my-profile': {
-  services: ['service1', 'service2'],
-  processes: ['process1']
-}
-```
-
-### Custom Stats
-Edit `ipc-handler.js` → `get-system-stats`:
-```javascript
-let customStat = await execAsync('your-command')
-```
-
-## Testing Approach
-
-### Manual Testing Checklist
-- [x] App starts without errors
-- [x] All tabs load and switch correctly
-- [x] Search/filter works
-- [x] Service toggling shows password prompt
-- [x] Process killing works
-- [x] Stats update in real-time
-- [x] Profiles apply correctly
-- [x] Custom selection persists during session
-
-### Debugging
-Enable dev tools: Menu → View → Toggle Dev Tools
-- Console shows JS errors
-- Network tab shows IPC calls
-- Application tab shows storage/cache
-
-### Logging
-- System logs: `journalctl -u application.service`
-- Electron logs: Check console in dev tools
-- stdout/stderr: Run `npm start` in terminal
+See [AGENTS.md](AGENTS.md) §4 for the current list (process-name case-sensitivity bug in
+`isProtectedProcess`, a TUI `ask()` edge case under piped stdin, the legacy `src/`
+deletion decision, and a CSP mismatch around font loading). They're tracked there instead
+of here so there's one place to check, not two.
 
 ## Roadmap
 
-### v1.1 (Planned)
-- Save custom profiles to disk
+### Planned
+- Save custom profiles to disk permanently (currently session-only)
 - Process auto-restart on crash
-- Scheduled profile switching
+- Scheduled/temperature-based profile switching
 - System tray integration
 
-### v2.0 (Future)
-- Profile scheduling (by time/temperature)
-- Machine learning profile suggestions
-- Integration with KDE power management
+### Future
+- ML-based profile suggestions
+- Integration with KDE/GNOME power management
 - Cloud profile sync
-
-## Contributing
-
-To extend this project:
-
-1. **New feature** → Create branch from main
-2. **Modify files** → Follow existing patterns
-3. **Test** → Run `npm start` and verify
-4. **Document** → Update relevant .md files
-5. **Pull request** → Submit for review
-
-### Code Style
-- Use ES6+ features
-- Async/await for promises
-- const/let (no var)
-- Descriptive variable names
-- Comments for complex logic
-
-## References
-
-- [Electron Documentation](https://www.electronjs.org/docs)
-- [systemd Documentation](https://systemd.io/)
-- [Fedora Documentation](https://docs.fedoraproject.org/)
-- [KDE Plasma](https://kde.org/plasma-desktop/)
-
----
-
-Last updated: 2026-07-13

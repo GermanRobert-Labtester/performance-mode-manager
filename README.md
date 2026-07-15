@@ -1,5 +1,11 @@
 # Performance Mode Manager
 
+> **⚠️ Deprecated (2026-07-15):** this document describes the original v1.0 `src/`
+> prototype, which is dead code — nothing in `package.json` references it. The current
+> app lives under `branches/` (GUI + TUI + shared backend). For accurate current docs,
+> see [AGENTS.md](AGENTS.md), [ARCHITECTURE.md](ARCHITECTURE.md), and
+> [BRANCHED_VERSION_README.md](BRANCHED_VERSION_README.md).
+
 A lightweight Electron GUI for Fedora KDE Plasma that helps you optimize system performance by selectively stopping services and processes.
 
 ## Features

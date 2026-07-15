@@ -1,5 +1,10 @@
 # Performance Mode Manager - Complete File Index
 
+> **⚠️ Deprecated (2026-07-15):** this document indexes the original v1.0 `src/`
+> prototype, which is dead code — nothing in `package.json` references it. For the
+> current file map, start with [AGENTS.md](AGENTS.md) (written for AI agents working on
+> this repo) and [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## 📁 Project Structure Overview
 
 ```

@@ -1,5 +1,10 @@
 # Performance Mode Manager - Usage Guide
 
+> **⚠️ Deprecated (2026-07-15):** this document describes the original v1.0 `src/`
+> prototype, which is dead code — nothing in `package.json` references it. For the
+> current app, see [BRANCHED_FEATURES.md](BRANCHED_FEATURES.md),
+> [AGENTS.md](AGENTS.md), and [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Getting Started
 
 ### Installation

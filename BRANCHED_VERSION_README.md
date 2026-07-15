@@ -1,5 +1,12 @@
 # Performance Mode Manager - Branched Multi-Version
 
+> **Note (2026-07-15):** the backend described below as a single `system-controller.js`
+> was split into `branches/shared/{monitoring,tuning,diagnosis}/` on 2026-07-14, and a
+> batch of new modules (accessibility, i18n, notifications, persistent state,
+> error-recovery, input-safety hardening, perf utilities) landed on 2026-07-15. The file
+> pointers below were corrected, but for the authoritative current architecture see
+> [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
+
 ## Overview
 
 This is an advanced multi-branch implementation with three separate versions:
@@ -15,21 +22,32 @@ All versions sync automatically for testing and development.
 ```
 branches/
 ├── shared/                    # Shared backend code
-│   ├── core-profiles.js       # All performance profiles & modes
-│   └── system-controller.js   # System operations backend
+│   ├── monitoring/monitor-service.js   # Read-only system stats
+│   ├── tuning/                          # Mutating actions
+│   │   ├── tuning-service.js               # kill/start/stop, apply profile, sysctl-tuning
+│   │   ├── core-profiles.js                # All performance profiles & modes
+│   │   ├── tunable-settings.js             # TUNABLE_SETTINGS registry + validate()
+│   │   └── process-policy.js               # Protected/killable process allow-deny lists
+│   ├── diagnosis/                       # Read-only findings + rules/
+│   ├── apply-fix.js                     # Diagnosis -> Tuning bridge
+│   └── safe-path.js, safe-json.js, ipc-validate.js, error-recovery.js, perf/
 │
 ├── gui/                       # Electron GUI version
-│   ├── gui-themes.css         # 7 color themes + animations
+│   ├── gui-themes.css         # 25 color themes + animations
 │   ├── gui-renderer.js        # Theme switching & UI logic
+│   ├── a11y.js, i18n.js, notifications.js, app-state.js, storage.js
 │   └── enhanced-index.html    # Updated markup with custom mode
 │
 ├── tui/                       # Terminal UI version
 │   ├── themes.js              # Terminal color themes
 │   ├── tui-app.js             # TUI main application
-│   └── progress-bars.js       # CLI progress visualizations
+│   └── monitor-{fields,input,layouts,render,mouse}.js
 │
 └── README.md                  # This file
 ```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full current file map and what each layer
+is responsible for.
 
 ## Features Overview
 
@@ -385,13 +403,16 @@ GPU FPS: +25% improvement
 - Recommendations by use case
 - Service safety database
 
-**system-controller.js** - System operations
+**monitoring/monitor-service.js** - Read-only system stats
 - getServices()
 - getProcesses()
 - getSystemStats()
+
+**tuning/tuning-service.js** - Mutating operations
 - applyProfile()
 - setCPUGovernor()
 - setSwappiness()
+- killProcess() / startService() / stopService()
 
 ### GUI Branch (`branches/gui/`)
 
@@ -482,12 +503,14 @@ node branches/tui/tui-app.js --list-themes
 3. Auto-available in GUI & TUI
 4. Add recommendation if relevant
 
-### Extending System Controller
+### Extending the Backend
 
-1. Edit `branches/shared/system-controller.js`
-2. Add new method
-3. Export from class
-4. Use in GUI/TUI renderers
+1. Read-only stat? Edit `branches/shared/monitoring/monitor-service.js`.
+2. Mutating action? Edit `branches/shared/tuning/tuning-service.js` (add allowlist entries
+   in `process-policy.js`/`tunable-settings.js` as needed).
+3. New health check? Add a rule file under `branches/shared/diagnosis/rules/` — diagnosis
+   stays read-only; wire any fix through `apply-fix.js`, never call Tuning from a rule.
+4. Use in GUI/TUI renderers.
 
 ## Performance Tips
 

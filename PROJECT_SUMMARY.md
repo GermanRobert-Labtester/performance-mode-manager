@@ -1,5 +1,11 @@
 # Performance Mode Manager - Project Summary
 
+> **⚠️ Deprecated (2026-07-15):** this document describes the original v1.0 `src/`
+> prototype (single GUI, no TUI, no branches/shared backend split), which is dead code —
+> nothing in `package.json` references it. For the current app's feature set and
+> architecture, see [AGENTS.md](AGENTS.md), [ARCHITECTURE.md](ARCHITECTURE.md), and
+> [BRANCHED_FEATURES.md](BRANCHED_FEATURES.md).
+
 ## What Was Built
 
 A complete **Electron-based GUI application** for Fedora KDE Plasma that lets you optimize system performance by selectively stopping services and terminating resource-hungry processes.

@@ -1,5 +1,17 @@
 # Performance Mode Manager v2.0 - Feature Breakdown
 
+> **Recently Added (2026-07-14 → 2026-07-15, not yet folded into the tables below):**
+> see [AGENTS.md](AGENTS.md) §3 for the full list with file pointers. Highlights: the
+> "Notifications ✅ Toast messages" row below is superseded by a full grouped/queued/
+> DND-aware notification center (`branches/gui/notifications.js`); accessibility
+> (`a11y.js`, WCAG AA contrast, focus-visible states), i18n with RTL fallback (`i18n.js`
+> + `locales/`), persistent batched app state (`app-state.js`/`storage.js`), input-safety
+> hardening (`safe-path.js`, `safe-json.js`, `ipc-validate.js`, `process-policy.js`),
+> error-recovery retry/backoff (`error-recovery.js`), and a perf-utilities module
+> (`branches/shared/perf/`) were added but aren't reflected in the theme/feature counts
+> below (e.g. "7 Themes" is now 25 — see `gui-themes.css`). Don't re-implement any of
+> these from scratch without checking the existing file first.
+
 ## 🎯 Complete Feature Comparison
 
 ### GUI Version (Electron) ✨
