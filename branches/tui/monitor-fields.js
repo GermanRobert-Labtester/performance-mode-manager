@@ -3,7 +3,7 @@
 // arrange however they like. Splitting them out this way is what lets six
 // different layouts reuse the same field logic instead of reimplementing it.
 
-import { formatBytes, formatBytesPerSec, formatUptime } from '../shared/format.js';
+import { formatBytes, formatBytesPerSec, formatUptime, isDefined } from '../shared/format.js';
 import { selectProcesses } from '../shared/process-views.js';
 import { MONITOR_FIELDS } from '../shared/monitor-config.js';
 import { truncate, plainWidth } from './monitor-render.js';
@@ -23,7 +23,9 @@ function perCoreCpu(stats, ctx) {
   const cores = stats.perCoreCpu || [];
   const { label, dim, reset } = ctx;
   if (cores.length === 0) {
-    return block('perCoreCpu', 'Per-Core CPU Usage', [`  ${dim}No per-core data available${reset}`], 'cores n/a');
+    return block('perCoreCpu', 'Per-Core CPU Usage',
+      [`  ${ctx.warning || dim}!${reset} ${dim}No per-core data available${reset}`],
+      'cores n/a');
   }
 
   // Two columns, because a 16-thread machine otherwise pushes everything else
@@ -56,7 +58,11 @@ function perCoreCpu(stats, ctx) {
 function disk(stats, ctx) {
   const { label, dim, reset } = ctx;
   const d = stats.disk;
-  if (!d) return block('disk', 'Root Disk (/)', [`  ${dim}unavailable${reset}`], 'disk n/a');
+  if (!d) {
+    return block('disk', 'Root Disk (/)',
+      [`  ${ctx.warning || dim}!${reset} ${dim}unavailable${reset}`],
+      'disk n/a');
+  }
 
   return block('disk', 'Root Disk (/)', [
     ctx.bar(d.usedPercent, 100, label('  Usage:  ')),
@@ -92,25 +98,25 @@ function cpuDetails(stats, ctx) {
   const lines = [];
 
   if (cd.modelName) lines.push(`  ${label('Model:')}    ${ctx.value(truncate(cd.modelName, 55))}`);
-  if (cd.coreCount != null) lines.push(`  ${label('Cores:')}    ${ctx.value(`${cd.coreCount} logical processors`)}`);
+  if (isDefined(cd.coreCount)) lines.push(`  ${label('Cores:')}    ${ctx.value(`${cd.coreCount} logical processors`)}`);
   if (cd.governor) {
     const color = cd.governor === 'performance' ? theme.success
       : cd.governor === 'powersave' ? theme.info : ctx.accent;
     lines.push(`  ${label('Governor:')} ${color}${cd.governor}${reset}`);
   }
-  if (cd.curFreqMhz != null) {
+  if (isDefined(cd.curFreqMhz)) {
     const ghz = mhz => (mhz / 1000).toFixed(2);
     const range = `(min ${cd.minFreqMhz ? ghz(cd.minFreqMhz) : '?'} / max ${cd.maxFreqMhz ? ghz(cd.maxFreqMhz) : '?'} GHz)`;
     lines.push(`  ${label('Freq:')}     ${ctx.text.header}${ghz(cd.curFreqMhz)} GHz${reset} ${dim}${range}${reset}`);
   }
-  if (cd.turbo != null) {
+  if (isDefined(cd.turbo)) {
     lines.push(`  ${label('Turbo:')}    ${cd.turbo
       ? `${theme.success}ENABLED${reset}`
       : `${theme.warning}DISABLED${reset}`}`);
   }
   if (lines.length === 0) lines.push(`  ${dim}unavailable${reset}`);
 
-  const summary = cd.curFreqMhz != null
+  const summary = isDefined(cd.curFreqMhz)
     ? `${(cd.curFreqMhz / 1000).toFixed(1)}GHz ${cd.governor || ''}`.trim()
     : 'cpu n/a';
   return block('cpuDetails', 'CPU Details', lines, summary);
@@ -179,20 +185,20 @@ function battery(stats, ctx) {
     bat.status === 'Discharging' ? theme.warning : dim;
 
   const lines = [`  ${label('Status:')}   ${statusColor}${bat.status}${reset}`];
-  if (bat.capacity != null) {
+  if (isDefined(bat.capacity)) {
     lines.push(ctx.bar(bat.capacity, 100, label('  Charge: ')));
   }
-  if (bat.timeRemainingMin != null) {
+  if (isDefined(bat.timeRemainingMin)) {
     const hours = Math.floor(bat.timeRemainingMin / 60);
     const mins = bat.timeRemainingMin % 60;
     const name = bat.status === 'Charging' ? 'Time to full' : 'Time left';
     lines.push(`  ${label(`${name}:`)} ${ctx.value(`${hours}h ${mins}m`)}`);
   }
-  if (bat.powerNowW != null) {
+  if (isDefined(bat.powerNowW)) {
     lines.push(`  ${label('Power draw:')} ${ctx.value(`${bat.powerNowW.toFixed(2)} W`)}`);
   }
 
-  const summary = bat.capacity != null ? `batt ${bat.capacity}% ${bat.status}` : `batt ${bat.status}`;
+  const summary = isDefined(bat.capacity) ? `batt ${bat.capacity}% ${bat.status}` : `batt ${bat.status}`;
   return block('battery', 'Battery', lines, summary);
 }
 

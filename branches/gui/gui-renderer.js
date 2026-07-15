@@ -7,81 +7,356 @@ import { AppearanceManager } from './appearance.js';
 import { MonitorView } from './gui-monitor.js';
 import { DiagnosticsView } from './gui-diagnostics.js';
 import { renderProcessPanel, renderProcessModes } from './gui-processes.js';
-import { escapeHtml } from './gui-dom.js';
+import { escapeHtml, updateHtml } from './gui-dom.js';
+import { i18n, t } from './i18n.js';
+import { trapFocus } from './a11y.js';
+import { NotificationManager } from './notifications.js';
+import { AppState } from './app-state.js';
+import { recovery } from '../shared/error-recovery.js';
+import {
+  canonicalProcessName, KILLABLE_PROCESS_NAMES
+} from '../shared/tuning/process-policy.js';
+import { storageGet, storageSet } from './storage.js';
+import { forEachSafe, mapSafe } from '../shared/safe-iter.js';
+import { sanitizeErrorMessage } from '../shared/safe-path.js';
+import { debounce, throttle, getMemorySnapshot } from '../shared/perf/index.js';
 
 const SEARCH_DEBOUNCE_MS = 150;
 const STATS_POLL_INTERVAL_MS = 2000;
 const PROCESS_VIEW_KEY = 'processView';
+const RENDER_THROTTLE_MS = 100;
 
-function debounce(fn, delayMs) {
-  let timer = null;
-  return (...args) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), delayMs);
-  };
-}
+// Keep the legacy UI_STRINGS API as a compatibility boundary while its values
+// come from the active catalogue. Existing and future renderers can use this
+// object without bypassing runtime language switching.
+const UI_STRINGS = {
+  get SERVICE_DETAILS_TOOLTIP() { return t('detailsTooltip'); },
+  get SERVICE_ACTIVE() { return t('active'); },
+  get SERVICE_INACTIVE() { return t('inactive'); },
+  get SERVICE_STOP() { return t('stop'); },
+  get SERVICE_START() { return t('start'); },
+  get FEDORA_INFO_TOOLTIP() { return t('fedoraTooltip'); }
+};
 
 function loadProcessView() {
-  const saved = localStorage.getItem(PROCESS_VIEW_KEY);
+  const saved = storageGet(PROCESS_VIEW_KEY, null);
   return PROCESS_VIEW_IDS.includes(saved) ? saved : DEFAULT_PROCESS_VIEW;
 }
 
 class GUIRenderer {
   constructor() {
     this.appearance = new AppearanceManager();
-    this.customMode = false;
-    this.services = [];
-    this.processes = [];
-    this.processView = loadProcessView();
+    this.notifications = new NotificationManager();
+    this.store = new AppState({
+      customMode: false,
+      services: [],
+      processes: [],
+      serviceSearch: '',
+      processSearch: '',
+      activeProfileKey: null,
+      processView: loadProcessView(),
+      pendingActions: new Set()
+    }, { persist: ['processView'], persistDebounceMs: 50 });
+    if (!PROCESS_VIEW_IDS.includes(this.processView)) this.processView = DEFAULT_PROCESS_VIEW;
+    this.reloadGeneration = 0;
+    this.initialLoadGeneration = 0;
+    this.reloadPromise = null;
+    this.listeners = new AbortController();
+    this.tooltipAbort = null;
+    this.customAbort = null;
+    this.serviceDetailBound = false;
+    this.debouncedServiceSearch = debounce((value) => {
+      this.serviceSearch = value;
+      this.throttledRenderServices();
+    }, SEARCH_DEBOUNCE_MS);
+    this.debouncedProcessSearch = debounce((value) => {
+      this.processSearch = value;
+      this.throttledRenderProcesses();
+    }, SEARCH_DEBOUNCE_MS);
+    this.throttledRenderServices = throttle(() => this.renderServices(), RENDER_THROTTLE_MS);
+    this.throttledRenderProcesses = throttle(() => this.renderProcesses(), RENDER_THROTTLE_MS);
+    // Lazy-load heavy tabs: track which ones have been activated once.
+    this.loadedTabs = new Set(['services']);
     this.monitor = new MonitorView({
-      getStats: () => window.api.getExtendedStats(),
+      getStats: () => recovery.run('extended-stats', () => window.api.getExtendedStats(), { retries: 1 }),
       onKill: (pid) => this.killProcessById(pid),
       onProcessViewChange: (viewId) => this.syncProcessView(viewId, { skipMonitor: true })
     });
     this.diagnostics = new DiagnosticsView({
-      getFindings: () => window.api.getDiagnosticFindings(),
+      getFindings: () => recovery.run('diagnostics', () => window.api.getDiagnosticFindings(), { retries: 1 }),
       onApplyFix: (findingId) => this.applyDiagnosisFix(findingId)
     });
     this.appearance.init();
+    forEachSafe(document.querySelectorAll('.icon'), icon => {
+      icon.setAttribute('aria-hidden', 'true');
+    }, { label: 'icon-a11y' });
+    this.notifications.mount();
+    this.setupGlobalErrorHandling();
     this.monitor.mount();
     this.diagnostics.mount();
     this.setupEventListeners();
-    this.reloadData();
+    this.setActiveProfile(null);
+    this.runInitialLoad();
+  }
+
+  formatErrors(errors) {
+    return mapSafe(errors, error => sanitizeErrorMessage(
+      error?.cause?.message || error?.message || error
+    ), { label: 'formatErrors', skipNull: true })
+      .filter(Boolean)
+      .join('; ');
+  }
+
+  setInitialLoading(isLoading) {
+    const services = document.getElementById('services-list');
+    const processes = document.getElementById('processes-list');
+    for (const el of [services, processes]) {
+      if (!el) continue;
+      el.setAttribute('aria-busy', String(isLoading));
+    }
+    let banner = document.getElementById('app-loading-banner');
+    if (isLoading) {
+      if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'app-loading-banner';
+        banner.className = 'loading app-loading-banner';
+        banner.setAttribute('role', 'status');
+        banner.setAttribute('aria-live', 'polite');
+        const main = document.getElementById('main-content') || document.body;
+        main.prepend(banner);
+      }
+      banner.textContent = t('loadingApplication');
+      banner.hidden = false;
+    } else if (banner) {
+      banner.hidden = true;
+      banner.remove();
+    }
+  }
+
+  safeRender(label, fn) {
+    try {
+      return fn();
+    } catch (error) {
+      console.error(`UI render failed (${label}):`, error);
+      this.showNotification(t('unexpectedError', { error: error?.message || String(error) }), 'error', {
+        persistent: true,
+        groupKey: `render-error:${label}`
+      });
+      return undefined;
+    }
+  }
+
+  async runInitialLoad() {
+    const token = ++this.initialLoadGeneration;
+    this.setInitialLoading(true);
+    try {
+      // Critical path first (services + active profile), then processes. This
+      // improves first-paint time: the Services tab becomes useful before ps.
+      const profilePromise = this.loadActiveProfile();
+      const servicesResult = await Promise.allSettled([
+        recovery.run('services', () => window.api.getServices(), { retries: 2 })
+      ]);
+      if (token !== this.initialLoadGeneration) return;
+
+      const serviceSettled = servicesResult[0] ?? {
+        status: 'rejected',
+        reason: new Error('Missing services result')
+      };
+      if (serviceSettled.status === 'fulfilled' && Array.isArray(serviceSettled.value)) {
+        this.services = serviceSettled.value;
+        this.notifications.resolveGroup('load-services');
+        this.safeRender('services', () => this.renderServices());
+      }
+
+      const processesResult = await Promise.allSettled([
+        recovery.run('processes', () => window.api.getProcesses(), { retries: 2 })
+      ]);
+      if (token !== this.initialLoadGeneration) return;
+      const processSettled = processesResult[0] ?? {
+        status: 'rejected',
+        reason: new Error('Missing processes result')
+      };
+      if (processSettled.status === 'fulfilled' && Array.isArray(processSettled.value)) {
+        this.processes = processSettled.value;
+        this.notifications.resolveGroup('load-processes');
+        this.safeRender('processes', () => this.renderProcesses());
+      }
+
+      await profilePromise;
+      if (token !== this.initialLoadGeneration) return;
+
+      document.getElementById('services-list')?.setAttribute('aria-busy', 'false');
+      document.getElementById('processes-list')?.setAttribute('aria-busy', 'false');
+
+      const failures = [serviceSettled, processSettled]
+        .filter(result => result.status === 'rejected')
+        .map(result => result.reason);
+      if (failures.length === 0) {
+        this.notifications.resolveGroup('initial-load-failed');
+        return;
+      }
+
+      const message = this.formatErrors(failures);
+      console.error('Initial GUI load failed:', failures);
+      this.showNotification(t('initialLoadFailed', { error: message }), 'error', {
+        persistent: true,
+        groupKey: 'initial-load-failed',
+        actions: [{
+          label: t('retry'),
+          onClick: () => { this.runInitialLoad().catch(() => {}); }
+        }]
+      });
+    } catch (error) {
+      if (token !== this.initialLoadGeneration) return;
+      console.error('Initial GUI load crashed:', error);
+      this.showNotification(t('initialLoadFailed', { error: error?.message || String(error) }), 'error', {
+        persistent: true,
+        groupKey: 'initial-load-failed',
+        actions: [{
+          label: t('retry'),
+          onClick: () => { this.runInitialLoad().catch(() => {}); }
+        }]
+      });
+    } finally {
+      if (token === this.initialLoadGeneration) this.setInitialLoading(false);
+    }
+  }
+
+  get customMode() { return this.store.get().customMode; }
+  set customMode(value) { this.store.set({ customMode: value }); }
+  get services() { return this.store.get().services; }
+  set services(value) { this.store.set({ services: value }); }
+  get processes() { return this.store.get().processes; }
+  set processes(value) { this.store.set({ processes: value }); }
+  get serviceSearch() { return this.store.get().serviceSearch; }
+  set serviceSearch(value) { this.store.set({ serviceSearch: value }); }
+  get processSearch() { return this.store.get().processSearch; }
+  set processSearch(value) { this.store.set({ processSearch: value }); }
+  get activeProfileKey() { return this.store.get().activeProfileKey; }
+  set activeProfileKey(value) { this.store.set({ activeProfileKey: value }); }
+  get processView() { return this.store.get().processView; }
+  set processView(value) { this.store.set({ processView: value }); }
+  get pendingActions() { return this.store.get().pendingActions; }
+
+  startAction(key) {
+    if (this.pendingActions.has(key)) return false;
+    this.store.set({ pendingActions: new Set([...this.pendingActions, key]) });
+    return true;
+  }
+
+  finishAction(key) {
+    const pendingActions = new Set(this.pendingActions);
+    pendingActions.delete(key);
+    this.store.set({ pendingActions });
+  }
+
+  setupGlobalErrorHandling() {
+    const { signal } = this.listeners;
+    window.addEventListener('error', event => {
+      // Keep the shell alive: report, prevent default where possible, and
+      // re-render critical lists so one bad component cannot blank the app.
+      event.preventDefault?.();
+      const message = event.error?.message || event.message;
+      console.error('Uncaught renderer error:', event.error ?? event.message);
+      this.showNotification(t('unexpectedError', { error: message }), 'error', {
+        persistent: true,
+        groupKey: `runtime-error:${message}`
+      });
+      this.safeRender('services-recovery', () => this.renderServices());
+      this.safeRender('processes-recovery', () => this.renderProcesses());
+    }, { signal });
+    window.addEventListener('unhandledrejection', event => {
+      // Prevent Electron from treating this as a fatal renderer crash.
+      event.preventDefault();
+      const message = event.reason?.message || String(event.reason);
+      console.error('Unhandled promise rejection:', event.reason);
+      this.showNotification(t('unexpectedError', { error: message }), 'error', {
+        persistent: true,
+        groupKey: `promise-error:${message}`
+      });
+    }, { signal });
+  }
+
+  destroy() {
+    this.initialLoadGeneration += 1;
+    this.setInitialLoading(false);
+    this.listeners.abort();
+    this.tooltipAbort?.abort();
+    this.customAbort?.abort();
+    this.debouncedServiceSearch.cancel();
+    this.debouncedProcessSearch.cancel();
+    this.throttledRenderServices?.cancel?.();
+    this.throttledRenderProcesses?.cancel?.();
+    this.store?.destroy?.();
+    this.monitor.destroy?.();
+    this.diagnostics.destroy?.();
+    this.notifications.destroy?.();
+    this.releaseServiceDetailFocus?.();
+    this.releaseServiceDetailFocus = null;
   }
 
   setupEventListeners() {
+    const { signal } = this.listeners;
     // Profile buttons (excludes the Custom Mode toggle, which only opens the custom panel)
-    document.querySelectorAll('.profile-btn:not(#custom-toggle)').forEach(btn => {
+    forEachSafe(document.querySelectorAll('.profile-btn:not(#custom-toggle)'), btn => {
       btn.addEventListener('click', (e) => {
-        this.applyProfile(e.currentTarget.dataset.profile);
-      });
-    });
+        const profile = e.currentTarget?.dataset?.profile;
+        if (profile) this.applyProfile(profile).catch?.(err => {
+          console.warn('Profile apply failed:', err);
+        });
+      }, { signal });
+    }, { label: 'bind-profile-btns' });
 
     // Tabs
-    document.querySelectorAll('.tab-btn').forEach(btn => {
+    forEachSafe(document.querySelectorAll('.tab-btn'), btn => {
       btn.addEventListener('click', (e) => {
-        this.switchTab(e.target.dataset.tab, e.target);
-      });
-    });
+        this.switchTab(e.currentTarget.dataset.tab, e.currentTarget);
+      }, { signal });
+    }, { label: 'bind-tab-btns' });
+    document.querySelector('.tabs')?.addEventListener('keydown', event => {
+      const tabs = [...document.querySelectorAll('.tab-btn')];
+      if (tabs.length === 0) return;
+      const index = tabs.indexOf(document.activeElement);
+      if (index < 0) return;
+      let next = null;
+      const direction = document.documentElement.dir === 'rtl' ? -1 : 1;
+      if (event.key === 'ArrowRight') next = (index + direction + tabs.length) % tabs.length;
+      if (event.key === 'ArrowLeft') next = (index - direction + tabs.length) % tabs.length;
+      if (event.key === 'Home') next = 0;
+      if (event.key === 'End') next = tabs.length - 1;
+      if (next === null || !tabs[next]) return;
+      event.preventDefault();
+      tabs[next].focus();
+      this.switchTab(tabs[next].dataset.tab, tabs[next]);
+    }, { signal });
 
     // Custom mode toggle
     document.getElementById('custom-toggle')?.addEventListener('click', () => {
       this.toggleCustomMode();
-    });
+    }, { signal });
 
     // Search boxes (debounced — filtering re-walks the whole list)
     document.getElementById('service-search')?.addEventListener('input',
-      debounce((e) => this.filterItems('.service-item', e.target.value), SEARCH_DEBOUNCE_MS));
+      (e) => this.debouncedServiceSearch(e.target.value),
+      { signal });
     document.getElementById('process-search')?.addEventListener('input',
-      debounce((e) => this.filterItems('.process-item', e.target.value), SEARCH_DEBOUNCE_MS));
+      (e) => this.debouncedProcessSearch(e.target.value),
+      { signal });
 
     // One delegated listener per list instead of re-binding every action
     // button on each render.
     document.getElementById('services-list')?.addEventListener('click', (e) => {
+      const infoIcon = e.target.closest('.info-icon');
+      if (infoIcon) {
+        e.stopPropagation();
+        const serviceItem = infoIcon.closest('.service-item');
+        if (serviceItem?.dataset.serviceName) this.showServiceDetails(serviceItem.dataset.serviceName);
+        return;
+      }
       const btn = e.target.closest('.action-btn');
       if (!btn) return;
       this.toggleService(btn.dataset.serviceName, btn.dataset.action);
-    });
+    }, { signal });
     document.getElementById('processes-list')?.addEventListener('click', (e) => {
       const viewBtn = e.target.closest('[data-process-view]');
       if (viewBtn) {
@@ -90,20 +365,52 @@ class GUIRenderer {
       }
       const btn = e.target.closest('.action-btn');
       if (btn) this.killProcessById(btn.dataset.pid);
-    });
+    }, { signal });
     document.getElementById('process-modes')?.addEventListener('click', (e) => {
       const viewBtn = e.target.closest('[data-process-view]');
       if (viewBtn) this.setProcessView(viewBtn.dataset.processView);
-    });
+    }, { signal });
+    document.addEventListener('languagechange', () => {
+      this.renderServices();
+      this.renderProcesses();
+      if (this.customMode) this.renderCustomModePicker();
+      this.monitor.localize();
+      this.diagnostics.render();
+      const detailPanel = document.getElementById('service-detail-panel');
+      detailPanel?.querySelector('.service-detail-title')?.replaceChildren(t('serviceDetails'));
+      detailPanel?.querySelector('.service-detail-close')?.setAttribute('aria-label', t('close'));
+    }, { signal });
+    this.ensureServiceDetailPanel();
   }
 
   switchTab(tab, target) {
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));
-    target.classList.add('active');
-    document.getElementById(tab).classList.add('active');
-    if (tab === 'monitor') this.refreshMonitor();
-    if (tab === 'diagnostics') this.refreshDiagnostics();
+    forEachSafe(document.querySelectorAll('.tab-btn'), b => {
+      const active = b === target;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', String(active));
+      b.tabIndex = active ? 0 : -1;
+    }, { label: 'switchTab-buttons' });
+    forEachSafe(document.querySelectorAll('.tab-content'), tc => {
+      const active = tc.id === tab;
+      tc.classList.toggle('active', active);
+      tc.hidden = !active;
+    }, { label: 'switchTab-panels' });
+
+    // Lazy-load non-critical tabs on first activation only.
+    const firstVisit = !this.loadedTabs.has(tab);
+    this.loadedTabs.add(tab);
+    if (tab === 'monitor') {
+      this.refreshMonitor()?.catch?.(err => console.warn('Monitor lazy refresh failed:', err));
+    }
+    if (tab === 'diagnostics') {
+      this.refreshDiagnostics()?.catch?.(err => console.warn('Diagnostics lazy refresh failed:', err));
+    }
+    if (tab === 'processes' && firstVisit) {
+      this.throttledRenderProcesses();
+    }
+    if (tab === 'services' && firstVisit) {
+      this.throttledRenderServices();
+    }
   }
 
   refreshMonitor() {
@@ -114,20 +421,39 @@ class GUIRenderer {
     return this.diagnostics.refresh();
   }
 
+  /** Debug/perf: expose heap + cache stats without shipping a full profiler. */
+  getPerfSnapshot() {
+    return getMemorySnapshot();
+  }
+
   async applyDiagnosisFix(findingId) {
-    const result = await window.api.applyDiagnosisFix(findingId);
-    this.showNotification(
-      result.success ? 'Fix applied' : `Failed: ${result.error}`,
-      result.success ? 'success' : 'error'
-    );
-    await this.diagnostics.refresh();
-    await this.reloadData();
+    try {
+      const result = await window.api.applyDiagnosisFix(findingId);
+      this.showNotification(
+        result.success ? t('fixApplied') : t('failed', { error: result.error }),
+        result.success ? 'success' : 'error'
+      );
+      // Settle independently so one refresh failure cannot cancel the others.
+      const refreshResults = await Promise.allSettled([
+        this.diagnostics.refresh(),
+        this.reloadData(),
+        this.loadActiveProfile()
+      ]);
+      for (const settled of refreshResults) {
+        if (settled.status === 'rejected') {
+          console.warn('Post-fix refresh failed:', settled.reason);
+        }
+      }
+    } catch (error) {
+      this.showNotification(t('fixFailed', { error: error.message }), 'error');
+    }
   }
 
   toggleCustomMode() {
     this.customMode = !this.customMode;
     const btn = document.getElementById('custom-toggle');
     btn.classList.toggle('active', this.customMode);
+    btn.setAttribute('aria-expanded', String(this.customMode));
 
     if (this.customMode) {
       document.getElementById('custom-controls').style.display = 'block';
@@ -142,72 +468,77 @@ class GUIRenderer {
     const serviceOptions = this.services.map(s => `
       <label class="custom-checkbox">
         <input type="checkbox" data-custom-service="${escapeHtml(s.name)}">
-        ${escapeHtml(s.name)}${s.safe ? '' : ' <span class="caution-badge">⚠ caution</span>'}
+        ${escapeHtml(s.name)}${s.safe ? '' : ` <span class="caution-badge">⚠ ${t('caution')}</span>`}
       </label>
-    `).join('') || '<p class="custom-empty">No services loaded yet.</p>';
+    `).join('') || `<p class="custom-empty">${t('noServices')}</p>`;
 
-    const processOptions = [...new Set(this.processes.map(p => p.name))].slice(0, 30).map(name => `
+    const processNames = [...new Set(this.processes
+      .map(p => canonicalProcessName(p.name))
+      .filter(name => KILLABLE_PROCESS_NAMES.includes(name)))].slice(0, 30);
+    const processOptions = processNames.map(name => `
       <label class="custom-checkbox">
         <input type="checkbox" data-custom-process="${escapeHtml(name)}">
         ${escapeHtml(name)}
       </label>
-    `).join('') || '<p class="custom-empty">No processes loaded yet.</p>';
+    `).join('') || `<p class="custom-empty">${t('noProcesses')}</p>`;
 
     const html = `
       <div class="custom-mode-header">
-        <h3>Custom Configuration</h3>
-        <p>Start from a quick preset, then fine-tune below.</p>
+        <h3>${t('customConfiguration')}</h3>
+        <p>${t('quickPreset')}</p>
         <div class="quick-modes">
-          <button class="mode-btn" data-mode="extreme-power">
+          <button type="button" class="mode-btn" data-mode="extreme-power">
             <span class="icon">🔌</span>
-            <span>Extreme Power</span>
+            <span>${t('extremePower')}</span>
           </button>
-          <button class="mode-btn" data-mode="extreme-performance">
+          <button type="button" class="mode-btn" data-mode="extreme-performance">
             <span class="icon">⚡</span>
-            <span>Extreme Performance</span>
+            <span>${t('extremePerformance')}</span>
           </button>
         </div>
       </div>
       <div class="custom-sections">
         <div class="custom-section">
-          <h4>Services to Stop</h4>
+          <h4>${t('servicesToStop')}</h4>
           <div id="custom-services" class="custom-list">${serviceOptions}</div>
         </div>
         <div class="custom-section">
-          <h4>Processes to Kill</h4>
+          <h4>${t('processesToKill')}</h4>
           <div id="custom-processes" class="custom-list">${processOptions}</div>
         </div>
       </div>
       <div class="custom-section">
-        <h4>Advanced Settings</h4>
+        <h4>${t('advancedSettings')}</h4>
         <div class="custom-list">
           <label class="custom-checkbox">
-            <input type="checkbox" id="custom-governor-perf"> CPU Governor: Performance
+            <input type="checkbox" id="custom-governor-perf"> ${t('cpuPerformance')}
           </label>
           <label class="custom-checkbox">
-            <input type="checkbox" id="custom-turbo"> Enable Turbo Boost
+            <input type="checkbox" id="custom-turbo"> ${t('turbo')}
           </label>
           <label class="custom-checkbox">
-            <input type="checkbox" id="custom-swappiness-high"> Increase Swappiness to 100 (favor RAM over swap on low-memory systems)
+            <input type="checkbox" id="custom-swappiness-high"> ${t('swappiness')}
           </label>
         </div>
       </div>
-      <button class="apply-custom-btn" id="apply-custom-btn">Apply Custom Configuration</button>
+      <button type="button" class="apply-custom-btn" id="apply-custom-btn">${t('applyCustom')}</button>
     `;
-    controls.innerHTML = html;
-    this.attachCustomListeners();
+    if (updateHtml(controls, html)) this.attachCustomListeners();
   }
 
   attachCustomListeners() {
+    this.customAbort?.abort();
+    this.customAbort = new AbortController();
+    const { signal } = this.customAbort;
     document.querySelectorAll('.mode-btn').forEach(btn => {
       btn.addEventListener('click', (e) => {
         this.applyProfile(e.currentTarget.dataset.mode);
-      });
+      }, { signal });
     });
 
     document.getElementById('apply-custom-btn')?.addEventListener('click', () => {
       this.applyCustomConfig();
-    });
+    }, { signal });
   }
 
   async applyCustomConfig() {
@@ -229,12 +560,17 @@ class GUIRenderer {
       }
     };
 
-    const result = await window.api.applyProfile(customProfile, 'custom');
-    const message = result.success
-      ? 'Custom configuration applied!'
-      : `Applied with issues: ${(result.warnings || [result.error]).filter(Boolean).join(', ')}`;
-    this.showNotification(message, result.success ? 'success' : 'error');
-    await this.reloadData();
+    try {
+      const result = await window.api.applyProfile(customProfile, 'custom');
+      const message = result.success
+        ? t('customApplied')
+        : t('profileIssues', { issues: (result.warnings || [result.error]).filter(Boolean).join(', ') });
+      this.showNotification(message, result.success ? 'success' : 'error');
+      await this.loadActiveProfile();
+      await this.reloadData();
+    } catch (error) {
+      this.showNotification(t('customProfileFailed', { error: error.message }), 'error');
+    }
   }
 
   confirmProfileApply(profileKey) {
@@ -243,31 +579,32 @@ class GUIRenderer {
 
     const profile = PROFILES[profileKey];
     return new Promise(resolve => {
+      const opener = document.activeElement;
       const overlay = document.createElement('div');
       overlay.className = 'confirm-overlay';
-      overlay.setAttribute('role', 'dialog');
-      overlay.setAttribute('aria-modal', 'true');
 
       const actionsHtml = confirmInfo.actions.map(a => `<li>${escapeHtml(a)}</li>`).join('');
       const risksHtml = confirmInfo.risks?.length
-        ? `<p class="confirm-risks"><strong>Please note:</strong></p><ul class="confirm-risks">${confirmInfo.risks.map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul>`
+        ? `<p class="confirm-risks"><strong>${t('pleaseNote')}</strong></p><ul class="confirm-risks">${confirmInfo.risks.map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul>`
         : '';
 
       overlay.innerHTML = `
-        <div class="confirm-dialog">
-          <h3>${escapeHtml(confirmInfo.title || profile?.name || profileKey)}</h3>
-          <p>${escapeHtml(confirmInfo.summary || 'This profile makes aggressive system changes.')}</p>
-          <p><strong>What will happen:</strong></p>
+        <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-summary" tabindex="-1">
+          <h3 id="confirm-title">${escapeHtml(confirmInfo.title || profile?.name || profileKey)}</h3>
+          <p id="confirm-summary">${escapeHtml(confirmInfo.summary || 'This profile makes aggressive system changes.')}</p>
+          <p><strong>${t('whatWillHappen')}</strong></p>
           <ul>${actionsHtml}</ul>
           ${risksHtml}
           <div class="confirm-actions">
-            <button type="button" class="confirm-btn" data-confirm-cancel>Cancel</button>
-            <button type="button" class="confirm-btn confirm-btn-danger" data-confirm-apply>Apply Anyway</button>
+            <button type="button" class="confirm-btn" data-confirm-cancel>${t('cancel')}</button>
+            <button type="button" class="confirm-btn confirm-btn-danger" data-confirm-apply>${t('applyAnyway')}</button>
           </div>
         </div>
       `;
 
+      let releaseFocus = () => {};
       const cleanup = (confirmed) => {
+        releaseFocus();
         overlay.remove();
         resolve(confirmed);
       };
@@ -279,6 +616,8 @@ class GUIRenderer {
       });
 
       document.body.appendChild(overlay);
+      const dialog = overlay.querySelector('.confirm-dialog');
+      releaseFocus = trapFocus(dialog, () => cleanup(false), opener);
       overlay.querySelector('[data-confirm-apply]')?.focus();
     });
   }
@@ -287,41 +626,47 @@ class GUIRenderer {
     const profile = PROFILES[profileKey];
     if (!profile) {
       console.error(`Unknown profile: ${profileKey}`);
+      this.showNotification(t('unknownProfile', { profile: profileKey }), 'error');
       return;
     }
 
     const confirmed = await this.confirmProfileApply(profileKey);
     if (!confirmed) {
-      this.showNotification('Profile application cancelled', 'info');
+      this.showNotification(t('cancelled'), 'info');
       return;
     }
 
-    document.querySelectorAll('.profile-btn').forEach(b => b.classList.remove('active'));
     const btn = document.querySelector(`[data-profile="${profileKey}"]`);
     if (btn) {
-      btn.classList.add('active');
+      btn.disabled = true;
+      btn.classList.add('loading');
+      btn.setAttribute('aria-busy', 'true');
     }
 
-    const result = await window.api.applyProfile(profile, profileKey);
-    const message = result.success
-      ? 'Profile applied!'
-      : `Profile applied with issues: ${(result.warnings || [result.error]).filter(Boolean).join(', ')}`;
-    this.showNotification(message, result.success ? 'success' : 'error');
-
-    await this.reloadData();
-  }
-
-  filterItems(selector, query) {
-    const needle = query.toLowerCase();
-    document.querySelectorAll(selector).forEach(item => {
-      item.style.display = item.textContent.toLowerCase().includes(needle) ? '' : 'none';
-    });
+    // Show loading state
+    this.showNotification(t('applyingProfile', { profile: profile.name }), 'info', { groupKey: `profile:${profileKey}:applying` });
+    try {
+      const result = await window.api.applyProfile(profile, profileKey);
+      const message = result.success
+        ? t('profileApplied')
+        : t('profileIssues', { issues: (result.warnings || [result.error]).filter(Boolean).join(', ') });
+      this.showNotification(message, result.success ? 'success' : 'error');
+      await this.loadActiveProfile();
+      await this.reloadData();
+    } catch (error) {
+      this.showNotification(t('profileFailed', { error: error.message }), 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove('loading');
+        btn.removeAttribute('aria-busy');
+      }
+    }
   }
 
   syncProcessView(viewId, { skipMonitor = false } = {}) {
     if (!PROCESS_VIEW_IDS.includes(viewId)) return;
     this.processView = viewId;
-    localStorage.setItem(PROCESS_VIEW_KEY, viewId);
     this.renderProcesses();
     if (!skipMonitor) {
       this.monitor.setProcessView(viewId);
@@ -332,36 +677,106 @@ class GUIRenderer {
     this.syncProcessView(viewId);
   }
 
-  showNotification(message, type = 'info') {
-    const notification = document.createElement('div');
-    notification.className = `notification notification-${type}`;
-    notification.textContent = message;
-    document.body.appendChild(notification);
+  showNotification(message, type = 'info', options = {}) {
+    return this.notifications.notify(message, type, options);
+  }
 
-    setTimeout(() => notification.remove(), 3000);
+  setActiveProfile(profileKey) {
+    this.activeProfileKey = profileKey;
+    forEachSafe(document.querySelectorAll('.profile-btn'), button => {
+      const active = button.dataset.profile === profileKey;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }, { label: 'setActiveProfile' });
+  }
+
+  async loadActiveProfile() {
+    try {
+      this.setActiveProfile(await recovery.run('active-profile', () => window.api.getCurrentProfileKey(), { retries: 1 }));
+    } catch (error) {
+      console.error('Could not load active profile:', error);
+      this.showNotification(t('activeProfileFailed'), 'error');
+    }
+  }
+
+  isStaleReload(generation) {
+    return generation !== this.reloadGeneration;
   }
 
   async reloadData() {
-    const [services, processes] = await Promise.all([
-      window.api.getServices(),
-      window.api.getProcesses()
+    if (this.reloadPromise) return this.reloadPromise;
+    this.reloadPromise = this.performReloadData();
+    try {
+      return await this.reloadPromise;
+    } finally {
+      this.reloadPromise = null;
+    }
+  }
+
+  async performReloadData() {
+    const generation = ++this.reloadGeneration;
+    const [servicesResult, processesResult] = await Promise.allSettled([
+      recovery.run('services', () => window.api.getServices(), { retries: 2 }),
+      recovery.run('processes', () => window.api.getProcesses(), { retries: 2 })
     ]);
-    this.services = services;
-    this.processes = processes;
-    this.renderServices();
-    this.renderProcesses();
+    if (this.isStaleReload(generation)) return;
+
+    this.store.batch(() => {
+      if (servicesResult.status === 'fulfilled') this.services = servicesResult.value;
+      if (processesResult.status === 'fulfilled') this.processes = processesResult.value;
+    });
+    if (this.isStaleReload(generation)) return;
+
+    if (servicesResult.status === 'fulfilled') {
+      this.notifications.resolveGroup('load-services');
+      this.renderServices();
+    } else {
+      const error = servicesResult.reason?.cause?.message || servicesResult.reason?.message || 'unknown error';
+      const container = document.getElementById('services-list');
+      updateHtml(container, `<div class="loading">${escapeHtml(t('failedToLoadServices', { error }))}</div>`);
+      this.showNotification(t('failedToLoadServices', { error }), 'error', {
+        persistent: true,
+        groupKey: 'load-services',
+        actions: [{ label: t('retry'), onClick: () => this.reloadData() }]
+      });
+    }
+    if (this.isStaleReload(generation)) return;
+
+    if (processesResult.status === 'fulfilled') {
+      this.notifications.resolveGroup('load-processes');
+      this.renderProcesses();
+    } else {
+      const error = processesResult.reason?.cause?.message || processesResult.reason?.message || 'unknown error';
+      const container = document.getElementById('processes-list');
+      updateHtml(container, `<div class="loading">${escapeHtml(t('failedToLoadProcesses', { error }))}</div>`);
+      this.showNotification(t('failedToLoadProcesses', { error }), 'error', {
+        persistent: true,
+        groupKey: 'load-processes',
+        actions: [{ label: t('retry'), onClick: () => this.reloadData() }]
+      });
+    }
+    if (this.isStaleReload(generation)) return;
+
+    if (this.customMode) this.renderCustomModePicker();
+    document.getElementById('services-list')?.setAttribute('aria-busy', 'false');
+    document.getElementById('processes-list')?.setAttribute('aria-busy', 'false');
   }
 
   renderServices() {
+    return this.safeRender('services', () => {
     const container = document.getElementById('services-list');
     if (!container) return;
 
-    if (this.services.length === 0) {
-      container.innerHTML = '<div class="loading">No matching services found</div>';
+    const needle = this.serviceSearch.trim().toLowerCase();
+    const services = needle
+      ? this.services.filter(service => `${service.name} ${service.description || ''}`.toLowerCase().includes(needle))
+      : this.services;
+    if (services.length === 0) {
+      updateHtml(container, `<div class="loading">${escapeHtml(t('noMatchingServices'))}</div>`);
       return;
     }
 
-    container.innerHTML = this.services.map(service => {
+    const html = services.map(service => {
       const serviceInfo = SAFE_SERVICES[service.name] || {};
       const what = serviceInfo.what || service.description || 'No description available.';
       const impact = serviceInfo.impact || 'Unknown';
@@ -389,20 +804,20 @@ class GUIRenderer {
           <p>${escapeHtml(what)}</p>
           ${impactBadge}
           ${power ? `<p>Power impact: ${power}</p>` : ''}
-          <p><em>Click for full details</em></p>
+          <p><em>${UI_STRINGS.SERVICE_DETAILS_TOOLTIP}</em></p>
         </div>
       `;
 
       return `
-      <div class="service-item${isSafe ? '' : ' service-item-caution'}" data-service-name="${escapeHtml(service.name)}">
+      <div class="service-item${isSafe ? '' : ' service-item-caution'}" data-service-name="${escapeHtml(service.name)}" role="listitem">
         ${tooltipContent}
         <div class="service-item-header">
           <div class="item-info">
             <span class="item-name">
               ${escapeHtml(service.name)}
-              ${!isSafe ? '<span class="caution-badge" title="May conflict with other power tools or reduce security">⚠ caution</span>' : ''}
+              ${!isSafe ? `<span class="caution-badge" title="${t('safeCaution')}">⚠ ${t('caution')}</span>` : ''}
               ${fedoraBadge}
-              <span class="info-icon" title="Click for detailed Fedora/Linux information">ℹ️</span>
+              <button type="button" class="info-icon" title="${t('fedoraTooltip')}" aria-label="${t('fedoraTooltip')}">ℹ️</button>
             </span>
             <span class="item-description">
               ${escapeHtml(service.description || '')}
@@ -411,12 +826,13 @@ class GUIRenderer {
           </div>
           <div class="service-item-actions">
             <span class="status-badge ${service.active ? 'active' : 'inactive'}">
-              ${service.active ? 'Active' : 'Inactive'}
+              ${service.active ? UI_STRINGS.SERVICE_ACTIVE : UI_STRINGS.SERVICE_INACTIVE}
             </span>
-            <button class="action-btn ${service.active ? 'stop' : 'start'}" 
+            <button type="button" class="action-btn ${service.active ? 'stop' : 'start'}"
                     data-action="${service.active ? 'stop' : 'start'}" 
-                    data-service-name="${escapeHtml(service.name)}">
-              ${service.active ? 'Stop' : 'Start'}
+                    data-service-name="${escapeHtml(service.name)}"
+                    aria-label="${service.active ? UI_STRINGS.SERVICE_STOP : UI_STRINGS.SERVICE_START} ${escapeHtml(service.name)}">
+              ${service.active ? UI_STRINGS.SERVICE_STOP : UI_STRINGS.SERVICE_START}
             </button>
           </div>
         </div>
@@ -424,15 +840,20 @@ class GUIRenderer {
     `;
     }).join('');
 
-    // Add event listeners for info icons and smart tooltips
-    this.setupServiceInfoListeners();
+    if (!updateHtml(container, html)) return;
+
     this.setupSmartTooltips();
+    });
   }
 
   setupSmartTooltips() {
+    this.tooltipAbort?.abort();
+    this.tooltipAbort = new AbortController();
+    const { signal } = this.tooltipAbort;
+
     // Get user preference for tooltip behavior (default: smart positioning)
-    const smartPositioning = localStorage.getItem('tooltipSmartPositioning') !== 'false';
-    const overlayMode = localStorage.getItem('tooltipOverlayMode') === 'true';
+    const smartPositioning = storageGet('tooltipSmartPositioning', 'true') !== 'false';
+    const overlayMode = storageGet('tooltipOverlayMode', 'false') === 'true';
 
     // Store references to all tooltips
     this.tooltips = {};
@@ -447,19 +868,31 @@ class GUIRenderer {
       const tooltip = this.tooltips[serviceName];
       if (!tooltip) return;
 
-      item.addEventListener('mouseenter', () => {
-        if (smartPositioning) {
-          this.positionTooltipSmart(item, tooltip, overlayMode);
-        } else {
-          // Simple positioning (bottom by default)
-          tooltip.classList.add('bottom', 'visible');
-          tooltip.classList.remove('top', 'smart-overlay');
+      let tooltipTimeout = null;
+      const clearTooltipTimeout = () => {
+        if (tooltipTimeout !== null) {
+          clearTimeout(tooltipTimeout);
+          tooltipTimeout = null;
         }
-      });
+      };
+
+      item.addEventListener('mouseenter', () => {
+        clearTooltipTimeout();
+        tooltipTimeout = setTimeout(() => {
+          tooltipTimeout = null;
+          if (smartPositioning) {
+            this.positionTooltipSmart(item, tooltip, overlayMode);
+          } else {
+            tooltip.classList.add('bottom', 'visible');
+            tooltip.classList.remove('top', 'smart-overlay');
+          }
+        }, 300);
+      }, { signal });
 
       item.addEventListener('mouseleave', () => {
+        clearTooltipTimeout();
         tooltip.classList.remove('visible', 'bottom', 'top', 'smart-overlay');
-      });
+      }, { signal });
     });
 
     // Add settings to appearance manager if available
@@ -471,7 +904,7 @@ class GUIRenderer {
         description: 'Automatically flip tooltips when near screen edges',
         defaultValue: true,
         onChange: (value) => {
-          localStorage.setItem('tooltipSmartPositioning', value);
+          storageSet('tooltipSmartPositioning', String(value));
           // Re-apply tooltips with new setting
           document.querySelectorAll('.service-tooltip.visible').forEach(t => {
             t.classList.remove('visible');
@@ -486,7 +919,7 @@ class GUIRenderer {
         description: 'Show tooltips on top of all content when near edges',
         defaultValue: false,
         onChange: (value) => {
-          localStorage.setItem('tooltipOverlayMode', value);
+          storageSet('tooltipOverlayMode', String(value));
         }
       });
     }
@@ -494,6 +927,9 @@ class GUIRenderer {
 
   positionTooltipSmart(item, tooltip, overlayMode) {
     const itemRect = item.getBoundingClientRect();
+    for (const property of ['width', 'left', 'top', 'bottom', 'max-height', 'overflow-y']) {
+      tooltip.style.removeProperty(property);
+    }
     const tooltipRect = tooltip.getBoundingClientRect();
     const viewportHeight = window.innerHeight;
     const viewportWidth = window.innerWidth;
@@ -501,8 +937,6 @@ class GUIRenderer {
     // Calculate available space
     const spaceAbove = itemRect.top;
     const spaceBelow = viewportHeight - itemRect.bottom;
-    const spaceOnLeft = itemRect.left;
-    const spaceOnRight = viewportWidth - itemRect.right;
 
     // Determine best position
     let position = 'bottom'; // default
@@ -533,12 +967,20 @@ class GUIRenderer {
     
     if (useOverlay) {
       tooltip.classList.add('smart-overlay');
-      // Position near mouse cursor
+      // Fixed-position overlays use viewport coordinates. Clamp the left edge
+      // after centering so a wide tooltip cannot escape either side.
       const centerX = itemRect.left + itemRect.width / 2;
-      tooltip.style.left = `${centerX}px`;
-      tooltip.style.top = position === 'top' 
-        ? `${itemRect.top - 10}px` 
-        : `${itemRect.bottom + 10}px`;
+      const width = Math.min(tooltipRect.width || 400, viewportWidth - 16);
+      const left = Math.min(viewportWidth - width - 8, Math.max(8, centerX - width / 2));
+      const height = Math.min(tooltipRect.height, viewportHeight - 16);
+      const top = position === 'top'
+        ? Math.max(8, itemRect.top - height - 10)
+        : Math.min(viewportHeight - height - 8, itemRect.bottom + 10);
+      tooltip.style.width = `${width}px`;
+      tooltip.style.left = `${left}px`;
+      tooltip.style.top = `${Math.max(8, top)}px`;
+      tooltip.style.maxHeight = `${height}px`;
+      tooltip.style.overflowY = 'auto';
     } else {
       tooltip.classList.add(position);
     }
@@ -546,54 +988,35 @@ class GUIRenderer {
     tooltip.classList.add('visible');
   }
 
-  setupServiceInfoListeners() {
-    // Add detailed info panel to body if not exists
+  ensureServiceDetailPanel() {
+    if (this.serviceDetailBound) return;
     if (!document.getElementById('service-detail-panel')) {
       const panel = document.createElement('div');
       panel.id = 'service-detail-panel';
       panel.className = 'service-detail-panel';
+      panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-modal', 'true');
+      panel.setAttribute('aria-labelledby', 'service-detail-title');
+      panel.setAttribute('aria-describedby', 'service-detail-content');
+      panel.setAttribute('aria-hidden', 'true');
+      panel.inert = true;
+      panel.tabIndex = -1;
       panel.innerHTML = `
         <div class="service-detail-header">
-          <h3 class="service-detail-title">Service Details</h3>
-          <button class="service-detail-close" id="close-service-detail">×</button>
+          <h3 class="service-detail-title" id="service-detail-title">${t('serviceDetails')}</h3>
+          <button type="button" class="service-detail-close" id="close-service-detail" aria-label="${t('close')}">×</button>
         </div>
         <div class="service-detail-content" id="service-detail-content"></div>
       `;
       document.body.appendChild(panel);
     }
 
-    // Close button event
-    document.getElementById('close-service-detail')?.addEventListener('click', () => {
-      document.getElementById('service-detail-panel').classList.remove('visible');
-    });
-
-    // Click outside to close
+    const { signal } = this.listeners;
+    document.getElementById('close-service-detail')?.addEventListener('click', () => this.closeServiceDetails(), { signal });
     document.getElementById('service-detail-panel')?.addEventListener('click', (e) => {
-      if (e.target === e.currentTarget) {
-        e.currentTarget.classList.remove('visible');
-      }
-    });
-
-    // Info icon click handlers
-    document.querySelectorAll('.info-icon').forEach(icon => {
-      icon.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const serviceItem = e.target.closest('.service-item');
-        const serviceName = serviceItem.dataset.serviceName;
-        this.showServiceDetails(serviceName);
-      });
-    });
-
-    // Service item click for details
-    document.querySelectorAll('.service-item').forEach(item => {
-      item.addEventListener('click', (e) => {
-        // Don't trigger if clicking on action buttons
-        if (e.target.closest('.action-btn')) return;
-        
-        const serviceName = item.dataset.serviceName;
-        this.showServiceDetails(serviceName);
-      });
-    });
+      if (e.target === e.currentTarget) this.closeServiceDetails();
+    }, { signal });
+    this.serviceDetailBound = true;
   }
 
   showServiceDetails(serviceName) {
@@ -607,7 +1030,7 @@ class GUIRenderer {
     // Fedora-specific usage information
     const fedoraUsage = this.getFedoraUsageInfo(serviceName);
     
-    content.innerHTML = `
+    updateHtml(content, `
       <div class="service-detail-section">
         <h4>📋 Overview</h4>
         <p><strong>${escapeHtml(serviceName)}</strong> ${serviceInfo.what || ''}</p>
@@ -649,13 +1072,29 @@ class GUIRenderer {
           sudo systemctl disable ${serviceName}.service
         </div>
       </div>
-    `;
+    `);
 
     // Update title
     document.querySelector('.service-detail-title').textContent = serviceName;
     
-    // Show panel
+    // Show panel and keep focus inside it until the user closes it.
+    this.serviceDetailOpener = document.activeElement;
+    panel.setAttribute('aria-hidden', 'false');
+    panel.inert = false;
     panel.classList.add('visible');
+    this.releaseServiceDetailFocus?.();
+    this.releaseServiceDetailFocus = trapFocus(panel, () => this.closeServiceDetails(), this.serviceDetailOpener);
+    panel.querySelector('.service-detail-close')?.focus();
+  }
+
+  closeServiceDetails() {
+    const panel = document.getElementById('service-detail-panel');
+    if (!panel?.classList.contains('visible')) return;
+    panel.classList.remove('visible');
+    panel.setAttribute('aria-hidden', 'true');
+    panel.inert = true;
+    this.releaseServiceDetailFocus?.();
+    this.releaseServiceDetailFocus = null;
   }
 
   getFedoraUsageInfo(serviceName) {
@@ -769,75 +1208,175 @@ class GUIRenderer {
 
   // The same component the monitor's Split View uses, so the two can't drift.
   renderProcesses() {
+    return this.safeRender('processes', () => {
     const modes = document.getElementById('process-modes');
-    if (modes) modes.innerHTML = renderProcessModes(this.processView);
+    updateHtml(modes, renderProcessModes(this.processView));
 
     const container = document.getElementById('processes-list');
     if (!container) return;
-    container.innerHTML = this.processes.length === 0
-      ? '<div class="loading">No matching processes found</div>'
-      : renderProcessPanel(this.processes, this.processView);
+    const needle = this.processSearch.trim().toLowerCase();
+    const processes = needle
+      ? this.processes.filter(process => `${process.name} ${process.user || ''} ${process.pid}`.toLowerCase().includes(needle))
+      : this.processes;
+    updateHtml(container, processes.length === 0
+      ? `<div class="loading">${escapeHtml(t('noMatchingProcesses'))}</div>`
+      : renderProcessPanel(processes, this.processView));
+    });
   }
 
   async toggleService(name, action) {
-    const result = action === 'stop'
-      ? await window.api.stopService(name)
-      : await window.api.startService(name);
-    this.showNotification(
-      result.success ? `${name} ${action === 'stop' ? 'stopped' : 'started'}` : `Failed: ${result.error}`,
-      result.success ? 'success' : 'error'
-    );
-    await this.reloadData();
+    const actionKey = `service:${name}`;
+    if (!this.startAction(actionKey)) return;
+    try {
+      const result = action === 'stop'
+        ? await window.api.stopService(name)
+        : await window.api.startService(name);
+      this.showNotification(
+        result.success
+          ? t(action === 'stop' ? 'serviceStopped' : 'serviceStarted', { service: name })
+          : t('failed', { error: result.error }),
+        result.success ? 'success' : 'error'
+      );
+      await this.reloadData();
+    } catch (error) {
+      this.showNotification(t('serviceActionFailed', { error: error.message }), 'error');
+    } finally {
+      this.finishAction(actionKey);
+    }
   }
 
   async killProcessById(pid) {
-    const result = await window.api.killProcess(pid);
-    this.showNotification(
-      result.success ? `Process ${pid} killed` : `Failed: ${result.error}`,
-      result.success ? 'success' : 'error'
-    );
-    await this.reloadData();
-    if (document.getElementById('monitor')?.classList.contains('active')) {
-      await this.refreshMonitor();
+    const actionKey = `process:${pid}`;
+    if (!this.startAction(actionKey)) return;
+    try {
+      const result = await window.api.killProcess(pid);
+      this.showNotification(
+        result.success ? t('processTerminated', { pid }) : t('failed', { error: result.error }),
+        result.success ? 'success' : 'error'
+      );
+      await this.reloadData();
+      if (document.getElementById('monitor')?.classList.contains('active')) {
+        await this.refreshMonitor();
+      }
+    } catch (error) {
+      this.showNotification(t('processActionFailed', { error: error.message }), 'error');
+    } finally {
+      this.finishAction(actionKey);
     }
   }
 }
 
-// Initialize when DOM is ready
-document.addEventListener('DOMContentLoaded', () => {
+let statsPollIntervalId = null;
+
+async function initializeGui() {
+  try {
+    await i18n.init();
+  } catch (error) {
+    console.error('Application initialization failed:', error);
+    const alert = document.createElement('main');
+    alert.setAttribute('role', 'alert');
+    const title = document.createElement('h1');
+    title.textContent = 'Performance Mode Manager could not start';
+    const detail = document.createElement('p');
+    detail.textContent = error.cause?.message || error.message;
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.textContent = 'Retry';
+    retry.addEventListener('click', () => window.location.reload());
+    alert.append(title, detail, retry);
+    document.body.replaceChildren(alert);
+    retry.focus();
+    return;
+  }
   window.guiRenderer = new GUIRenderer();
+  let statsPollInFlight = false;
+  let statsPollStartedAt = 0;
+
+  let tornDown = false;
 
   const pollStats = async () => {
-    // Skip work while minimized/hidden; refresh instantly on return.
-    if (document.hidden) return;
-    try {
-      updateStatsDisplay(await window.api.getSystemStats());
-    } catch (e) {
-      console.error('Failed to refresh system stats:', e);
+    if (tornDown || document.hidden) return;
+    if (statsPollInFlight) {
+      // Recover from a hung poll so later ticks are not skipped forever.
+      if (statsPollStartedAt && Date.now() - statsPollStartedAt > STATS_POLL_INTERVAL_MS * 2) {
+        statsPollInFlight = false;
+      } else {
+        return;
+      }
     }
-    // Only poll extended stats while the Monitor tab is actually visible —
-    // per-core/disk/network reads are heavier than the base stats poll.
-    if (document.getElementById('monitor')?.classList.contains('active')) {
-      window.guiRenderer?.refreshMonitor();
+    statsPollInFlight = true;
+    statsPollStartedAt = Date.now();
+    try {
+      try {
+        updateStatsDisplay(await recovery.run('system-stats', () => window.api.getSystemStats(), { retries: 1, timeoutMs: 4000 }));
+      } catch (e) {
+        console.error('Failed to refresh system stats:', e);
+      }
+      if (!tornDown && document.getElementById('monitor')?.classList.contains('active')) {
+        try {
+          await window.guiRenderer?.refreshMonitor();
+        } catch (e) {
+          console.error('Failed to refresh monitor panel:', e);
+        }
+      }
+    } catch (e) {
+      console.error('Stats poll failed:', e);
+    } finally {
+      statsPollInFlight = false;
+      statsPollStartedAt = 0;
     }
   };
 
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) pollStats();
-  });
+  const onVisibilityChange = () => {
+    if (!document.hidden && !tornDown) {
+      pollStats().catch(error => console.error('Visibility poll failed:', error));
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
-  pollStats();
-  setInterval(pollStats, STATS_POLL_INTERVAL_MS);
-});
+  const teardown = () => {
+    if (tornDown) return;
+    tornDown = true;
+    if (statsPollIntervalId != null) {
+      clearInterval(statsPollIntervalId);
+      statsPollIntervalId = null;
+    }
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('pagehide', teardown);
+    window.removeEventListener('beforeunload', teardown);
+    window.guiRenderer?.destroy();
+    window.guiRenderer = null;
+  };
+  window.addEventListener('pagehide', teardown);
+  window.addEventListener('beforeunload', teardown);
+
+  pollStats().catch(error => console.error('Initial stats poll failed:', error));
+  statsPollIntervalId = setInterval(() => {
+    pollStats().catch(error => console.error('Interval stats poll failed:', error));
+  }, STATS_POLL_INTERVAL_MS);
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initializeGui, { once: true });
+} else {
+  initializeGui();
+}
 
 function setBar(selector, percent) {
   const el = document.querySelector(selector);
-  if (el) el.style.width = `${Math.min(100, Math.max(0, percent))}%`;
+  const value = Math.min(100, Math.max(0, percent));
+  if (el) {
+    const width = `${value}%`;
+    if (el.style.width !== width) el.style.width = width;
+    const progress = el.closest('[role="progressbar"]');
+    const ariaValue = String(Math.round(value));
+    if (progress?.getAttribute('aria-valuenow') !== ariaValue) progress?.setAttribute('aria-valuenow', ariaValue);
+  }
 }
 
 function setText(selector, text) {
   const el = document.querySelector(selector);
-  if (el) el.textContent = text;
+  if (el && el.textContent !== text) el.textContent = text;
 }
 
 function updateStatsDisplay(stats) {

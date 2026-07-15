@@ -162,6 +162,35 @@ export const MONITOR_STYLES = [
   }
 ];
 
+const VALID_HEADER = new Set(['bold', 'normal']);
+const VALID_LABEL = new Set(['normal', 'italic']);
+const VALID_VALUE = new Set(['normal', 'dim']);
+const VALID_ACCENT = new Set(['theme', 'fixed']);
+
+export function validateStyle(style) {
+  if (!style || typeof style !== 'object') return false;
+  if (typeof style.id !== 'string' || !style.id) return false;
+  if (!VALID_ACCENT.has(style.accentMode)) return false;
+  if (style.accentMode === 'fixed' && typeof style.accentColor !== 'string') return false;
+  if (!VALID_HEADER.has(style.headerWeight)) return false;
+  if (!VALID_LABEL.has(style.labelStyle)) return false;
+  if (!VALID_VALUE.has(style.valueWeight)) return false;
+  if (!Number.isInteger(style.precision) || style.precision < 0 || style.precision > 3) return false;
+  if (!style.tui || typeof style.tui.filled !== 'string' || typeof style.tui.empty !== 'string') return false;
+  if (!style.gui || typeof style.gui.bar !== 'string') return false;
+  return true;
+}
+
+// Drop invalid style definitions at module load so a bad entry cannot crash
+// either front-end at render time.
+const _invalid = MONITOR_STYLES.filter(style => !validateStyle(style));
+if (_invalid.length) {
+  console.warn('Some monitor styles failed validation and were ignored:', _invalid.map(s => s?.id));
+  for (let i = MONITOR_STYLES.length - 1; i >= 0; i -= 1) {
+    if (!validateStyle(MONITOR_STYLES[i])) MONITOR_STYLES.splice(i, 1);
+  }
+}
+
 export const STYLE_IDS = MONITOR_STYLES.map(style => style.id);
 
 export function getStyle(id) {

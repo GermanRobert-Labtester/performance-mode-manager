@@ -5,6 +5,7 @@ import monitor from '../shared/monitoring/monitor-service.js';
 import tuning from '../shared/tuning/tuning-service.js';
 import diagnosis from '../shared/diagnosis/diagnosis-service.js';
 import { applyDiagnosisFix } from '../shared/apply-fix.js';
+import { recovery } from '../shared/error-recovery.js';
 import { PROFILES, SAFE_SERVICES, PROFILES_REQUIRING_CONFIRMATION } from '../shared/tuning/core-profiles.js';
 import { formatBytes } from '../shared/format.js';
 import {
@@ -33,13 +34,26 @@ import { readFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { readJsonFileSync, safeJsonParseObject } from '../shared/safe-json.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PACKAGE_JSON = JSON.parse(readFileSync(path.join(__dirname, '../../package.json'), 'utf8'));
+const PACKAGE_JSON = readJsonFileSync(
+  readFileSync,
+  path.join(__dirname, '../../package.json'),
+  { version: '0.0.0' },
+  { label: 'package.json' }
+);
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'performance-mode-manager');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'tui-config.json');
 const STATS_INTERVAL_MS = 2000;
+const MAX_ERROR_MESSAGE_LENGTH = 500;
+
+function formatFailureMessage(failures, maxLength = MAX_ERROR_MESSAGE_LENGTH) {
+  const joined = failures.join('; ');
+  if (joined.length <= maxLength) return joined;
+  return `${joined.slice(0, maxLength - 1)}…`;
+}
 const LIVE_REDRAW_INTERVAL_MS = 1500;
 const PROFILE_ORDER = [
   'balanced', 'power-saver', 'performance', 'extreme-power', 'extreme-performance'
@@ -63,18 +77,23 @@ class PerformanceModeTUI {
     this.density = 'detailed';
     this.progressBar = new ProgressBar(BAR_WIDTH.detailed, this.theme);
     this.stats = { cpu: 0, ram: 0, gpu: 0, power: 0, temp: 0 };
-    this.selectedProfile = 'balanced';
+    this.selectedProfile = tuning.getCurrentProfileKey() || 'none';
     this.running = true;
     this.services = [];
     this.processes = [];
     this.customServices = new Set();
     this.customProcesses = new Set();
     this.statsTimer = null;
+    this.statsPollInFlight = false;
+    this.lastStatsError = null;
     this.liveRedraw = false;
     this.liveRedrawTimer = null;
     this.monitorFields = Object.fromEntries(MONITOR_FIELD_IDS.map(id => [id, false]));
     this.extendedStats = null;
     this.rl = null;
+    this.screenReaderMode = false;
+    this.visualThemeKey = 'dark';
+    this.altScreenActive = false;
 
     // System Monitor settings. These are local to the monitor and deliberately
     // do not touch the global theme — the style picks glyphs, weights and (on a
@@ -96,7 +115,10 @@ class PerformanceModeTUI {
 
   async init() {
     await this.loadConfig();
-    process.stdout.write(ALT_SCREEN_ENTER);
+    if (!this.screenReaderMode) {
+      process.stdout.write(ALT_SCREEN_ENTER);
+      this.altScreenActive = true;
+    }
     this.clear();
     this.printHeader();
     
@@ -127,9 +149,14 @@ class PerformanceModeTUI {
   async loadConfig() {
     try {
       const raw = await fs.readFile(CONFIG_FILE, 'utf8');
-      const config = JSON.parse(raw);
+      const config = safeJsonParseObject(raw, null, { label: 'tui-config.json' });
+      if (!config) return;
       if (config.theme && THEMES[config.theme]) {
         this.setTheme(config.theme);
+        if (config.theme !== 'no-color') this.visualThemeKey = config.theme;
+      }
+      if (config.visualTheme && THEMES[config.visualTheme] && config.visualTheme !== 'no-color') {
+        this.visualThemeKey = config.visualTheme;
       }
       if (config.density === 'compact' || config.density === 'detailed') {
         this.setDensity(config.density);
@@ -168,6 +195,9 @@ class PerformanceModeTUI {
       if (PROCESS_VIEW_IDS.includes(config.processView)) {
         this.processView = config.processView;
       }
+      if (typeof config.screenReaderMode === 'boolean') {
+        this.setScreenReaderMode(config.screenReaderMode, { manageScreen: false });
+      }
     } catch (e) {
       // No config yet (or it's corrupt) — the defaults are fine.
     }
@@ -176,26 +206,36 @@ class PerformanceModeTUI {
   async saveConfig() {
     try {
       await fs.mkdir(CONFIG_DIR, { recursive: true });
-      await fs.writeFile(
-        CONFIG_FILE,
-        JSON.stringify({
-          theme: this.themeKey,
-          density: this.density,
-          liveRedraw: this.liveRedraw,
-          monitorFields: this.monitorFields,
-          monitorAutoRedraw: this.monitorAutoRedraw,
-          monitorRefreshRateMs: this.monitorRefreshRateMs,
-          monitorStyle: this.monitorStyleId,
-          monitorPrecision: this.monitorPrecision,
-          monitorBold: this.monitorBold,
-          monitorUnderline: this.monitorUnderline,
-          monitorLayout: this.monitorLayout,
-          monitorLegend: this.monitorLegend,
-          processView: this.processView
-        }, null, 2)
-      );
+      const payload = JSON.stringify({
+        theme: this.themeKey,
+        visualTheme: this.visualThemeKey,
+        density: this.density,
+        liveRedraw: this.liveRedraw,
+        monitorFields: this.monitorFields,
+        monitorAutoRedraw: this.monitorAutoRedraw,
+        monitorRefreshRateMs: this.monitorRefreshRateMs,
+        monitorStyle: this.monitorStyleId,
+        monitorPrecision: this.monitorPrecision,
+        monitorBold: this.monitorBold,
+        monitorUnderline: this.monitorUnderline,
+        monitorLayout: this.monitorLayout,
+        monitorLegend: this.monitorLegend,
+        processView: this.processView,
+        screenReaderMode: this.screenReaderMode
+      }, null, 2);
+      // Atomic replace: write temp then rename so a crash mid-write cannot
+      // leave a half-parsed config that resets preferences next launch.
+      const tempFile = `${CONFIG_FILE}.${process.pid}.tmp`;
+      await fs.writeFile(tempFile, payload, 'utf8');
+      await fs.rename(tempFile, CONFIG_FILE);
     } catch (e) {
-      console.error(`${this.theme.error}Could not save config: ${e.message}${this.theme.reset}`);
+      console.error(`${this.theme.error}❌ Config Save Error${this.theme.reset}: ${e.message}`);
+      console.error(`${this.theme.muted}This is not critical - your settings are still active, just not persisted.${this.theme.reset}`);
+      try {
+        await fs.unlink(`${CONFIG_FILE}.${process.pid}.tmp`);
+      } catch {
+        // temp may not exist
+      }
     }
   }
 
@@ -211,6 +251,10 @@ class PerformanceModeTUI {
 
   setTheme(key) {
     if (!THEMES[key]) return false;
+    if (this.screenReaderMode && key !== 'no-color') {
+      this.visualThemeKey = key;
+      return true;
+    }
     this.themeKey = key;
     this.theme = THEMES[key];
     this.progressBar.setTheme(this.theme);
@@ -222,41 +266,145 @@ class PerformanceModeTUI {
     this.progressBar.width = BAR_WIDTH[density] ?? BAR_WIDTH.detailed;
   }
 
+  canUseAltScreen() {
+    // Screen control sequences need a real TTY that is not dumb.
+    return Boolean(process.stdout.isTTY)
+      && process.env.TERM !== 'dumb'
+      && process.env.NO_COLOR === undefined;
+  }
+
+  setScreenReaderMode(enabled, { manageScreen = true } = {}) {
+    const next = Boolean(enabled);
+    if (next === this.screenReaderMode && this.themeKey === 'no-color') return;
+    if (next && this.themeKey !== 'no-color') this.visualThemeKey = this.themeKey;
+    this.screenReaderMode = next;
+    if (next) {
+      this.liveRedraw = false;
+      this.setDensity('detailed');
+      this.setTheme('no-color');
+      this.applyLiveRedrawState();
+      if (manageScreen && this.altScreenActive) {
+        try {
+          process.stdout.write(ALT_SCREEN_EXIT);
+        } catch (error) {
+          console.warn('Failed to leave alternate screen:', error?.message || error);
+        }
+        this.altScreenActive = false;
+      }
+    } else {
+      this.setTheme(THEMES[this.visualThemeKey] ? this.visualThemeKey : 'dark');
+      if (manageScreen && !this.altScreenActive && this.canUseAltScreen()) {
+        try {
+          process.stdout.write(ALT_SCREEN_ENTER);
+          this.altScreenActive = true;
+        } catch (error) {
+          console.warn('Failed to enter alternate screen:', error?.message || error);
+          this.altScreenActive = false;
+        }
+      }
+    }
+  }
+
   // --- Data ------------------------------------------------------------------
 
   async loadData() {
-    const [services, processes, stats] = await Promise.all([
-      monitor.getServices(),
-      monitor.getProcesses(),
-      monitor.getSystemStats()
+    const results = await Promise.allSettled([
+      recovery.run('tui-services', () => monitor.getServices(), { retries: 2 }),
+      recovery.run('tui-processes', () => monitor.getProcesses(), { retries: 2 }),
+      recovery.run('tui-stats', () => monitor.getSystemStats(), { retries: 1, timeoutMs: 4000 })
     ]);
-    this.services = services;
-    this.processes = processes;
-    this.stats = stats;
+    if (!Array.isArray(results) || results.length < 3) {
+      throw new Error('System data load returned an incomplete result set');
+    }
+    const [services, processes, stats] = results;
+    if (services.status === 'fulfilled' && Array.isArray(services.value)) {
+      this.services = services.value;
+    }
+    if (processes.status === 'fulfilled' && Array.isArray(processes.value)) {
+      this.processes = processes.value;
+    }
+    if (stats.status === 'fulfilled' && stats.value && typeof stats.value === 'object') {
+      this.stats = stats.value;
+      this.lastStatsError = null;
+    } else {
+      this.lastStatsError = stats.reason?.cause?.message || stats.reason?.message || 'Stats unavailable';
+    }
+
+    const criticalFailures = [services, processes]
+      .filter(result => result.status === 'rejected')
+      .map(result => result.reason?.cause?.message || result.reason?.message || String(result.reason));
+    if (criticalFailures.length > 0) {
+      throw new Error(formatFailureMessage(criticalFailures));
+    }
+    if (stats.status === 'rejected') {
+      console.warn('Initial stats load failed; continuing with last known sample.', stats.reason);
+    }
   }
 
   startStatsLoop() {
-    this.statsTimer = setInterval(async () => {
-      try {
-        this.stats = await monitor.getSystemStats();
-      } catch (e) {
-        // A transient stats read failure should not tear down the UI.
-      }
+    if (this.statsTimer) {
+      clearInterval(this.statsTimer);
+      this.statsTimer = null;
+    }
+    this.statsPollStartedAt = 0;
+    this.statsPollInFlight = false;
+    this.statsTimer = setInterval(() => {
+      this.pollStats().catch(error => {
+        this.lastStatsError = error?.cause?.message || error?.message || String(error);
+      });
     }, STATS_INTERVAL_MS);
     // Don't let the poller hold the event loop open at exit.
     this.statsTimer.unref?.();
+  }
+
+  async pollStats() {
+    if (this.hasShutDown || !this.running) return;
+    if (this.statsPollInFlight) {
+      if (this.statsPollStartedAt && Date.now() - this.statsPollStartedAt > STATS_INTERVAL_MS * 2) {
+        this.statsPollInFlight = false;
+      } else {
+        return;
+      }
+    }
+    this.statsPollInFlight = true;
+    this.statsPollStartedAt = Date.now();
+    try {
+      this.stats = await recovery.run('tui-stats', () => monitor.getSystemStats(), { retries: 1, timeoutMs: 4000 });
+      this.lastStatsError = null;
+    } catch (e) {
+      // Preserve the last good sample and make the degraded state visible.
+      this.lastStatsError = e.cause?.message || e.message;
+    } finally {
+      this.statsPollInFlight = false;
+      this.statsPollStartedAt = 0;
+    }
   }
 
   shutdown() {
     if (this.hasShutDown) return;
     this.hasShutDown = true;
     this.running = false;
-    if (this.statsTimer) clearInterval(this.statsTimer);
-    if (this.liveRedrawTimer) clearInterval(this.liveRedrawTimer);
+    if (this.statsTimer) {
+      clearInterval(this.statsTimer);
+      this.statsTimer = null;
+    }
+    if (this.liveRedrawTimer) {
+      clearInterval(this.liveRedrawTimer);
+      this.liveRedrawTimer = null;
+    }
+    this.statsPollInFlight = false;
     this.rl?.close();
     // Leave the alternate screen before the goodbye message so it prints on
     // the shell's real buffer (which reappears exactly as it was before launch).
-    process.stdout.write(ALT_SCREEN_EXIT);
+    if (this.altScreenActive) {
+      try {
+        process.stdout.write(ALT_SCREEN_EXIT);
+      } catch {
+        // best-effort cleanup
+      }
+      this.altScreenActive = false;
+    }
+    disableMouse();
     console.log(`${this.theme.success}Goodbye!${this.theme.reset}`);
   }
 
@@ -270,7 +418,7 @@ class PerformanceModeTUI {
       clearInterval(this.liveRedrawTimer);
       this.liveRedrawTimer = null;
     }
-    if (!this.liveRedraw) return;
+    if (!this.liveRedraw || this.screenReaderMode) return;
     this.liveRedrawTimer = setInterval(() => this.redrawIfIdle(), LIVE_REDRAW_INTERVAL_MS);
     this.liveRedrawTimer.unref?.();
   }
@@ -289,6 +437,10 @@ class PerformanceModeTUI {
   // --- Rendering -------------------------------------------------------------
 
   clear() {
+    if (this.screenReaderMode) {
+      console.log('\n---');
+      return;
+    }
     console.clear();
   }
 
@@ -326,6 +478,9 @@ class PerformanceModeTUI {
   printStats() {
     const { bold, dim, reset, accent, primary, warning, success } = this.theme;
     const { cpu, ram, gpu, power, temp } = this.stats;
+    if (this.lastStatsError) {
+      console.log(`${warning}⚠ Live stats temporarily unavailable; showing the last good sample.${reset}`);
+    }
 
     // Enhanced stats display with better visual hierarchy
     if (this.density === 'compact') {
@@ -381,10 +536,10 @@ class PerformanceModeTUI {
   }
 
   printMenu() {
-    const { bold, reset, dim, success, primary, info } = this.theme;
+    const { bold, reset, dim, success, primary } = this.theme;
     
     // Add keyboard shortcuts legend
-    const shortcutsLegend = `${dim}[↑↓] Navigate · [Enter] Select · [Esc/q] Exit · [?] Help${reset}`;
+    const shortcutsLegend = `${dim}[shortcut + Enter] Select · [0/q] Exit · [?] Help${reset}`;
     
     if (this.density === 'compact') {
       const parts = PROFILE_ORDER.map((key, idx) => {
@@ -394,7 +549,7 @@ class PerformanceModeTUI {
       console.log(`\n${bold}${parts.join(`${dim} · ${reset}`)}${reset}`);
       console.log(
         `${dim}6 Custom · 7 Services · 8 Processes · 9 Themes · m Monitor · g Diagnostics · ` +
-        `d Density · l Live:${this.liveRedraw ? success + 'ON' : dim + 'off'}${reset} · ` +
+        `d Density · l Live:${this.liveRedraw ? success + 'ON' : dim + 'off'}${reset} · a Screen reader:${this.screenReaderMode ? 'ON' : 'off'} · ` +
         `r Refresh · 0 Exit${reset}`
       );
       console.log(`\n${shortcutsLegend}`);
@@ -427,6 +582,7 @@ class PerformanceModeTUI {
     console.log(`├─────────────────────────────────────────────────────${reset}`);
     console.log(`│  d. 📐 ${bold}Density${reset}: ${this.density === 'detailed' ? primary + 'detailed' : dim + 'compact'}${reset} ${dim}— toggle${reset}`);
     console.log(`│  l. 🔴 ${bold}Live Redraw${reset}: ${this.liveRedraw ? success + 'ON' : dim + 'off'}${reset} ${dim}— toggle${reset}`);
+    console.log(`│  a. ♿ ${bold}Screen Reader Mode${reset}: ${this.screenReaderMode ? success + 'ON' : dim + 'off'}${reset} ${dim}— linear, no-color output${reset}`);
     console.log(`│  r. 🔄 ${bold}Refresh Data${reset}`);
     console.log(`│`);
     console.log(`╰─────────────────────────────────────────────────────${reset}`);
@@ -435,6 +591,16 @@ class PerformanceModeTUI {
   }
 
   // --- Input helpers ---------------------------------------------------------
+
+  // Strip control characters and cap length so menu answers cannot smuggle
+  // terminal sequences or unbounded payloads into later string interpolation.
+  sanitizeInput(value, { maxLength = 200 } = {}) {
+    return String(value ?? '')
+      // eslint-disable-next-line no-control-regex -- intentional control-char strip
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
+      .trim()
+      .slice(0, maxLength);
+  }
 
   // readline never invokes the question callback if stdin reaches EOF while a
   // prompt is pending (piped input, or Ctrl+D). Resolve on 'close' too, so the
@@ -446,7 +612,7 @@ class PerformanceModeTUI {
         if (settled) return;
         settled = true;
         this.rl.off('close', onClose);
-        resolve(value);
+        resolve(this.sanitizeInput(value));
       };
       const onClose = () => {
         this.running = false;
@@ -454,7 +620,7 @@ class PerformanceModeTUI {
       };
 
       this.rl.once('close', onClose);
-      this.rl.question(prompt, answer => finish(answer.trim()));
+      this.rl.question(prompt, answer => finish(answer));
     });
   }
 
@@ -498,7 +664,7 @@ class PerformanceModeTUI {
   // --- Help System -------------------------------------------------------------
 
   showHelp() {
-    const { bold, reset, dim, primary, success, info } = this.theme;
+    const { bold, reset, dim, primary, success, accent, warning } = this.theme;
     
     this.clear();
     this.printHeader();
@@ -508,9 +674,9 @@ class PerformanceModeTUI {
     console.log(`├─────────────────────────────────────────────────────────────────${reset}`);
     
     console.log(`│ ${bold}NAVIGATION:${reset}`);
-    console.log(`│   ${dim}↑↓${reset} Arrow keys       ${dim}—${reset} Navigate between options`);
-    console.log(`│   ${dim}Enter${reset}            ${dim}—${reset} Select highlighted option`);
-    console.log(`│   ${dim}Esc${reset} / ${dim}q${reset}            ${dim}—${reset} Exit current screen`);
+    console.log(`│   ${dim}Shortcut + Enter${reset} ${dim}—${reset} Select the listed menu command`);
+    console.log(`│   ${dim}Enter${reset}            ${dim}—${reset} Return from most submenus`);
+    console.log(`│   ${dim}0${reset} / ${dim}q${reset}            ${dim}—${reset} Exit the application`);
     console.log(`│   ${dim}?${reset}               ${dim}—${reset} Show this help screen`);
     
     console.log(`│`);
@@ -524,6 +690,7 @@ class PerformanceModeTUI {
     console.log(`│   ${dim}g${reset}               ${dim}—${reset} Diagnostics`);
     console.log(`│   ${dim}d${reset}               ${dim}—${reset} Toggle density (compact/detailed)`);
     console.log(`│   ${dim}l${reset}               ${dim}—${reset} Toggle live redraw`);
+    console.log(`│   ${dim}a${reset}               ${dim}—${reset} Toggle screen-reader-friendly linear output`);
     console.log(`│   ${dim}r${reset}               ${dim}—${reset} Refresh system data`);
     console.log(`│   ${dim}0${reset} / ${dim}q${reset}           ${dim}—${reset} Exit application`);
     
@@ -580,13 +747,29 @@ class PerformanceModeTUI {
       case 'm': await this.showSystemMonitor(); break;
       case 'g': await this.showDiagnostics(); break;
       case 'd':
+        if (this.screenReaderMode) {
+          this.showWarning('Detailed density is required in screen reader mode.');
+          await this.pause();
+          break;
+        }
         this.setDensity(this.density === 'compact' ? 'detailed' : 'compact');
         await this.saveConfig();
         break;
       case 'l':
+        if (this.screenReaderMode) {
+          this.showWarning('Live redraw is disabled in screen reader mode.');
+          await this.pause();
+          break;
+        }
         this.liveRedraw = !this.liveRedraw;
         this.applyLiveRedrawState();
         await this.saveConfig();
+        break;
+      case 'a':
+        this.setScreenReaderMode(!this.screenReaderMode);
+        await this.saveConfig();
+        this.showSuccess(`Screen reader mode ${this.screenReaderMode ? 'enabled' : 'disabled'}.`);
+        await this.pause();
         break;
       case 'r':
         this.showLoading('Refreshing system data');
@@ -635,40 +818,54 @@ class PerformanceModeTUI {
     const confirmInfo = PROFILES_REQUIRING_CONFIRMATION[profileKey];
     if (!confirmInfo) return true;
 
-    const profile = PROFILES[profileKey];
-    const { bold, reset, warning, danger, dim } = this.theme;
+    try {
+      const profile = PROFILES[profileKey];
+      const { bold, reset, warning, danger, dim } = this.theme;
 
-    console.log(`\n${warning}${bold}⚠  ${confirmInfo.title || profile?.name}${reset}`);
-    console.log(`${dim}${confirmInfo.summary}${reset}\n`);
-    console.log(`${bold}What will happen:${reset}`);
-    confirmInfo.actions.forEach(action => console.log(`  ${dim}•${reset} ${action}`));
-    if (confirmInfo.risks?.length) {
-      console.log(`\n${danger}${bold}Please note:${reset}`);
-      confirmInfo.risks.forEach(risk => console.log(`  ${danger}•${reset} ${risk}`));
+      console.log(`\n${warning}${bold}⚠  ${confirmInfo.title || profile?.name}${reset}`);
+      console.log(`${dim}${confirmInfo.summary}${reset}\n`);
+      console.log(`${bold}What will happen:${reset}`);
+      (confirmInfo.actions ?? []).forEach(action => console.log(`  ${dim}•${reset} ${action}`));
+      if (confirmInfo.risks?.length) {
+        console.log(`\n${danger}${bold}Please note:${reset}`);
+        confirmInfo.risks.forEach(risk => console.log(`  ${danger}•${reset} ${risk}`));
+      }
+      const answer = String(await this.ask(`\n${warning}Apply ${profile?.name}? [y/N]: ${reset}`) ?? '').toLowerCase();
+      return answer === 'y' || answer === 'yes';
+    } catch (error) {
+      this.showWarning(`Could not confirm profile: ${error.message}`);
+      return false;
     }
-    const answer = (await this.ask(`\n${warning}Apply ${profile?.name}? [y/N]: ${reset}`)).toLowerCase();
-    return answer === 'y' || answer === 'yes';
   }
 
   async applyProfile(profileKey) {
     const profile = PROFILES[profileKey];
     if (!profile) return;
 
-    const confirmed = await this.confirmProfileApply(profileKey);
-    if (!confirmed) {
-      console.log(`\n${this.theme.dim}Profile application cancelled.${this.theme.reset}`);
-      await this.pause();
-      return;
+    try {
+      const confirmed = await this.confirmProfileApply(profileKey);
+      if (!confirmed) {
+        console.log(`\n${this.theme.dim}Profile application cancelled.${this.theme.reset}`);
+        await this.pause();
+        return;
+      }
+
+      console.log(`\n${this.theme.primary}Applying ${profile.name}...${this.theme.reset}`);
+      console.log(`${this.theme.dim}${profile.description}${this.theme.reset}`);
+
+      const result = await tuning.applyProfile(profile, profileKey);
+      this.selectedProfile = tuning.getCurrentProfileKey() || 'none';
+      this.reportResult(result, `${profile.name} applied successfully`);
+
+      try {
+        await this.loadData();
+      } catch (error) {
+        this.showWarning(`Profile applied, but refresh failed: ${error.message}`);
+      }
+    } catch (error) {
+      this.showWarning(`Failed to apply profile: ${error.message}`);
+      console.error('applyProfile failed:', error);
     }
-
-    this.selectedProfile = profileKey;
-    console.log(`\n${this.theme.primary}Applying ${profile.name}...${this.theme.reset}`);
-    console.log(`${this.theme.dim}${profile.description}${this.theme.reset}`);
-
-    const result = await tuning.applyProfile(profile, profileKey);
-    this.reportResult(result, `${profile.name} applied successfully`);
-
-    await this.loadData();
     await this.pause();
   }
 
@@ -1003,26 +1200,40 @@ class PerformanceModeTUI {
     this.monitorMaxScroll = 0;
 
     let stats = null;
+    let fetchPromise = null;
     const fetchStats = async () => {
       if (!MONITOR_FIELD_IDS.some(id => this.monitorFields[id])) return;
-      try {
-        stats = await monitor.getExtendedStats();
-      } catch (e) {
-        // A failed sample should not tear the monitor down; keep the last one.
-      }
+      if (fetchPromise) return fetchPromise;
+      fetchPromise = (async () => {
+        try {
+          stats = await monitor.getExtendedStats();
+        } catch (e) {
+          // A failed sample should not tear the monitor down; keep the last one.
+        } finally {
+          fetchPromise = null;
+        }
+      })();
+      return fetchPromise;
     };
 
     await fetchStats();
     this.drawMonitorScreen(stats);
 
     let redrawTimer = null;
+    let redrawInFlight = false;
     const startTimer = () => {
       if (redrawTimer) clearInterval(redrawTimer);
       redrawTimer = null;
       if (!this.monitorAutoRedraw) return;
       redrawTimer = setInterval(async () => {
-        await fetchStats();
-        this.drawMonitorScreen(stats);
+        if (redrawInFlight) return;
+        redrawInFlight = true;
+        try {
+          await fetchStats();
+          this.drawMonitorScreen(stats);
+        } finally {
+          redrawInFlight = false;
+        }
       }, this.monitorRefreshRateMs);
       redrawTimer.unref?.();
     };
@@ -1135,24 +1346,38 @@ class PerformanceModeTUI {
 
     // Own the raw stream — do not use readline.emitKeypressEvents here.
     const onData = async (chunk) => {
-      if (!keepRunning) return;
-      await handleInput(terminalInput.feed(chunk));
+      if (!keepRunning || this.hasShutDown) return;
+      try {
+        await handleInput(terminalInput.feed(chunk));
+      } catch (error) {
+        console.warn('Monitor input handling failed:', error?.message || error);
+      }
     };
 
     process.stdin.on('data', onData);
 
-    while (keepRunning) {
-      await this.delay(60);
+    try {
+      while (keepRunning && !this.hasShutDown) {
+        await this.delay(60);
+      }
+    } finally {
+      // Mouse tracking is a mode the terminal stays in, so it has to be turned off
+      // on the way out or the user's shell fills with escape sequences.
+      keepRunning = false;
+      if (redrawTimer) {
+        clearInterval(redrawTimer);
+        redrawTimer = null;
+      }
+      disableMouse();
+      terminalInput.reset();
+      process.stdin.removeListener('data', onData);
+      try {
+        if (process.stdin.isTTY) process.stdin.setRawMode(wasRaw);
+      } catch {
+        // stdin may already be closed
+      }
+      if (wasPaused) process.stdin.pause();
     }
-
-    // Mouse tracking is a mode the terminal stays in, so it has to be turned off
-    // on the way out or the user's shell fills with escape sequences.
-    if (redrawTimer) clearInterval(redrawTimer);
-    disableMouse();
-    terminalInput.reset();
-    process.stdin.removeListener('data', onData);
-    process.stdin.setRawMode(wasRaw);
-    if (wasPaused) process.stdin.pause();
 
     this.rl = readline.createInterface({
       input: process.stdin,
@@ -1214,6 +1439,7 @@ class PerformanceModeTUI {
 
       console.log(`\n${this.theme.primary}Applying: ${finding.suggestedFix.label}...${this.theme.reset}`);
       const result = await applyDiagnosisFix(finding.id);
+      this.selectedProfile = tuning.getCurrentProfileKey() || 'none';
       this.reportResult(result, `${finding.suggestedFix.label} applied`);
       await this.pause();
     }
@@ -1235,7 +1461,10 @@ class PerformanceModeTUI {
         console.log(`  ${checked} s${String(idx + 1).padEnd(2)} ${service.name}${caution}`);
       });
 
-      const topProcesses = [...this.processes].sort((a, b) => b.cpu - a.cpu).slice(0, 10);
+      const topProcesses = this.processes
+        .filter(proc => proc.killable !== false && tuning.isKillableProcess(proc.name))
+        .sort((a, b) => b.cpu - a.cpu)
+        .slice(0, 10);
       console.log(`\n${bold}Top Processes${reset} ${dim}(p<n> to toggle)${reset}`);
       topProcesses.forEach((proc, idx) => {
         const checked = this.customProcesses.has(proc.name) ? `${success}[x]${reset}` : `${dim}[ ]${reset}`;
@@ -1295,14 +1524,14 @@ class PerformanceModeTUI {
       settings: {}
     }, 'custom');
 
-    this.selectedProfile = 'custom';
+    this.selectedProfile = tuning.getCurrentProfileKey() || 'none';
     this.reportResult(result, 'Custom configuration applied');
-    await this.loadData();
+    try {
+      await this.loadData();
+    } catch (error) {
+      this.showWarning(`Configuration applied, but refresh failed: ${error.message}`);
+    }
     await this.pause();
-  }
-
-  delay(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
   }
 
   getTuiFedoraInfo(serviceName) {
@@ -1322,6 +1551,10 @@ class PerformanceModeTUI {
 
 const app = new PerformanceModeTUI();
 app.init().catch(err => {
-  console.error('Fatal error:', err);
+  app.shutdown();
+  console.error(`${app.theme.error}💥 Fatal Application Error${app.theme.reset}`);
+  console.error(`${app.theme.error}Error${app.theme.reset}: ${err.message}`);
+  console.error(`${app.theme.muted}The application has terminated unexpectedly.${app.theme.reset}`);
+  console.error(`${app.theme.muted}Please restart the application.${app.theme.reset}`);
   process.exit(1);
 });

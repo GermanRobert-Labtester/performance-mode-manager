@@ -417,6 +417,26 @@ body {
   color: var(--danger);
 }
 
+.user-error {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  background: var(--danger);
+  color: white;
+  padding: 10px 15px;
+  border-radius: 4px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+  z-index: 1000;
+  font-size: 14px;
+  transition: opacity 0.3s;
+}
+
+/* Add some spacing for disabled checkboxes */
+.checkbox:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
 .info-content {
   flex: 1;
   overflow-y: auto;

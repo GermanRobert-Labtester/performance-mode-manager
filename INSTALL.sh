@@ -2,6 +2,9 @@
 
 set -e
 
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$PROJECT_DIR"
+
 echo "🔧 Performance Mode Manager - Installation Script"
 echo "=================================================="
 
@@ -47,11 +50,21 @@ fi
 echo "📦 Installing project dependencies..."
 npm install
 
+# Install a stable per-user command and desktop entry. The command is a symlink
+# so it continues to resolve this checkout if the project lives outside $HOME.
+mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
+ln -sfn "$PROJECT_DIR/bin/performance-mode-manager" "$HOME/.local/bin/performance-mode-manager"
+install -m 0644 "$PROJECT_DIR/performance-mode-manager.desktop" \
+    "$HOME/.local/share/applications/performance-mode-manager.desktop"
+if command -v update-desktop-database &> /dev/null; then
+    update-desktop-database "$HOME/.local/share/applications" || true
+fi
+
 echo ""
 echo "✅ Installation complete!"
 echo ""
 echo "📝 To start the app, run:"
-echo "   npm start"
+echo "   performance-mode-manager"
 echo ""
 echo "📚 For more info, see README.md"
 echo ""

@@ -14,11 +14,9 @@ export const TUNABLE_SETTINGS = [
     id: 'cpuGovernor',
     apply: (controller, value) => controller.setCPUGovernor(value),
     readCurrent: async (monitor) => (await monitor.readCpuDetails()).governor,
-    // Deliberately not a fixed enum: available governors depend on which
-    // cpufreq driver is loaded (intel_pstate, amd-pstate, acpi-cpufreq all
-    // expose different sets), so a hardcoded whitelist would false-reject
-    // valid values on hardware this wasn't tested against.
-    validate: (value) => typeof value === 'string' && value.length > 0,
+    // The exact available set is checked against sysfs by setCPUGovernor().
+    // This lexical guard keeps the value safe before it reaches that layer.
+    validate: (value) => typeof value === 'string' && /^[a-z0-9_-]{1,32}$/i.test(value),
   },
   {
     id: 'turbo',
@@ -32,50 +30,71 @@ export const TUNABLE_SETTINGS = [
     readCurrent: async (monitor) => monitor.readSwappiness(),
     // vm.swappiness is a kernel-documented 0-100 range; values outside it
     // are silently accepted by sysctl but have no defined meaning.
-    validate: (value) => Number.isInteger(value) && value >= 0 && value <= 100,
+    validate: (value) => Number.isSafeInteger(value) && value >= 0 && value <= 100,
   },
   {
     id: 'cpuFreqMax',
     apply: (controller, value) => controller.setCpuFreqMax(value),
+    validate: (value) => value === 'max'
+      || (typeof value === 'string'
+        && /^(?:[2-9]\d\d|[1-9]\d{3,4})MHz$/.test(value)
+        && Number.parseInt(value, 10) >= 200
+        && Number.parseInt(value, 10) <= 10000),
   },
   {
     id: 'vmDirtyRatio',
     apply: (controller, value, allSettings) =>
       controller.setVmDirtyRatios(value, allSettings?.vmDirtyBackgroundRatio ?? 5),
+    validate: (value, allSettings) => {
+      const background = allSettings?.vmDirtyBackgroundRatio ?? 5;
+      return Number.isSafeInteger(value)
+        && value >= 1 && value <= 100
+        && Number.isSafeInteger(background)
+        && background >= 0
+        && background <= value
+        && background <= 100;
+    },
   },
   {
     id: 'disableCStates',
     apply: (controller, value) =>
       value ? controller.disableCStates() : Promise.resolve({ success: true, skipped: true }),
+    validate: (value) => typeof value === 'boolean',
   },
   {
     id: 'disableEnergyState',
     apply: (controller, value) =>
       value ? controller.disableEnergyPerformancePreference() : Promise.resolve({ success: true, skipped: true }),
+    validate: (value) => typeof value === 'boolean',
   },
   {
     id: 'disableNicPowerSave',
     apply: (controller, value) =>
       value ? controller.disableNicPowerSave() : Promise.resolve({ success: true, skipped: true }),
+    validate: (value) => typeof value === 'boolean',
   },
   {
     id: 'setIoSchedulerPerformance',
     apply: (controller, value) =>
       value ? controller.setIoSchedulerPerformance() : Promise.resolve({ success: true, skipped: true }),
+    validate: (value) => typeof value === 'boolean',
   },
   {
     id: 'clearSystemCaches',
     apply: (controller, value) =>
       value ? controller.clearSystemCaches() : Promise.resolve({ success: true, skipped: true }),
+    validate: (value) => typeof value === 'boolean',
   },
   {
     id: 'clearUserCaches',
     apply: (controller, value) =>
       value ? controller.clearUserCaches() : Promise.resolve({ success: true, skipped: true }),
+    validate: (value) => typeof value === 'boolean',
   },
   {
     id: 'killBackgroundProcesses',
     apply: (controller, value) =>
       value ? controller.killHighResourceBackgroundProcesses() : Promise.resolve({ success: true, skipped: true }),
+    validate: (value) => typeof value === 'boolean',
   },
 ];

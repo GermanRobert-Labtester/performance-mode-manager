@@ -18,12 +18,16 @@ window.addEventListener('beforeunload', () => {
     statsInterval = null;
   }
   
-  // Remove all event listeners
+  // Remove all event listeners safely
   serviceEventListeners.forEach((listener, checkbox) => {
-    checkbox.removeEventListener('change', listener);
+    if (checkbox && typeof checkbox.removeEventListener === 'function') {
+      checkbox.removeEventListener('change', listener);
+    }
   });
   processEventListeners.forEach((listener, checkbox) => {
-    checkbox.removeEventListener('change', listener);
+    if (checkbox && typeof checkbox.removeEventListener === 'function') {
+      checkbox.removeEventListener('change', listener);
+    }
   });
   
   serviceEventListeners.clear();
@@ -77,33 +81,106 @@ async function loadInitialData() {
   await loadProcesses();
 }
 
+function showLoading(elementId, message = 'Loading...') {
+  const element = document.getElementById(elementId);
+  if (element) {
+    element.innerHTML = `<div class="loading">${message}</div>`;
+  }
+}
+
+function showError(elementId, message) {
+  const element = document.getElementById(elementId);
+  if (element) {
+    element.innerHTML = `<div class="loading error">${message}</div>`;
+  }
+}
+
+function showUserError(message) {
+  const errorElement = document.getElementById('user-error') || createErrorElement();
+  errorElement.textContent = message;
+  errorElement.style.display = 'block';
+  
+  // Hide after 5 seconds
+  setTimeout(() => {
+    errorElement.style.display = 'none';
+  }, 5000);
+}
+
+function createErrorElement() {
+  const errorElement = document.createElement('div');
+  errorElement.id = 'user-error';
+  errorElement.className = 'user-error';
+  errorElement.style.cssText = `
+    position: fixed;
+    top: 20px;
+    right: 20px;
+    background: #ff4444;
+    color: white;
+    padding: 10px 15px;
+    border-radius: 4px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+    z-index: 1000;
+    display: none;
+  `;
+  document.body.appendChild(errorElement);
+  return errorElement;
+}
+
 async function loadServices() {
   try {
-    const services = await window.api.getServices();
-    allServices = services;
+    showLoading('services-list', 'Loading services...');
+    const result = await window.api.getServices();
+    
+    if (result.success === false) {
+      showError('services-list', `Failed to load services: ${result.error || 'Unknown error'}`);
+      return;
+    }
+    
+    // Handle both old array format and new object format
+    allServices = result.services || result;
     renderServices();
   } catch (error) {
     console.error('Error loading services:', error);
-    document.getElementById('services-list').innerHTML = '<div class="loading error">Failed to load services</div>';
+    showError('services-list', `Failed to load services: ${error.message}`);
   }
 }
 
 async function loadProcesses() {
   try {
-    const processes = await window.api.getProcesses();
-    allProcesses = processes;
+    showLoading('processes-list', 'Loading processes...');
+    const result = await window.api.getProcesses();
+    
+    if (result.success === false) {
+      showError('processes-list', `Failed to load processes: ${result.error || 'Unknown error'}`);
+      return;
+    }
+    
+    // Handle both old array format and new object format
+    allProcesses = result.processes || result;
     renderProcesses();
   } catch (error) {
     console.error('Error loading processes:', error);
-    document.getElementById('processes-list').innerHTML = '<div class="loading error">Failed to load processes</div>';
+    showError('processes-list', `Failed to load processes: ${error.message}`);
   }
 }
 
 function renderServices(filter = '') {
   const list = document.getElementById('services-list');
+  
+  if (!list) {
+    console.error('Services list element not found');
+    return;
+  }
+  
+  if (!Array.isArray(allServices)) {
+    list.innerHTML = '<div class="loading error">No service data available</div>';
+    return;
+  }
+  
   const filtered = allServices.filter(s =>
-    s.name.toLowerCase().includes(filter.toLowerCase()) ||
-    s.description.toLowerCase().includes(filter.toLowerCase())
+    s && s.name && s.description &&
+    (s.name.toLowerCase().includes(filter.toLowerCase()) ||
+     s.description.toLowerCase().includes(filter.toLowerCase()))
   );
 
   if (filtered.length === 0) {
@@ -116,36 +193,40 @@ function renderServices(filter = '') {
   
   // Use DOM methods instead of innerHTML for better security and performance
   filtered.forEach(service => {
-    const item = document.createElement('div');
-    item.className = 'service-item';
-    
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.className = 'checkbox service-toggle';
-    checkbox.dataset.service = service.name;
-    checkbox.checked = service.active;
-    
-    const itemInfo = document.createElement('div');
-    itemInfo.className = 'item-info';
-    
-    const itemName = document.createElement('div');
-    itemName.className = 'item-name';
-    itemName.textContent = service.name;
-    
-    const itemDesc = document.createElement('div');
-    itemDesc.className = 'item-desc';
-    itemDesc.textContent = service.description;
-    
-    const statusBadge = document.createElement('span');
-    statusBadge.className = `status-badge ${service.active ? 'active' : 'inactive'}`;
-    statusBadge.textContent = service.active ? 'Active' : 'Inactive';
-    
-    itemInfo.appendChild(itemName);
-    itemInfo.appendChild(itemDesc);
-    item.appendChild(checkbox);
-    item.appendChild(itemInfo);
-    item.appendChild(statusBadge);
-    list.appendChild(item);
+    try {
+      const item = document.createElement('div');
+      item.className = 'service-item';
+      
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.className = 'checkbox service-toggle';
+      checkbox.dataset.service = service.name;
+      checkbox.checked = service.active;
+      
+      const itemInfo = document.createElement('div');
+      itemInfo.className = 'item-info';
+      
+      const itemName = document.createElement('div');
+      itemName.className = 'item-name';
+      itemName.textContent = service.name;
+      
+      const itemDesc = document.createElement('div');
+      itemDesc.className = 'item-desc';
+      itemDesc.textContent = service.description;
+      
+      const statusBadge = document.createElement('span');
+      statusBadge.className = `status-badge ${service.active ? 'active' : 'inactive'}`;
+      statusBadge.textContent = service.active ? 'Active' : 'Inactive';
+      
+      itemInfo.appendChild(itemName);
+      itemInfo.appendChild(itemDesc);
+      item.appendChild(checkbox);
+      item.appendChild(itemInfo);
+      item.appendChild(statusBadge);
+      list.appendChild(item);
+    } catch (error) {
+      console.error('Failed to render service:', service, error);
+    }
   });
 
   // Remove old event listeners first to prevent memory leaks
@@ -157,23 +238,34 @@ function renderServices(filter = '') {
   document.querySelectorAll('.service-toggle').forEach(checkbox => {
     const listener = async (e) => {
       const serviceName = e.target.dataset.service;
+      const originalChecked = e.target.checked;
+      
+      // Disable checkbox during operation
+      e.target.disabled = true;
+      
       try {
         if (e.target.checked) {
           const result = await window.api.startService(serviceName);
           if (!result.success) {
             console.error('Failed to start service:', result.error);
+            showUserError(`Failed to start ${serviceName}: ${result.error || 'Unknown error'}`);
             e.target.checked = false;
           }
         } else {
           const result = await window.api.stopService(serviceName);
           if (!result.success) {
             console.error('Failed to stop service:', result.error);
+            showUserError(`Failed to stop ${serviceName}: ${result.error || 'Unknown error'}`);
             e.target.checked = true;
           }
         }
       } catch (error) {
         console.error('Service operation failed:', error);
-        e.target.checked = !e.target.checked;
+        showUserError(`Service operation failed: ${error.message}`);
+        e.target.checked = originalChecked;
+      } finally {
+        // Re-enable checkbox
+        e.target.disabled = false;
       }
     };
     checkbox.addEventListener('change', listener);
@@ -183,16 +275,27 @@ function renderServices(filter = '') {
 
 function renderProcesses(filter = '') {
   const list = document.getElementById('processes-list');
+  
+  if (!list) {
+    console.error('Processes list element not found');
+    return;
+  }
+  
+  if (!Array.isArray(allProcesses)) {
+    list.innerHTML = '<div class="loading error">No process data available</div>';
+    return;
+  }
+  
   let filtered = allProcesses.filter(p =>
-    p.name.toLowerCase().includes(filter.toLowerCase())
+    p && p.name && p.name.toLowerCase().includes(filter.toLowerCase())
   );
 
   if (currentSort === 'cpu') {
-    filtered.sort((a, b) => b.cpu - a.cpu);
+    filtered.sort((a, b) => (b.cpu || 0) - (a.cpu || 0));
   } else if (currentSort === 'memory') {
-    filtered.sort((a, b) => b.memory - a.memory);
+    filtered.sort((a, b) => (b.memory || 0) - (a.memory || 0));
   } else {
-    filtered.sort((a, b) => a.name.localeCompare(b.name));
+    filtered.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }
 
   if (filtered.length === 0) {
@@ -205,47 +308,51 @@ function renderProcesses(filter = '') {
   
   // Use DOM methods instead of innerHTML for better security and performance
   filtered.forEach(process => {
-    const item = document.createElement('div');
-    item.className = 'process-item';
-    
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.className = 'checkbox process-toggle';
-    checkbox.dataset.pid = process.pid;
-    
-    const itemInfo = document.createElement('div');
-    itemInfo.className = 'item-info';
-    
-    const itemName = document.createElement('div');
-    itemName.className = 'item-name';
-    itemName.textContent = process.name;
-    
-    const itemDesc = document.createElement('div');
-    itemDesc.className = 'item-desc';
-    itemDesc.textContent = `PID: ${process.pid}`;
-    
-    const itemStats = document.createElement('div');
-    itemStats.className = 'item-stats';
-    
-    const cpuStat = document.createElement('div');
-    cpuStat.textContent = `CPU: ${process.cpu.toFixed(1)}%`;
-    
-    const ramStat = document.createElement('div');
-    ramStat.textContent = `RAM: ${process.memory.toFixed(0)}MB`;
-    
-    const statusBadge = document.createElement('span');
-    statusBadge.className = 'status-badge running';
-    statusBadge.textContent = 'Running';
-    
-    itemStats.appendChild(cpuStat);
-    itemStats.appendChild(ramStat);
-    itemInfo.appendChild(itemName);
-    itemInfo.appendChild(itemDesc);
-    item.appendChild(checkbox);
-    item.appendChild(itemInfo);
-    item.appendChild(itemStats);
-    item.appendChild(statusBadge);
-    list.appendChild(item);
+    try {
+      const item = document.createElement('div');
+      item.className = 'process-item';
+      
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.className = 'checkbox process-toggle';
+      checkbox.dataset.pid = process.pid;
+      
+      const itemInfo = document.createElement('div');
+      itemInfo.className = 'item-info';
+      
+      const itemName = document.createElement('div');
+      itemName.className = 'item-name';
+      itemName.textContent = process.name || 'Unknown';
+      
+      const itemDesc = document.createElement('div');
+      itemDesc.className = 'item-desc';
+      itemDesc.textContent = `PID: ${process.pid || 'N/A'}`;
+      
+      const itemStats = document.createElement('div');
+      itemStats.className = 'item-stats';
+      
+      const cpuStat = document.createElement('div');
+      cpuStat.textContent = `CPU: ${(process.cpu || 0).toFixed(1)}%`;
+      
+      const ramStat = document.createElement('div');
+      ramStat.textContent = `RAM: ${(process.memory || 0).toFixed(0)}MB`;
+      
+      const statusBadge = document.createElement('span');
+      statusBadge.className = 'status-badge running';
+      statusBadge.textContent = 'Running';
+      
+      itemStats.appendChild(cpuStat);
+      itemStats.appendChild(ramStat);
+      itemInfo.appendChild(itemName);
+      itemInfo.appendChild(itemDesc);
+      item.appendChild(checkbox);
+      item.appendChild(itemInfo);
+      item.appendChild(itemStats);
+      item.appendChild(statusBadge);
+      list.appendChild(item);
+    } catch (error) {
+      console.error('Failed to render process:', process, error);
+    }
   });
 
   // Remove old event listeners first to prevent memory leaks
@@ -257,19 +364,29 @@ function renderProcesses(filter = '') {
   document.querySelectorAll('.process-toggle').forEach(checkbox => {
     const listener = async (e) => {
       const pid = e.target.dataset.pid;
+      
+      // Disable checkbox during operation
+      e.target.disabled = true;
+      
       try {
         if (e.target.checked) {
           const result = await window.api.killProcess(pid);
           if (result.success) {
             e.target.closest('.process-item').style.opacity = '0.5';
+            showUserError(`Process ${pid} killed successfully`);
           } else {
             console.error('Failed to kill process:', result.error);
+            showUserError(`Failed to kill process ${pid}: ${result.error || 'Unknown error'}`);
             e.target.checked = false;
           }
         }
       } catch (error) {
         console.error('Process operation failed:', error);
+        showUserError(`Process operation failed: ${error.message}`);
         e.target.checked = false;
+      } finally {
+        // Re-enable checkbox
+        e.target.disabled = false;
       }
     };
     checkbox.addEventListener('change', listener);
@@ -279,7 +396,15 @@ function renderProcesses(filter = '') {
 
 async function updateSystemStats() {
   try {
-    const stats = await window.api.getSystemStats();
+    const result = await window.api.getSystemStats();
+    
+    // Handle both old and new response formats
+    const stats = result.success !== undefined ? result : { success: true, ...result };
+    
+    if (!stats.success) {
+      console.error('Stats error:', stats.error);
+      return;
+    }
     
     document.querySelector('.cpu-bar').style.width = stats.cpu + '%';
     document.querySelector('.cpu-value').textContent = stats.cpu.toFixed(0) + '%';
@@ -316,8 +441,39 @@ async function applyProfile(profile) {
     }
   };
 
+  if (!profiles[profile]) {
+    showUserError(`Unknown profile: ${profile}`);
+    return;
+  }
+
   const selectedProfile = profiles[profile];
-  await window.api.applyProfile(selectedProfile);
-  await loadServices();
-  await loadProcesses();
+  
+  // Show loading state
+  const profileBtn = document.querySelector(`.profile-btn[data-profile="${profile}"]`);
+  if (profileBtn) {
+    profileBtn.disabled = true;
+    profileBtn.textContent = 'Applying...';
+  }
+  
+  try {
+    const result = await window.api.applyProfile(selectedProfile);
+    
+    if (result.success) {
+      showUserError(`Profile "${profile}" applied successfully`);
+      await loadServices();
+      await loadProcesses();
+    } else {
+      showUserError(`Failed to apply profile: ${result.error || 'Unknown error'}`);
+      console.error('Profile application failed:', result);
+    }
+  } catch (error) {
+    showUserError(`Profile application error: ${error.message}`);
+    console.error('Profile application error:', error);
+  } finally {
+    // Restore button state
+    if (profileBtn) {
+      profileBtn.disabled = false;
+      profileBtn.textContent = profile.charAt(0).toUpperCase() + profile.slice(1);
+    }
+  }
 }

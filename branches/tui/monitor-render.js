@@ -4,6 +4,7 @@
 
 import { hexToAnsi, BOLD, DIM, ITALIC, UNDERLINE, RESET } from './themes.js';
 import { resolveAccentHex } from '../shared/monitor-styles.js';
+import { truncate as sharedTruncate, formatPercent } from '../shared/format.js';
 
 const BORDERS = {
   double: { tl: '╔', tr: '╗', bl: '╚', br: '╝', h: '═', v: '║' },
@@ -13,21 +14,25 @@ const BORDERS = {
   ascii:  { tl: '+', tr: '+', bl: '+', br: '+', h: '=', v: '|' }
 };
 
+// Prefer double borders for visual consistency; layouts can still request
+// style-specific borders via the style definition.
 const ANSI_PATTERN = /\x1b\[[0-9;]*m/g;
 
 // Every width calculation has to measure what the terminal will actually show,
 // not the escape codes we asked it to show it with.
 export function plainWidth(text) {
-  return text.replace(ANSI_PATTERN, '').length;
+  return String(text ?? '').replace(ANSI_PATTERN, '').length;
 }
 
 export function padTo(text, width) {
-  const padding = Math.max(0, width - plainWidth(text));
-  return text + ' '.repeat(padding);
+  const safeWidth = Number.isFinite(width) ? Math.max(0, width) : 0;
+  const padding = Math.max(0, safeWidth - plainWidth(text));
+  return String(text ?? '') + ' '.repeat(padding);
 }
 
+// Shared with the GUI so truncation never disagrees across front-ends.
 export function truncate(text, max) {
-  return text.length > max ? `${text.slice(0, Math.max(0, max - 1))}…` : text;
+  return sharedTruncate(text, max);
 }
 
 // Clips to a visible-column budget while keeping the escape codes intact. A
@@ -103,15 +108,25 @@ export function createRenderContext({
     accent;
 
   const bar = (value, max = 100, label = '') => {
+    const safeMax = Number.isFinite(max) && max > 0 ? max : 100;
     const safe = Number.isFinite(value) ? value : 0;
-    const percent = Math.min(100, Math.max(0, (safe / max) * 100));
+    const percent = Math.min(100, Math.max(0, (safe / safeMax) * 100));
     const filled = Math.round((percent / 100) * barWidth);
     const empty = Math.max(0, barWidth - filled);
-    const glyphs = style.tui;
+    const glyphs = style.tui ?? { filled: '#', empty: '-', gauge: 'ascii' };
 
-    const drawn = glyphs.filled.repeat(filled) + glyphs.empty.repeat(empty);
+    // On no-color / screen-reader friendly modes, skip decorative glyphs and
+    // emit a plain percentage so assistive tools get unambiguous numbers.
+    if (theme.mode === 'none' || theme.key === 'no-color') {
+      const plain = formatPercent(percent, precision);
+      return `${label}${label ? ' ' : ''}${plain}`;
+    }
+
+    const filledGlyph = String(glyphs.filled ?? '#').slice(0, 1);
+    const emptyGlyph = String(glyphs.empty ?? '-').slice(0, 1);
+    const drawn = filledGlyph.repeat(filled) + emptyGlyph.repeat(empty);
     const color = barColor(percent);
-    const pct = `${percent.toFixed(precision)}%`.padStart(precision > 0 ? 5 + precision : 4);
+    const pct = formatPercent(percent, precision).padStart(precision > 0 ? 5 + precision : 4);
     const value_ = `${text.value}${pct}${reset}`;
     const styled = `${color}${drawn}${reset}`;
 
@@ -159,6 +174,9 @@ export function createRenderContext({
   return {
     theme, themeKey, style, accent, text, precision, barWidth, width,
     dim, reset, bold: BOLD, italic: ITALIC, underline: UNDERLINE,
+    warning: theme.warning,
+    error: theme.error,
+    success: theme.success,
     bar, box, header, label, value, barColor
   };
 }

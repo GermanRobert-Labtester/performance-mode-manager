@@ -5,17 +5,42 @@ import { promisify } from 'util';
 import fs from 'fs/promises';
 import os from 'os';
 import { SAFE_SERVICES } from '../tuning/core-profiles.js';
+import { isKillableProcessName } from '../tuning/process-policy.js';
+import { assertSafeSystemPath, sanitizeProcessCommand } from '../safe-path.js';
+import { atIndex } from '../safe-iter.js';
+import {
+  LruCache, registerCache, topK, uniqueBy, internString, onCacheInvalidate
+} from '../perf/index.js';
 
 const execFileAsync = promisify(execFile);
 const SAFE_SERVICE_NAMES = new Set(Object.keys(SAFE_SERVICES));
+// 2s TTL balances freshness against ps cost on busy systems; polls every 2s
+// share one sample instead of spawning concurrent process listings.
+const PROCESS_SAMPLE_TTL_MS = 2000;
+const MAX_PROCESS_LINES = 1500;
+const MAX_CACHED_PROCESSES = 400;
+const SERVICES_TTL_MS = 3000;
+const CPU_DETAILS_TTL_MS = 4000;
+const DISKS_TTL_MS = 5000;
+const SYSINFO_TTL_MS = 5 * 60 * 1000;
 
 // One below the -20 nice floor, so real-time processes sort ahead of even the
 // most favourably niced ordinary process — which is exactly how the kernel
 // treats them.
 export const REALTIME_NICE = -21;
 
-async function readSysFile(path) {
-  return (await fs.readFile(path, 'utf8')).trim();
+async function readSysFile(filePath) {
+  const safePath = assertSafeSystemPath(filePath, { forWrite: false });
+  return (await fs.readFile(safePath, 'utf8')).trim();
+}
+
+async function settleReaders(readers, fallback, label) {
+  const results = await Promise.allSettled(readers.map(reader => reader()));
+  return results.map((result, index) => {
+    if (result.status === 'fulfilled') return result.value;
+    console.warn(`${label} reader ${index} failed:`, result.reason);
+    return typeof fallback === 'function' ? fallback(index, result.reason) : fallback;
+  });
 }
 
 export class MonitorService {
@@ -32,74 +57,199 @@ export class MonitorService {
     this.lastRaplPower = 0;
     this.gpuSource = undefined;      // { kind: 'nvidia' } | { kind: 'amd', path } | null
     this.netInterface = undefined;   // undefined = not probed, null = unavailable
+    this.lastNetProbe = 0;
     this.lastNetSample = null;       // { rx, tx, timestamp } for throughput deltas
+    this.processSampleCache = null;
+    this.processSampleCachedAt = 0;
+    this.processSampleInflight = null;
+
+    // Layered LRU caches for semi-static system data (services, disks, CPU).
+    this.servicesCache = registerCache('monitor:services', new LruCache({ max: 2, ttlMs: SERVICES_TTL_MS, name: 'services' }));
+    this.cpuDetailsCache = registerCache('monitor:cpu-details', new LruCache({ max: 2, ttlMs: CPU_DETAILS_TTL_MS, name: 'cpu-details' }));
+    this.disksCache = registerCache('monitor:disks', new LruCache({ max: 2, ttlMs: DISKS_TTL_MS, name: 'disks' }));
+    this.sysInfoCache = registerCache('monitor:sysinfo', new LruCache({ max: 2, ttlMs: SYSINFO_TTL_MS, name: 'sysinfo' }));
+    this.processesListCache = registerCache('monitor:processes-list', new LruCache({ max: 2, ttlMs: PROCESS_SAMPLE_TTL_MS, name: 'processes-list' }));
+
+    this.unsubscribeInvalidate = onCacheInvalidate((scope) => {
+      if (scope === '*' || scope === 'processes' || scope === 'services' || scope === 'system') {
+        this.invalidate(scope);
+      }
+    });
   }
 
-  async getServices() {
-    try {
-      const { stdout } = await execFileAsync('systemctl', [
-        'list-units', '--type=service', '--all', '--no-pager', '--output=json'
-      ]);
-      const allServices = JSON.parse(stdout);
-      return allServices
-        .filter(s => SAFE_SERVICE_NAMES.has(s.unit.replace('.service', '')))
-        .map(s => {
-          const name = s.unit.replace('.service', '');
-          return {
-            name,
-            description: s.description,
-            active: s.active === 'active' && s.sub === 'running',
-            safe: SAFE_SERVICES[name]?.safe ?? true
-          };
-        });
-    } catch (e) {
-      console.error('Error getting services:', e);
-      return [];
+  invalidate(scope = '*') {
+    if (scope === '*' || scope === 'processes') {
+      this.clearProcessCache();
+      this.processesListCache.clear();
+    }
+    if (scope === '*' || scope === 'services') this.servicesCache.clear();
+    if (scope === '*' || scope === 'system') {
+      this.cpuDetailsCache.clear();
+      this.disksCache.clear();
+      // sysinfo is very static — only wipe on full invalidation
+      if (scope === '*') this.sysInfoCache.clear();
     }
   }
 
-  async sampleProcesses() {
-    const { stdout } = await execFileAsync('ps', [
-      '-eo', 'pid,user,pri,ni,pcpu,pmem,rss,stat,args', '--no-headers'
-    ], { maxBuffer: 8 * 1024 * 1024 });
+  getCacheStats() {
+    return {
+      services: this.servicesCache.stats(),
+      cpuDetails: this.cpuDetailsCache.stats(),
+      disks: this.disksCache.stats(),
+      sysInfo: this.sysInfoCache.stats(),
+      processesList: this.processesListCache.stats(),
+      processSampleAgeMs: this.processSampleCachedAt
+        ? Date.now() - this.processSampleCachedAt
+        : null
+    };
+  }
 
-    return stdout.trim().split('\n')
+  async getServices() {
+    return this.servicesCache.getOrSet('all', () => this.readServices());
+  }
+
+  async readServices() {
+    // list-unit-files includes installed-but-unloaded services, unlike
+    // list-units. That makes inactive services visible and startable in the UI.
+    const { stdout: filesOut } = await execFileAsync('systemctl', [
+      'list-unit-files', '--type=service', '--no-pager', '--no-legend'
+    ], { maxBuffer: 4 * 1024 * 1024 });
+    const units = filesOut.trim().split('\n')
       .map(line => {
         const parts = line.trim().split(/\s+/);
-        // Real-time processes (SCHED_FIFO/RR — compositors, audio) are off the
-        // nice scale entirely and ps prints "-" for them. They outrank every
-        // niced process, so they get a sentinel below the -20 floor rather than
-        // a NaN that would poison the sort and render as "NaN".
-        const nice = parseInt(parts[3], 10);
-        const realtime = !Number.isFinite(nice);
-
-        return {
-          pid:      parseInt(parts[0], 10),
-          user:     parts[1],
-          priority: parseInt(parts[2], 10),
-          nice:     realtime ? REALTIME_NICE : nice,
-          realtime,
-          cpu:      parseFloat(parts[4]),
-          mem:      parseFloat(parts[5]),
-          rss:      parseInt(parts[6], 10) * 1024,
-          state:    parts[7] || '?',
-          name:     parts.slice(8).join(' ') || '?'
-        };
+        return atIndex(parts, 0, '');
       })
+      .filter(unit => typeof unit === 'string' && unit.endsWith('.service'))
+      .filter(unit => SAFE_SERVICE_NAMES.has(unit.slice(0, -'.service'.length)));
+    if (units.length === 0) return [];
+
+    const { stdout: showOut } = await execFileAsync('systemctl', [
+      'show', '--no-pager', '--property=Id,Description,ActiveState,SubState', ...units
+    ], { maxBuffer: 4 * 1024 * 1024 });
+    return showOut.trim().split(/\n\s*\n/).map(block => {
+      if (!block || typeof block !== 'string') return null;
+      const properties = Object.fromEntries(block.split('\n').map(line => {
+        const separator = line.indexOf('=');
+        return separator < 0 ? [line, ''] : [line.slice(0, separator), line.slice(separator + 1)];
+      }));
+      const name = properties.Id?.replace(/\.service$/, '');
+      if (!name || !SAFE_SERVICE_NAMES.has(name)) return null;
+      return {
+        name: internString(name),
+        description: properties.Description || name,
+        active: properties.ActiveState === 'active' && properties.SubState === 'running',
+        safe: SAFE_SERVICES[name]?.safe ?? true,
+      };
+    }).filter(Boolean);
+  }
+
+  async sampleProcesses() {
+    const now = Date.now();
+    if (this.processSampleCache && now - this.processSampleCachedAt < PROCESS_SAMPLE_TTL_MS) {
+      return this.processSampleCache;
+    }
+    if (this.processSampleInflight) return this.processSampleInflight;
+
+    this.processSampleInflight = this.readProcessSample()
+      .then(sample => {
+        // Cap retained sample size so a pathological host cannot pin multi-MB
+        // process tables in the renderer process indefinitely.
+        this.processSampleCache = Array.isArray(sample)
+          ? sample.slice(0, MAX_CACHED_PROCESSES)
+          : [];
+        this.processSampleCachedAt = Date.now();
+        return this.processSampleCache;
+      })
+      .catch(error => {
+        this.processSampleCache = null;
+        this.processSampleCachedAt = 0;
+        throw error;
+      })
+      .finally(() => {
+        this.processSampleInflight = null;
+      });
+    return this.processSampleInflight;
+  }
+
+  clearProcessCache() {
+    this.processSampleCache = null;
+    this.processSampleCachedAt = 0;
+    this.processSampleInflight = null;
+  }
+
+  async readProcessSample() {
+    const { stdout } = await execFileAsync('ps', [
+      '-eo', 'pid,user,pri,ni,pcpu,pmem,rss,stat,args', '--no-headers'
+    ], { maxBuffer: 4 * 1024 * 1024 });
+
+    // Parse line-by-line without materializing intermediate arrays for garbage
+    // rows. Cap line count so pathological process tables cannot exhaust memory.
+    const processes = [];
+    let lines = 0;
+    for (const line of stdout.split('\n')) {
+      if (lines >= MAX_PROCESS_LINES) break;
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      lines += 1;
+
+      const parts = trimmed.split(/\s+/);
+      if (parts.length < 8) continue;
+
+      // Real-time processes (SCHED_FIFO/RR — compositors, audio) are off the
+      // nice scale entirely and ps prints "-" for them. They outrank every
+      // niced process, so they get a sentinel below the -20 floor rather than
+      // a NaN that would poison the sort and render as "NaN".
+      const pid = parseInt(parts[0], 10);
+      if (!Number.isFinite(pid) || pid <= 0) continue;
+      const niceRaw = parseInt(parts[3], 10);
+      const realtime = !Number.isFinite(niceRaw);
+      const cpu = parseFloat(parts[4]);
+      const mem = parseFloat(parts[5]);
+      const rssKb = parseInt(parts[6], 10);
+      if (!Number.isFinite(cpu) || !Number.isFinite(mem)) continue;
+      const rss = Number.isFinite(rssKb) ? rssKb * 1024 : 0;
       // Kernel threads sit at nice -20 with no resident memory, so leaving them
       // in would fill the priority ranking with kworkers the user can neither
       // interpret nor kill. A zero RSS is the reliable tell for them (it also
       // drops zombies, which are equally unactionable).
-      .filter(p => Number.isFinite(p.pid) && Number.isFinite(p.cpu) && p.rss > 0);
+      if (rss <= 0) continue;
+
+      const command = internString(sanitizeProcessCommand(parts.slice(8).join(' ') || '?'));
+      const user = internString(sanitizeProcessCommand(parts[1] || '?', 64));
+      const state = internString(sanitizeProcessCommand(parts[7] || '?', 16));
+      const nice = realtime ? REALTIME_NICE : niceRaw;
+      if (!Number.isFinite(nice)) continue;
+
+      processes.push({
+        pid,
+        user,
+        priority: Number.isFinite(parseInt(parts[2], 10)) ? parseInt(parts[2], 10) : 0,
+        nice,
+        realtime,
+        cpu,
+        mem,
+        rss,
+        state,
+        name: command,
+        killable: pid > 1
+          && pid !== process.pid
+          && isKillableProcessName(command),
+      });
+    }
+    return processes;
   }
 
   async getProcesses() {
     try {
-      const all = await this.sampleProcesses();
-      return all
-        .filter(p => p.cpu > 0.1 || p.rss > 10 * 1024 * 1024)
-        .sort((a, b) => b.cpu - a.cpu)
-        .slice(0, 50);
+      return await this.processesListCache.getOrSet('top50', async () => {
+        const all = await this.sampleProcesses();
+        // Early filter then top-K by CPU — avoids sorting the full table.
+        const interesting = [];
+        for (const p of all) {
+          if (p.cpu > 0.1 || p.rss > 10 * 1024 * 1024) interesting.push(p);
+        }
+        return topK(interesting, (a, b) => b.cpu - a.cpu, 50);
+      });
     } catch (e) {
       console.error('Error getting processes:', e);
       return [];
@@ -107,63 +257,132 @@ export class MonitorService {
   }
 
   async getSystemStats() {
-    const [cpu, ram, gpu, power, temp] = await Promise.all([
-      this.readCpuUsage(),
-      this.readRamUsage(),
-      this.readGpuUsage(),
-      this.readPowerDraw(),
-      this.readTemperature()
-    ]);
-    return { cpu, ram, gpu, power, temp, timestamp: Date.now() };
+    try {
+      const [cpu, ram, gpu, power, temp] = await settleReaders([
+        () => this.readCpuUsage(),
+        () => this.readRamUsage(),
+        () => this.readGpuUsage(),
+        () => this.readPowerDraw(),
+        () => this.readTemperature()
+      ], 0, 'getSystemStats');
+      return {
+        cpu: Number.isFinite(cpu) ? cpu : 0,
+        ram: Number.isFinite(ram) ? ram : 0,
+        gpu: Number.isFinite(gpu) ? gpu : 0,
+        power: Number.isFinite(power) ? power : 0,
+        temp: Number.isFinite(temp) ? temp : 0,
+        timestamp: Date.now()
+      };
+    } catch (error) {
+      console.error('getSystemStats failed:', error);
+      return { cpu: 0, ram: 0, gpu: 0, power: 0, temp: 0, timestamp: Date.now() };
+    }
   }
 
   async getExtendedStats() {
-    const [perCoreCpu, disk, network, uptime, loadAvg,
-           cpuDetails, memDetails, allDisks, battery, topProcesses, sysInfo] = await Promise.all([
-      this.readPerCoreCpuUsage(),
-      this.readDiskUsage(),
-      this.readNetworkThroughput(),
-      this.readUptime(),
-      this.readLoadAverage(),
-      this.readCpuDetails(),
-      this.readMemDetails(),
-      this.readAllDisks(),
-      this.readBattery(),
-      this.readTopProcesses(),
-      this.readSysInfo()
-    ]);
-    return { perCoreCpu, disk, network, uptime, loadAvg,
-             cpuDetails, memDetails, allDisks, battery, topProcesses, sysInfo,
-             timestamp: Date.now() };
+    try {
+      const [perCoreCpu, network, uptime, loadAvg,
+             cpuDetails, memDetails, allDisks, battery, topProcesses, sysInfo] = await settleReaders([
+        () => this.readPerCoreCpuUsage(),
+        () => this.readNetworkThroughput(),
+        () => this.readUptime(),
+        () => this.readLoadAverage(),
+        () => this.readCpuDetails(),
+        () => this.readMemDetails(),
+        () => this.readAllDisks(),
+        () => this.readBattery(),
+        () => this.readTopProcesses(),
+        () => this.readSysInfo()
+      ], (index) => {
+        if (index === 0) return [];
+        if (index === 1) return { rxBytesPerSec: 0, txBytesPerSec: 0 };
+        if (index === 2) return 0;
+        if (index === 3) return { one: 0, five: 0, fifteen: 0 };
+        if (index === 5) return null;
+        if (index === 6) return [];
+        if (index === 8) return [];
+        if (index === 9) return {};
+        return null;
+      }, 'getExtendedStats');
+
+      const disks = Array.isArray(allDisks) ? allDisks.filter(entry => entry && typeof entry === 'object') : [];
+      const rootDisk = disks.find(entry => entry.target === '/');
+      let disk = null;
+      if (rootDisk) {
+        disk = {
+          usedPercent: rootDisk.usedPercent,
+          total: rootDisk.sizeBytes,
+          used: rootDisk.usedBytes
+        };
+      } else {
+        try {
+          disk = await this.readDiskUsage();
+        } catch (error) {
+          console.warn('Root disk fallback failed:', error);
+          disk = null;
+        }
+      }
+      return {
+        perCoreCpu: Array.isArray(perCoreCpu) ? perCoreCpu : [],
+        disk,
+        network: network ?? { rxBytesPerSec: 0, txBytesPerSec: 0 },
+        uptime: Number.isFinite(uptime) ? uptime : 0,
+        loadAvg: loadAvg ?? { one: 0, five: 0, fifteen: 0 },
+        cpuDetails: cpuDetails ?? {},
+        memDetails,
+        allDisks: disks,
+        battery,
+        topProcesses: Array.isArray(topProcesses) ? topProcesses : [],
+        sysInfo: sysInfo ?? {},
+        timestamp: Date.now()
+      };
+    } catch (error) {
+      console.error('getExtendedStats failed:', error);
+      return {
+        perCoreCpu: [],
+        disk: null,
+        network: { rxBytesPerSec: 0, txBytesPerSec: 0 },
+        uptime: 0,
+        loadAvg: { one: 0, five: 0, fifteen: 0 },
+        cpuDetails: {},
+        memDetails: null,
+        allDisks: [],
+        battery: null,
+        topProcesses: [],
+        sysInfo: {},
+        timestamp: Date.now()
+      };
+    }
   }
 
   async readCpuDetails() {
+    // Memoize for a few seconds — governor/freq don't need sub-second refresh.
+    return this.cpuDetailsCache.getOrSet('cpu0', () => this.readCpuDetailsUncached());
+  }
+
+  async readCpuDetailsUncached() {
     const result = { governor: null, curFreqMhz: null, minFreqMhz: null, maxFreqMhz: null, turbo: null, modelName: null, coreCount: null };
     try {
-      // Governor for cpu0
-      try {
-        result.governor = await readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor');
-      } catch (e) { /* no cpufreq sysfs */ }
-
-      // Current, min, max frequency in kHz → MHz
-      try {
-        const cur = parseInt(await readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq'), 10);
-        const min = parseInt(await readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq'), 10);
-        const max = parseInt(await readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq'), 10);
-        if (cur > 0) result.curFreqMhz = Math.round(cur / 1000);
-        if (min > 0) result.minFreqMhz = Math.round(min / 1000);
-        if (max > 0) result.maxFreqMhz = Math.round(max / 1000);
-      } catch (e) { /* unavailable */ }
-
-      // Turbo boost (Intel no_turbo = 0 means turbo ON; AMD boost = 1 means ON)
-      try {
-        const noTurbo = parseInt(await readSysFile('/sys/devices/system/cpu/intel_pstate/no_turbo'), 10);
-        result.turbo = noTurbo === 0;
-      } catch (e) {
-        try {
-          const boost = parseInt(await readSysFile('/sys/devices/system/cpu/cpufreq/boost'), 10);
-          result.turbo = boost === 1;
-        } catch (e2) { /* unavailable */ }
+      // Batch cpufreq reads in parallel to cut serial sysfs latency.
+      const [governor, curStr, minStr, maxStr, noTurboStr, boostStr] = await Promise.all([
+        readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor').catch(() => null),
+        readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq').catch(() => null),
+        readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq').catch(() => null),
+        readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq').catch(() => null),
+        readSysFile('/sys/devices/system/cpu/intel_pstate/no_turbo').catch(() => null),
+        readSysFile('/sys/devices/system/cpu/cpufreq/boost').catch(() => null)
+      ]);
+      if (governor) result.governor = internString(governor);
+      const cur = parseInt(curStr || '', 10);
+      const min = parseInt(minStr || '', 10);
+      const max = parseInt(maxStr || '', 10);
+      if (cur > 0) result.curFreqMhz = Math.round(cur / 1000);
+      if (min > 0) result.minFreqMhz = Math.round(min / 1000);
+      if (max > 0) result.maxFreqMhz = Math.round(max / 1000);
+      if (noTurboStr != null) {
+        result.turbo = parseInt(noTurboStr, 10) === 0;
+      } else if (boostStr != null) {
+        result.turbo = parseInt(boostStr, 10) === 1;
       }
 
       // CPU model and core count come from os.cpus(), NOT from parsing
@@ -208,28 +427,38 @@ export class MonitorService {
   }
 
   async readAllDisks() {
+    return this.disksCache.getOrSet('all', () => this.readAllDisksUncached());
+  }
+
+  async readAllDisksUncached() {
     try {
       const { stdout } = await execFileAsync('df', ['-B1', '--output=source,target,size,used,avail,pcent'], { maxBuffer: 4 * 1024 * 1024 });
       const lines = stdout.trim().split('\n').slice(1); // skip header
+      if (!Array.isArray(lines) || lines.length === 0) return [];
       return lines
         .map(line => {
           const parts = line.trim().split(/\s+/);
           if (parts.length < 6) return null;
-          const [source, target, size, used, avail, pcent] = parts;
+          const source = atIndex(parts, 0, '');
+          const target = atIndex(parts, 1, '');
+          const size = atIndex(parts, 2, '');
+          const used = atIndex(parts, 3, '');
+          const avail = atIndex(parts, 4, '');
           // Skip pseudo/virtual filesystems
+          if (!source || !target) return null;
           if (source.startsWith('tmpfs') || source.startsWith('devtmpfs') ||
               source.startsWith('udev') || source.startsWith('none') ||
               target.startsWith('/proc') || target.startsWith('/sys') ||
               target.startsWith('/dev/') || target.startsWith('/run')) return null;
           const sizeN = parseInt(size, 10);
           const usedN = parseInt(used, 10);
-          if (!sizeN) return null;
+          if (!Number.isFinite(sizeN) || sizeN <= 0 || !Number.isFinite(usedN)) return null;
           return {
-            source,
-            target,
+            source: internString(sanitizeProcessCommand(source, 128)),
+            target: internString(sanitizeProcessCommand(target, 256)),
             sizeBytes: sizeN,
             usedBytes: usedN,
-            availBytes: parseInt(avail, 10),
+            availBytes: Number.isFinite(parseInt(avail, 10)) ? parseInt(avail, 10) : 0,
             usedPercent: Math.min(100, Math.max(0, (usedN / sizeN) * 100))
           };
         })
@@ -242,6 +471,7 @@ export class MonitorService {
   async readBattery() {
     try {
       const supplies = await fs.readdir('/sys/class/power_supply');
+      const batteries = [];
       for (const supply of supplies) {
         if (!supply.startsWith('BAT')) continue;
         const base = `/sys/class/power_supply/${supply}`;
@@ -250,28 +480,38 @@ export class MonitorService {
         };
         const status  = await readField('status');  // Charging / Discharging / Full / Unknown
         const capStr  = await readField('capacity'); // 0–100
-        const energyNow  = parseInt(await readField('energy_now')  || '0', 10);
+        const energyNow  = parseInt(await readField('energy_now') || '0', 10);
         const energyFull = parseInt(await readField('energy_full') || '0', 10);
         const powerUw = await this.readSupplyPowerMicrowatts(base);
 
         const capacity = capStr ? parseInt(capStr, 10) : (energyFull > 0 ? Math.round((energyNow / energyFull) * 100) : null);
-        let timeRemainingMin = null;
-        if (powerUw > 0) {
-          if (status === 'Discharging' && energyNow > 0) {
-            timeRemainingMin = Math.round((energyNow / powerUw) * 60);
-          } else if (status === 'Charging' && energyFull > 0 && energyNow < energyFull) {
-            timeRemainingMin = Math.round(((energyFull - energyNow) / powerUw) * 60);
-          }
-        }
-        return {
-          name: supply,
-          status: status || 'Unknown',
-          capacity,
-          timeRemainingMin,
-          powerNowW: powerUw > 0 ? powerUw / 1e6 : null
-        };
+        batteries.push({ name: supply, status: status || 'Unknown', capacity, energyNow, energyFull, powerUw });
       }
-      return null; // no battery (desktop)
+      if (batteries.length === 0) return null;
+
+      const weighted = batteries.filter(battery => battery.energyFull > 0 && battery.capacity != null);
+      const capacities = batteries.map(battery => battery.capacity).filter(Number.isFinite);
+      const totalFull = weighted.reduce((sum, battery) => sum + battery.energyFull, 0);
+      const capacity = totalFull > 0
+        ? Math.round(weighted.reduce((sum, battery) => sum + battery.capacity * battery.energyFull, 0) / totalFull)
+        : capacities.length ? Math.round(capacities.reduce((sum, value) => sum + value, 0) / capacities.length) : null;
+      const status = batteries.some(battery => battery.status === 'Discharging') ? 'Discharging'
+        : batteries.some(battery => battery.status === 'Charging') ? 'Charging'
+        : batteries.every(battery => battery.status === 'Full') ? 'Full' : 'Unknown';
+      const totalPowerUw = batteries.reduce((sum, battery) => sum + Math.max(0, battery.powerUw), 0);
+      const totalNow = batteries.reduce((sum, battery) => sum + Math.max(0, battery.energyNow), 0);
+      let timeRemainingMin = null;
+      if (totalPowerUw > 0 && weighted.length === batteries.length) {
+        const energy = status === 'Charging' ? Math.max(0, totalFull - totalNow) : totalNow;
+        timeRemainingMin = Math.round((energy / totalPowerUw) * 60);
+      }
+      return {
+        name: batteries.map(battery => battery.name).join(' + '),
+        status,
+        capacity,
+        timeRemainingMin,
+        powerNowW: totalPowerUw > 0 ? totalPowerUw / 1e6 : null,
+      };
     } catch (e) {
       return null;
     }
@@ -280,46 +520,40 @@ export class MonitorService {
   async readTopProcesses(limit = 25) {
     try {
       const all = await this.sampleProcesses();
-      const topBy = compare => [...all].sort(compare).slice(0, limit);
       const candidates = [
-        ...topBy((a, b) => b.cpu - a.cpu),
-        ...topBy((a, b) => b.rss - a.rss),
+        ...topK(all, (a, b) => b.cpu - a.cpu, limit),
+        ...topK(all, (a, b) => b.rss - a.rss, limit),
         // Lower nice = more favourable scheduling, so ascending nice ranks the
         // highest-priority processes first; CPU breaks ties among the many at 0.
-        ...topBy((a, b) => a.nice - b.nice || b.cpu - a.cpu)
+        ...topK(all, (a, b) => a.nice - b.nice || b.cpu - a.cpu, limit)
       ];
-
-      const byPid = new Map();
-      for (const proc of candidates) {
-        if (!byPid.has(proc.pid)) byPid.set(proc.pid, proc);
-      }
-      return [...byPid.values()];
+      return uniqueBy(candidates, proc => proc.pid);
     } catch (e) {
       return [];
     }
   }
 
   async readSysInfo() {
+    return this.sysInfoCache.getOrSet('static', () => this.readSysInfoUncached());
+  }
+
+  async readSysInfoUncached() {
     const result = { hostname: null, kernel: null, arch: null, distro: null };
-    try {
-      const { stdout: hostname } = await execFileAsync('hostname', []);
-      result.hostname = hostname.trim();
-    } catch (e) { /* no hostname cmd */ }
-    try {
-      const { stdout: uname } = await execFileAsync('uname', ['-r']);
-      result.kernel = uname.trim();
-    } catch (e) { /* no uname */ }
-    try {
-      const { stdout: arch } = await execFileAsync('uname', ['-m']);
-      result.arch = arch.trim();
-    } catch (e) { /* no arch */ }
-    try {
-      // Try /etc/os-release for distro name
-      const osRelease = await readSysFile('/etc/os-release');
-      const prettyName = /PRETTY_NAME="?([^"\n]+)"?/.exec(osRelease);
+    // Parallel uname/hostname probes.
+    const [hostnameR, kernelR, archR, osReleaseR] = await Promise.allSettled([
+      execFileAsync('hostname', []),
+      execFileAsync('uname', ['-r']),
+      execFileAsync('uname', ['-m']),
+      readSysFile('/etc/os-release')
+    ]);
+    if (hostnameR.status === 'fulfilled') result.hostname = hostnameR.value.stdout.trim();
+    if (kernelR.status === 'fulfilled') result.kernel = kernelR.value.stdout.trim();
+    if (archR.status === 'fulfilled') result.arch = archR.value.stdout.trim();
+    if (osReleaseR.status === 'fulfilled') {
+      const prettyName = /PRETTY_NAME="?([^"\n]+)"?/.exec(osReleaseR.value);
       if (prettyName) result.distro = prettyName[1].trim();
-    } catch (e) { /* no os-release */ }
-    return result;
+    }
+    return Object.freeze(result);
   }
 
   parsePerCoreCpuLines(statContent) {
@@ -369,6 +603,20 @@ export class MonitorService {
 
   async findNetInterface() {
     try {
+      // Prefer the interface carrying the default route. Lifetime byte counts
+      // can otherwise select a disconnected interface that happened to be busy
+      // earlier in the boot.
+      const routeContent = await readSysFile('/proc/net/route');
+      for (const line of routeContent.split('\n').slice(1)) {
+        const fields = line.trim().split(/\s+/);
+        if (fields.length < 4 || fields[1] !== '00000000') continue;
+        const flags = parseInt(fields[3], 16);
+        if ((flags & 0x1) === 0) continue;
+        const iface = fields[0];
+        const state = await readSysFile(`/sys/class/net/${iface}/operstate`).catch(() => 'unknown');
+        if (state !== 'down') return iface;
+      }
+
       const netContent = await readSysFile('/proc/net/dev');
       const lines = netContent.split('\n').slice(2);
       let best = null;
@@ -378,6 +626,8 @@ export class MonitorService {
         if (!ifaceRaw || !rest) continue;
         const iface = ifaceRaw.trim();
         if (iface === 'lo' || !iface) continue;
+        const state = await readSysFile(`/sys/class/net/${iface}/operstate`).catch(() => 'unknown');
+        if (state === 'down') continue;
         const fields = rest.trim().split(/\s+/).map(Number);
         const rxBytes = fields[0] || 0;
         if (rxBytes > bestBytes) {
@@ -391,15 +641,24 @@ export class MonitorService {
     }
   }
 
-  async readNetworkThroughput() {
-    if (this.netInterface === undefined) {
-      this.netInterface = await this.findNetInterface();
+  async readNetworkThroughput(retry = true) {
+    const probeTime = Date.now();
+    if (this.netInterface === undefined || probeTime - this.lastNetProbe >= 10000) {
+      const selectedInterface = await this.findNetInterface();
+      this.lastNetProbe = probeTime;
+      if (selectedInterface !== this.netInterface) this.lastNetSample = null;
+      this.netInterface = selectedInterface;
     }
     if (!this.netInterface) return { rxBytesPerSec: 0, txBytesPerSec: 0 };
     try {
       const netContent = await readSysFile('/proc/net/dev');
       const line = netContent.split('\n').find(l => l.trim().startsWith(`${this.netInterface}:`));
-      if (!line) return { rxBytesPerSec: 0, txBytesPerSec: 0 };
+      if (!line) {
+        this.netInterface = undefined;
+        this.lastNetProbe = 0;
+        this.lastNetSample = null;
+        return retry ? this.readNetworkThroughput(false) : { rxBytesPerSec: 0, txBytesPerSec: 0 };
+      }
       const [, rest] = line.split(':');
       const fields = rest.trim().split(/\s+/).map(Number);
       const rx = fields[0] || 0;
@@ -408,7 +667,9 @@ export class MonitorService {
 
       const previous = this.lastNetSample;
       this.lastNetSample = { rx, tx, timestamp: now };
-      if (!previous) return { rxBytesPerSec: 0, txBytesPerSec: 0 };
+      if (!previous || rx < previous.rx || tx < previous.tx) {
+        return { rxBytesPerSec: 0, txBytesPerSec: 0 };
+      }
 
       const elapsedSec = (now - previous.timestamp) / 1000;
       if (elapsedSec <= 0) return { rxBytesPerSec: 0, txBytesPerSec: 0 };
@@ -547,7 +808,13 @@ export class MonitorService {
       const supplies = await fs.readdir('/sys/class/power_supply');
       let totalUw = 0;
       for (const supply of supplies) {
-        totalUw += await this.readSupplyPowerMicrowatts(`/sys/class/power_supply/${supply}`);
+        const base = `/sys/class/power_supply/${supply}`;
+        const type = await readSysFile(`${base}/type`).catch(() => '');
+        const status = await readSysFile(`${base}/status`).catch(() => '');
+        // Battery discharge rate approximates whole-system draw. Adapter and
+        // charging-battery values overlap and must not be summed together.
+        if (type !== 'Battery' || status !== 'Discharging') continue;
+        totalUw += await this.readSupplyPowerMicrowatts(base);
       }
       return totalUw / 1e6;
     } catch (e) {
@@ -626,7 +893,7 @@ export class MonitorService {
   async readPowerFromHwmon() {
     try {
       const hwmons = (await fs.readdir('/sys/class/hwmon')).filter(name => name.startsWith('hwmon'));
-      let totalUw = 0;
+      let maxUw = 0;
       for (const hwmon of hwmons) {
         const base = `/sys/class/hwmon/${hwmon}`;
         let entries;
@@ -639,11 +906,11 @@ export class MonitorService {
           if (!/^power\d+_input$/.test(entry)) continue;
           try {
             const uw = parseInt(await readSysFile(`${base}/${entry}`), 10) || 0;
-            if (uw > 0) totalUw += uw;
+            if (uw > maxUw) maxUw = uw;
           } catch (e) { /* unreadable sensor */ }
         }
       }
-      return totalUw / 1e6;
+      return maxUw / 1e6;
     } catch (e) {
       return 0;
     }
@@ -660,23 +927,25 @@ export class MonitorService {
   }
 
   async findGpuSource() {
-    // NVIDIA exposes utilization only through nvidia-smi; AMD/Intel expose a
-    // sysfs percentage we can read for free.
+    // NVIDIA exposes utilization through nvidia-smi; AMD/Intel expose sysfs
+    // percentages. Keep every source so hybrid and multi-GPU systems report
+    // the busiest device rather than whichever card happened to be first.
+    const source = { nvidia: false, paths: [] };
     try {
       await execFileAsync('nvidia-smi', ['-L'], { timeout: 2000 });
-      return { kind: 'nvidia' };
+      source.nvidia = true;
     } catch (e) { /* no NVIDIA driver */ }
     try {
       const cards = (await fs.readdir('/sys/class/drm')).filter(c => /^card\d+$/.test(c));
       for (const card of cards) {
-        const path = `/sys/class/drm/${card}/device/gpu_busy_percent`;
+        const gpuPath = `/sys/class/drm/${card}/device/gpu_busy_percent`;
         try {
-          await fs.access(path);
-          return { kind: 'sysfs', path };
+          await fs.access(gpuPath);
+          source.paths.push(gpuPath);
         } catch (e) { /* this card has no busy metric */ }
       }
     } catch (e) { }
-    return null;
+    return source.nvidia || source.paths.length > 0 ? source : null;
   }
 
   async readGpuUsage() {
@@ -684,17 +953,34 @@ export class MonitorService {
       this.gpuSource = await this.findGpuSource();
     }
     if (!this.gpuSource) return 0;
-    try {
-      if (this.gpuSource.kind === 'nvidia') {
+    const values = [];
+    if (this.gpuSource.nvidia) {
+      try {
         const { stdout } = await execFileAsync('nvidia-smi', [
           '--query-gpu=utilization.gpu', '--format=csv,noheader,nounits'
         ], { timeout: 2000 });
-        return parseFloat(stdout.trim()) || 0;
+        values.push(...stdout.trim().split('\n').map(Number).filter(Number.isFinite));
+      } catch {
+        this.gpuSource.nvidia = false;
       }
-      return parseInt(await readSysFile(this.gpuSource.path), 10) || 0;
-    } catch (e) {
-      return 0;
     }
+    const survivingPaths = [];
+    for (const gpuPath of this.gpuSource.paths) {
+      try {
+        const value = parseInt(await readSysFile(gpuPath), 10);
+        if (Number.isFinite(value)) values.push(value);
+        survivingPaths.push(gpuPath);
+      } catch {
+        // A hot-unplugged device is removed from the cache below.
+      }
+    }
+    this.gpuSource.paths = survivingPaths;
+    if (!this.gpuSource.nvidia && survivingPaths.length === 0) {
+      // Hot-unplugged GPUs and restarted drivers should be re-probed rather
+      // than remaining stuck at zero for the rest of the app session.
+      this.gpuSource = undefined;
+    }
+    return values.length ? Math.max(...values) : 0;
   }
 
   // Reads /proc/sys/vm/swappiness (0-100). Used by the Tuning layer's

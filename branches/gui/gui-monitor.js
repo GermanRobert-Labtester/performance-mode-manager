@@ -15,11 +15,14 @@ import {
   MONITOR_STYLES, STYLE_IDS, getStyle, isAccentOverridden
 } from '../shared/monitor-styles.js';
 import { PROCESS_VIEW_IDS, DEFAULT_PROCESS_VIEW } from '../shared/process-views.js';
-import { formatBytes, formatBytesPerSec, formatUptime } from '../shared/format.js';
-import { escapeHtml, bar, truncate } from './gui-dom.js';
+import { formatBytes, formatBytesPerSec, formatUptime, formatPercent, isDefined, truncate } from '../shared/format.js';
+import { escapeHtml, bar, loadingState, emptyState } from './gui-dom.js';
 import {
   renderProcessPanel, renderProcessModes, renderProcessListOnly, syncProcessModeButtons
 } from './gui-processes.js';
+import { t } from './i18n.js';
+import { storageParse, storageSetJson } from './storage.js';
+import { throttle } from '../shared/perf/index.js';
 
 const STORAGE_KEY = 'monitorSettings';
 const LEGACY_FIELDS_KEY = 'monitorFields'; // what the 4-field version wrote
@@ -36,32 +39,29 @@ function loadSettings() {
     focusIndex: 0
   };
 
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (saved && typeof saved === 'object') {
-      return {
-        ...defaults,
-        ...saved,
-        fields: { ...defaults.fields, ...(saved.fields ?? {}) },
-        // Anything unrecognised (a renamed style, a hand-edited value) falls
-        // back rather than leaving the monitor in a state it can't render.
-        style: STYLE_IDS.includes(saved.style) ? saved.style : defaults.style,
-        layout: MONITOR_LAYOUT_IDS.includes(saved.layout) ? saved.layout : defaults.layout,
-        legend: LEGEND_POSITIONS.includes(saved.legend) ? saved.legend : defaults.legend,
-        processView: PROCESS_VIEW_IDS.includes(saved.processView)
-          ? saved.processView
-          : defaults.processView
-      };
-    }
+  const saved = storageParse(STORAGE_KEY, null);
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    return {
+      ...defaults,
+      ...saved,
+      fields: { ...defaults.fields, ...(saved.fields && typeof saved.fields === 'object' ? saved.fields : {}) },
+      // Anything unrecognised (a renamed style, a hand-edited value) falls
+      // back rather than leaving the monitor in a state it can't render.
+      style: STYLE_IDS.includes(saved.style) ? saved.style : defaults.style,
+      layout: MONITOR_LAYOUT_IDS.includes(saved.layout) ? saved.layout : defaults.layout,
+      legend: LEGEND_POSITIONS.includes(saved.legend) ? saved.legend : defaults.legend,
+      processView: PROCESS_VIEW_IDS.includes(saved.processView)
+        ? saved.processView
+        : defaults.processView,
+      focusIndex: Number.isFinite(saved.focusIndex) ? Math.max(0, saved.focusIndex) : defaults.focusIndex
+    };
+  }
 
-    // Carry across the field choices made in the 4-field version rather than
-    // silently resetting them.
-    const legacy = JSON.parse(localStorage.getItem(LEGACY_FIELDS_KEY));
-    if (legacy && typeof legacy === 'object') {
-      return { ...defaults, fields: { ...defaults.fields, ...legacy } };
-    }
-  } catch (e) {
-    // Corrupt or absent; the defaults are fine.
+  // Carry across the field choices made in the 4-field version rather than
+  // silently resetting them.
+  const legacy = storageParse(LEGACY_FIELDS_KEY, null);
+  if (legacy && typeof legacy === 'object' && !Array.isArray(legacy)) {
+    return { ...defaults, fields: { ...defaults.fields, ...legacy } };
   }
   return defaults;
 }
@@ -71,41 +71,56 @@ function loadSettings() {
 // Split View and Ticker use, so those layouts never re-derive anything.
 
 const row = (label, value) =>
-  `<div class="monitor-stat-row"><span>${label}</span><span>${value}</span></div>`;
+  `<div class="monitor-stat-row"><dt class="monitor-stat-label">${label}</dt><dd class="monitor-stat-value">${value}</dd></div>`;
 
-const empty = message => `<p class="custom-empty">${escapeHtml(message)}</p>`;
+const empty = message => emptyState(message, { icon: '◇' });
+
+function normalizePercents(values) {
+  if (!Array.isArray(values)) return [];
+  return values
+    .map(value => (Number.isFinite(value) ? value : Number(value)))
+    .filter(value => Number.isFinite(value));
+}
 
 const CARDS = {
   perCoreCpu(stats) {
-    const cores = stats.perCoreCpu ?? [];
+    const cores = normalizePercents(stats?.perCoreCpu);
     const html = cores.length === 0
-      ? empty('No per-core data available.')
+      ? empty(t('noPerCoreData'))
       : `<div class="monitor-core-grid">${cores.map((pct, i) => `
           <div class="monitor-core">
-            <span>Core ${i}</span>${bar(pct)}<span>${pct.toFixed(0)}%</span>
+            <span>${escapeHtml(t('coreLabel', { index: i }))}</span>
+            ${bar(pct, { label: t('coreLabel', { index: i }) })}
+            <span>${formatPercent(pct, 0)}</span>
           </div>`).join('')}</div>`;
     const peak = cores.length ? Math.max(...cores) : 0;
-    return { title: 'Per-Core CPU Usage', html, summary: `${cores.length} cores, peak ${peak.toFixed(0)}%` };
+    return {
+      title: t('perCoreCpu'),
+      html,
+      summary: t('coresPeak', { count: cores.length, peak: peak.toFixed(0) })
+    };
   },
 
   disk(stats) {
     const d = stats.disk;
-    if (!d) return { title: 'Root Disk (/)', html: empty('Disk stats unavailable.'), summary: 'disk n/a' };
+    if (!d) return { title: t('rootDisk'), html: empty(t('diskUnavailable')), summary: t('diskNa') };
     return {
-      title: 'Root Disk (/)',
-      html: bar(d.usedPercent)
-        + row('Used', `${d.usedPercent.toFixed(1)}%`)
-        + row('Used / Total', `${formatBytes(d.used)} / ${formatBytes(d.total)}`),
-      summary: `disk ${d.usedPercent.toFixed(0)}%`
+      title: t('rootDisk'),
+      html: bar(d.usedPercent, { label: t('rootDisk'), precision: 1 })
+        + `<dl class="monitor-stat-list">${row(t('used'), formatPercent(d.usedPercent, 1))
+        + row(t('usedTotal'), `${formatBytes(d.used)} / ${formatBytes(d.total)}`)}</dl>`,
+      summary: `disk ${formatPercent(d.usedPercent, 0)}`
     };
   },
 
   network(stats) {
     const net = stats.network ?? { rxBytesPerSec: 0, txBytesPerSec: 0 };
     return {
-      title: 'Network Throughput',
-      html: row('▼ Download', formatBytesPerSec(net.rxBytesPerSec))
-        + row('▲ Upload', formatBytesPerSec(net.txBytesPerSec)),
+      title: t('networkThroughput'),
+      html: `<dl class="monitor-stat-list">${
+        row(`↓ ${t('download')}`, formatBytesPerSec(net.rxBytesPerSec))
+        + row(`↑ ${t('upload')}`, formatBytesPerSec(net.txBytesPerSec))
+      }</dl>`,
       summary: `↓${formatBytesPerSec(net.rxBytesPerSec)} ↑${formatBytesPerSec(net.txBytesPerSec)}`
     };
   },
@@ -113,35 +128,37 @@ const CARDS = {
   uptime(stats) {
     const load = stats.loadAvg ?? { one: 0, five: 0, fifteen: 0 };
     return {
-      title: 'Uptime & Load Average',
-      html: row('Uptime', formatUptime(stats.uptime))
-        + row('Load (1m / 5m / 15m)',
-          `${load.one.toFixed(2)} / ${load.five.toFixed(2)} / ${load.fifteen.toFixed(2)}`),
-      summary: `up ${formatUptime(stats.uptime)}, load ${load.one.toFixed(2)}`
+      title: t('uptimeLoad'),
+      html: `<dl class="monitor-stat-list">${
+        row(t('uptime'), formatUptime(stats.uptime))
+        + row(t('loadAverage'),
+          `${Number(load.one).toFixed(2)} / ${Number(load.five).toFixed(2)} / ${Number(load.fifteen).toFixed(2)}`)
+      }</dl>`,
+      summary: `up ${formatUptime(stats.uptime)}, load ${Number(load.one).toFixed(2)}`
     };
   },
 
   cpuDetails(stats) {
     const cd = stats.cpuDetails ?? {};
     const parts = [];
-    if (cd.modelName) parts.push(row('Model', escapeHtml(cd.modelName)));
-    if (cd.coreCount != null) parts.push(row('Cores', `${cd.coreCount} logical`));
-    if (cd.governor) parts.push(row('Governor', `<span class="pill">${escapeHtml(cd.governor)}</span>`));
-    if (cd.curFreqMhz != null) {
+    if (cd.modelName) parts.push(row(t('model'), escapeHtml(cd.modelName)));
+    if (isDefined(cd.coreCount)) parts.push(row(t('cores'), escapeHtml(t('logicalCores', { count: cd.coreCount }))));
+    if (cd.governor) parts.push(row(t('governor'), `<span class="pill">${escapeHtml(cd.governor)}</span>`));
+    if (isDefined(cd.curFreqMhz)) {
       const ghz = mhz => (mhz / 1000).toFixed(2);
-      parts.push(row('Frequency', `${ghz(cd.curFreqMhz)} GHz`
+      parts.push(row(t('frequency'), `${ghz(cd.curFreqMhz)} GHz`
         + ` <small>(min ${cd.minFreqMhz ? ghz(cd.minFreqMhz) : '?'}`
         + ` / max ${cd.maxFreqMhz ? ghz(cd.maxFreqMhz) : '?'})</small>`));
     }
-    if (cd.turbo != null) {
-      parts.push(row('Turbo', cd.turbo
-        ? '<span class="pill pill-on">Enabled</span>'
-        : '<span class="pill pill-off">Disabled</span>'));
+    if (isDefined(cd.turbo)) {
+      parts.push(row(t('turboLabel'), cd.turbo
+        ? `<span class="pill pill-on">${escapeHtml(t('enabled'))}</span>`
+        : `<span class="pill pill-off">${escapeHtml(t('disabled'))}</span>`));
     }
     return {
-      title: 'CPU Details',
-      html: parts.length ? parts.join('') : empty('CPU details unavailable.'),
-      summary: cd.curFreqMhz != null
+      title: t('cpuDetails'),
+      html: parts.length ? `<dl class="monitor-stat-list">${parts.join('')}</dl>` : empty(t('cpuDetailsUnavailable')),
+      summary: isDefined(cd.curFreqMhz)
         ? `${(cd.curFreqMhz / 1000).toFixed(1)}GHz ${cd.governor ?? ''}`.trim()
         : 'cpu n/a'
     };
@@ -149,77 +166,90 @@ const CARDS = {
 
   memDetails(stats) {
     const md = stats.memDetails;
-    if (!md) return { title: 'Memory Breakdown', html: empty('Memory stats unavailable.'), summary: 'mem n/a' };
+    if (!md) return { title: t('memoryBreakdown'), html: empty(t('memoryUnavailable')), summary: t('memNa') };
 
     const usedPct = md.total > 0 ? (md.used / md.total) * 100 : 0;
-    let html = bar(usedPct)
-      + row('Used / Total', `${formatBytes(md.used)} / ${formatBytes(md.total)}`)
-      + row('Available', formatBytes(md.available))
-      + row('Cached / Buffers', `${formatBytes(md.cached)} / ${formatBytes(md.buffers)}`);
+    let html = bar(usedPct, { label: t('memoryBreakdown') })
+      + `<dl class="monitor-stat-list">${
+        row(t('usedTotal'), `${formatBytes(md.used)} / ${formatBytes(md.total)}`)
+        + row(t('available'), formatBytes(md.available))
+        + row(t('cachedBuffers'), `${formatBytes(md.cached)} / ${formatBytes(md.buffers)}`)
+      }`;
 
     if (md.swapTotal > 0) {
-      html += bar((md.swapUsed / md.swapTotal) * 100)
-        + row('Swap Used / Total', `${formatBytes(md.swapUsed)} / ${formatBytes(md.swapTotal)}`);
+      html += `</dl>${bar((md.swapUsed / md.swapTotal) * 100, { label: t('swap') })}<dl class="monitor-stat-list">`
+        + row(t('swapUsedTotal'), `${formatBytes(md.swapUsed)} / ${formatBytes(md.swapTotal)}`);
     } else {
-      html += row('Swap', 'none');
+      html += row(t('swap'), t('none'));
     }
-    return { title: 'Memory Breakdown', html, summary: `ram ${usedPct.toFixed(0)}%` };
+    html += '</dl>';
+    return { title: t('memoryBreakdown'), html, summary: `ram ${formatPercent(usedPct, 0)}` };
   },
 
   allDisks(stats) {
-    const disks = stats.allDisks ?? [];
+    const disks = (Array.isArray(stats?.allDisks) ? stats.allDisks : [])
+      .filter(d => d && typeof d === 'object' && typeof d.target === 'string');
     if (disks.length === 0) {
-      return { title: 'All Filesystems', html: empty('No real filesystems found.'), summary: 'no disks' };
+      return { title: t('allFilesystems'), html: empty(t('noFilesystems')), summary: 'no disks' };
     }
     const html = disks.map(d => `
       <div class="monitor-disk">
         <span class="monitor-disk-name" title="${escapeHtml(d.target)}">${escapeHtml(truncate(d.target, 22))}</span>
-        ${bar(d.usedPercent)}
+        ${bar(d.usedPercent, { label: d.target })}
         <span class="monitor-disk-size">${formatBytes(d.usedBytes)} / ${formatBytes(d.sizeBytes)}</span>
       </div>`).join('');
-    return { title: 'All Filesystems', html, summary: `${disks.length} filesystems` };
+    return {
+      title: t('allFilesystems'),
+      html,
+      summary: t('filesystemsCount', { count: disks.length })
+    };
   },
 
   battery(stats) {
     const bat = stats.battery;
     if (!bat) {
-      return { title: 'Battery', html: empty('No battery detected (desktop system).'), summary: 'no battery' };
+      return { title: t('battery'), html: empty(t('noBattery')), summary: 'no battery' };
     }
-    let html = row('Status', `<span class="pill">${escapeHtml(bat.status)}</span>`);
-    if (bat.capacity != null) html = bar(bat.capacity) + html + row('Charge', `${bat.capacity}%`);
-    if (bat.timeRemainingMin != null) {
+    let html = `<dl class="monitor-stat-list">${row(t('status'), `<span class="pill">${escapeHtml(bat.status)}</span>`)}`;
+    if (isDefined(bat.capacity)) {
+      html = bar(bat.capacity, { label: t('battery') }) + html + row(t('charge'), formatPercent(bat.capacity, 0));
+    }
+    if (isDefined(bat.timeRemainingMin)) {
       const hours = Math.floor(bat.timeRemainingMin / 60);
       const mins = bat.timeRemainingMin % 60;
-      html += row(bat.status === 'Charging' ? 'Time to full' : 'Time left', `${hours}h ${mins}m`);
+      html += row(bat.status === 'Charging' ? t('timeToFull') : t('timeLeft'), `${hours}h ${mins}m`);
     }
-    if (bat.powerNowW != null) html += row('Power draw', `${bat.powerNowW.toFixed(2)} W`);
+    if (isDefined(bat.powerNowW)) html += row(t('powerDraw'), `${Number(bat.powerNowW).toFixed(2)} W`);
+    html += '</dl>';
     return {
-      title: 'Battery',
+      title: t('battery'),
       html,
-      summary: bat.capacity != null ? `batt ${bat.capacity}% ${bat.status}` : `batt ${bat.status}`
+      summary: isDefined(bat.capacity) ? `batt ${bat.capacity}% ${bat.status}` : `batt ${bat.status}`
     };
   },
 
   topProcesses(stats, { processView }) {
     const procs = stats.topProcesses ?? [];
     return {
-      title: 'Top Processes',
+      title: t('topProcesses'),
       html: `<div class="monitor-process-modes">${renderProcessModes(processView)}</div>`
         + `<div class="monitor-process-list">${renderProcessPanel(procs, processView)}</div>`,
-      summary: procs.length ? `${procs.length} tracked` : 'no procs'
+      summary: procs.length ? t('trackedProcs', { count: procs.length }) : t('noProcs')
     };
   },
 
   sysInfo(stats) {
     const si = stats.sysInfo ?? {};
     const parts = [];
-    if (si.distro) parts.push(row('OS', escapeHtml(si.distro)));
-    if (si.kernel) parts.push(row('Kernel', escapeHtml(si.kernel)));
-    if (si.arch) parts.push(row('Architecture', escapeHtml(si.arch)));
-    if (si.hostname) parts.push(row('Host', escapeHtml(si.hostname)));
+    if (si.distro) parts.push(row(t('os'), escapeHtml(si.distro)));
+    if (si.kernel) parts.push(row(t('kernel'), escapeHtml(si.kernel)));
+    if (si.arch) parts.push(row(t('architecture'), escapeHtml(si.arch)));
+    if (si.hostname) parts.push(row(t('host'), escapeHtml(si.hostname)));
     return {
-      title: 'System Information',
-      html: parts.length ? parts.join('') : empty('System info unavailable.'),
+      title: t('systemInformation'),
+      html: parts.length
+        ? `<dl class="monitor-stat-list">${parts.join('')}</dl>`
+        : empty(t('sysInfoUnavailable')),
       summary: si.hostname ?? 'system'
     };
   }
@@ -235,6 +265,12 @@ export class MonitorView {
     this.pointerActive = false;
     this.pendingRender = false;
     this.renderFingerprint = '';
+    this.refreshPromise = null;
+    this.refreshQueued = false;
+    this.bindAbort = null;
+    this.themeObserver = null;
+    // Coalesce rapid poll-driven re-renders (pointer-up + refresh race).
+    this.throttledRender = throttle(() => this.render(), 80);
   }
 
   layoutFingerprint() {
@@ -256,7 +292,7 @@ export class MonitorView {
   }
 
   save() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.settings));
+    storageSetJson(STORAGE_KEY, this.settings);
   }
 
   get root() {
@@ -278,8 +314,26 @@ export class MonitorView {
     // appearance manager owns and changes without telling anyone. Watching the
     // attribute keeps the "using theme accent" note honest no matter who
     // switched the theme, without the two modules having to know about each other.
-    new MutationObserver(() => this.applyAttributes())
-      .observe(document.body, { attributes: true, attributeFilter: ['data-theme'] });
+    this.themeObserver = new MutationObserver(() => this.applyAttributes());
+    this.themeObserver.observe(document.body, { attributes: true, attributeFilter: ['data-theme'] });
+  }
+
+  destroy() {
+    this.bindAbort?.abort();
+    this.bindAbort = null;
+    this.themeObserver?.disconnect();
+    this.themeObserver = null;
+    this.throttledRender?.cancel?.();
+    this.refreshPromise = null;
+    this.refreshQueued = false;
+  }
+
+  localize() {
+    this.renderControls();
+    this.bind();
+    this.applyAttributes();
+    this.renderFingerprint = '';
+    this.render();
   }
 
   renderControls() {
@@ -296,26 +350,26 @@ export class MonitorView {
     if (controls) {
       controls.innerHTML = `
         <div class="monitor-control">
-          <label for="monitor-style">Style</label>
+          <label for="monitor-style">${t('style')}</label>
           <select id="monitor-style" class="monitor-select">${styleOptions}</select>
           <small class="monitor-accent-note" id="monitor-accent-note"></small>
         </div>
         <div class="monitor-control">
-          <label for="monitor-layout">Layout</label>
+          <label for="monitor-layout">${t('layout')}</label>
           <select id="monitor-layout" class="monitor-select">${layoutOptions}</select>
         </div>
         <div class="monitor-control">
-          <label>Key legend</label>
+          <span>${t('keyLegend')}</span>
           <div class="seg">
-            <button type="button" class="seg-btn" data-legend-option="top">Top</button>
-            <button type="button" class="seg-btn" data-legend-option="side">Side</button>
+            <button type="button" class="seg-btn" data-legend-option="top" aria-pressed="false">${t('top')}</button>
+            <button type="button" class="seg-btn" data-legend-option="side" aria-pressed="false">${t('side')}</button>
           </div>
         </div>
         <div class="monitor-control">
-          <label>Text</label>
+          <span>${t('text')}</span>
           <div class="seg">
-            <button type="button" class="seg-btn" data-monitor-toggle="bold" title="Bold headings">Bold</button>
-            <button type="button" class="seg-btn" data-monitor-toggle="underline" title="Underline headings">Underline</button>
+            <button type="button" class="seg-btn" data-monitor-toggle="bold" title="Bold headings" aria-pressed="false">${t('bold')}</button>
+            <button type="button" class="seg-btn" data-monitor-toggle="underline" title="Underline headings" aria-pressed="false">${t('underline')}</button>
           </div>
         </div>
       `;
@@ -329,14 +383,27 @@ export class MonitorView {
     const root = this.root;
     if (!root) return;
 
+    this.bindAbort?.abort();
+    this.bindAbort = new AbortController();
+    const { signal } = this.bindAbort;
+
     root.querySelectorAll('[data-monitor-field]').forEach(box => {
-      const id = box.dataset.monitorField;
-      box.checked = !!this.settings.fields[id];
-      box.addEventListener('change', () => {
-        this.settings.fields[id] = box.checked;
-        this.save();
-        this.refresh();
-      });
+      try {
+        const id = box.dataset.monitorField;
+        if (!id) return;
+        box.checked = !!this.settings.fields[id];
+        box.addEventListener('change', () => {
+          try {
+            this.settings.fields[id] = box.checked;
+            this.save();
+            this.refresh()?.catch?.(error => console.warn('Monitor refresh after field toggle failed:', error));
+          } catch (error) {
+            console.warn('Monitor field toggle failed:', error);
+          }
+        }, { signal });
+      } catch (error) {
+        console.warn('Monitor field bind failed:', error);
+      }
     });
 
     const style = document.getElementById('monitor-style');
@@ -347,7 +414,7 @@ export class MonitorView {
         this.save();
         this.applyAttributes();
         this.render();
-      });
+      }, { signal });
     }
 
     const layout = document.getElementById('monitor-layout');
@@ -359,29 +426,40 @@ export class MonitorView {
         this.save();
         this.applyAttributes();
         this.render();
-      });
+      }, { signal });
     }
 
     root.querySelectorAll('[data-legend-option]').forEach(btn => {
       btn.addEventListener('click', () => {
-        this.settings.legend = btn.dataset.legendOption;
-        this.save();
-        this.applyAttributes();
-      });
+        try {
+          this.settings.legend = btn.dataset.legendOption;
+          this.save();
+          this.applyAttributes();
+        } catch (error) {
+          console.warn('Legend option update failed:', error);
+        }
+      }, { signal });
     });
 
     root.querySelectorAll('[data-monitor-toggle]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const key = btn.dataset.monitorToggle;
-        this.settings[key] = !this.settings[key];
-        this.save();
-        this.applyAttributes();
-      });
+        try {
+          const key = btn.dataset.monitorToggle;
+          if (!key) return;
+          this.settings[key] = !this.settings[key];
+          this.save();
+          this.applyAttributes();
+        } catch (error) {
+          console.warn('Monitor text toggle failed:', error);
+        }
+      }, { signal });
     });
 
     // Delegated on the whole monitor tab. Polling re-renders the panel on a timer;
     // deferring render while the pointer is down keeps clicks from being cancelled
     // when the DOM is replaced between mousedown and mouseup.
+    if (this.interactionBound) return;
+    this.interactionBound = true;
     const monitorRoot = this.root;
     const content = document.getElementById('monitor-content');
 
@@ -393,7 +471,7 @@ export class MonitorView {
           this.pointerActive = false;
           if (this.pendingRender) {
             this.pendingRender = false;
-            this.render();
+            this.throttledRender();
           }
         });
       });
@@ -416,31 +494,96 @@ export class MonitorView {
       this.render();
     };
 
-    const handleMonitorPointerDown = (event) => {
-      if (event.button !== 0) return;
+    const handleMonitorClick = (event) => {
       const viewBtn = event.target.closest('[data-process-view]');
       if (viewBtn) {
-        event.preventDefault();
         applyProcessView(viewBtn.dataset.processView);
         return;
       }
       const navBtn = event.target.closest('[data-panel-index]');
       if (navBtn) {
-        event.preventDefault();
         this.settings.focusIndex = Number(navBtn.dataset.panelIndex);
         this.save();
         this.renderFingerprint = '';
         this.render();
+        return;
       }
-    };
-
-    const handleMonitorClick = (event) => {
       const killBtn = event.target.closest('[data-action="kill"]');
       if (killBtn) this.onKill?.(killBtn.dataset.pid);
     };
 
-    monitorRoot?.addEventListener('pointerdown', handleMonitorPointerDown);
     content?.addEventListener('click', handleMonitorClick);
+
+    // Keyboard navigation for single-panel layouts and process view modes.
+    content?.addEventListener('keydown', (event) => {
+      try {
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          const cards = this.buildCards();
+          if (cards.length <= 1) return;
+          if (!SINGLE_PANEL_LAYOUTS.has(this.settings.layout)) return;
+          event.preventDefault();
+          const delta = event.key === 'ArrowRight' ? 1 : -1;
+          const next = (this.settings.focusIndex + delta + cards.length) % cards.length;
+          this.settings.focusIndex = next;
+          this.save();
+          this.renderFingerprint = '';
+          this.render();
+          content.querySelector('[data-panel-index].active, [data-panel-index][aria-pressed="true"]')?.focus();
+          return;
+        }
+        if (event.key === 'Home' || event.key === 'End') {
+          const cards = this.buildCards();
+          if (cards.length === 0 || !SINGLE_PANEL_LAYOUTS.has(this.settings.layout)) return;
+          event.preventDefault();
+          this.settings.focusIndex = event.key === 'Home' ? 0 : cards.length - 1;
+          this.save();
+          this.renderFingerprint = '';
+          this.render();
+          return;
+        }
+        // Digit keys 1–9 jump to panel N in single-panel layouts.
+        if (/^[1-9]$/.test(event.key) && SINGLE_PANEL_LAYOUTS.has(this.settings.layout)) {
+          const cards = this.buildCards();
+          const index = Number(event.key) - 1;
+          if (index < cards.length) {
+            event.preventDefault();
+            this.settings.focusIndex = index;
+            this.save();
+            this.renderFingerprint = '';
+            this.render();
+          }
+          return;
+        }
+        // j/k vim-style panel navigation
+        if ((event.key === 'j' || event.key === 'k') && SINGLE_PANEL_LAYOUTS.has(this.settings.layout)) {
+          const cards = this.buildCards();
+          if (cards.length <= 1) return;
+          event.preventDefault();
+          const delta = event.key === 'j' ? 1 : -1;
+          this.settings.focusIndex = (this.settings.focusIndex + delta + cards.length) % cards.length;
+          this.save();
+          this.renderFingerprint = '';
+          this.render();
+          return;
+        }
+        if (event.key === 'r' || event.key === 'R') {
+          if (event.target.closest('input, textarea, select')) return;
+          event.preventDefault();
+          this.refresh()?.catch?.(error => console.warn('Monitor refresh shortcut failed:', error));
+        }
+      } catch (error) {
+        console.warn('Monitor keyboard navigation failed:', error);
+      }
+    });
+
+    // Document-level shortcut help region for AT users.
+    if (!document.getElementById('monitor-shortcut-hint') && this.root) {
+      const hint = document.createElement('p');
+      hint.id = 'monitor-shortcut-hint';
+      hint.className = 'sr-only';
+      hint.textContent = t('monitorShortcuts');
+      this.root.prepend(hint);
+    }
   }
 
   // The attributes are the whole styling contract: CSS keys every style, layout,
@@ -456,10 +599,14 @@ export class MonitorView {
     root.setAttribute('data-monitor-underline', String(this.settings.underline));
 
     root.querySelectorAll('[data-legend-option]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.legendOption === this.settings.legend);
+      const active = btn.dataset.legendOption === this.settings.legend;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
     });
     root.querySelectorAll('[data-monitor-toggle]').forEach(btn => {
-      btn.classList.toggle('active', !!this.settings[btn.dataset.monitorToggle]);
+      const active = !!this.settings[btn.dataset.monitorToggle];
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
     });
 
     // Tell the user when a style's signature color has stood down, otherwise
@@ -468,26 +615,52 @@ export class MonitorView {
     if (note) {
       const themeKey = document.body.getAttribute('data-theme');
       const overridden = isAccentOverridden(getStyle(this.settings.style), themeKey);
-      note.textContent = overridden ? 'Using theme accent on this theme' : '';
+      note.textContent = overridden ? t('usingThemeAccent') : '';
     }
   }
 
   // --- Rendering --------------------------------------------------------------
 
   async refresh() {
+    if (this.refreshPromise) {
+      this.refreshQueued = true;
+      return this.refreshPromise;
+    }
+    this.refreshPromise = this.performRefresh();
+    let refreshError = null;
+    try {
+      await this.refreshPromise;
+    } catch (error) {
+      console.warn('Monitor refresh failed:', error);
+      refreshError = error;
+    } finally {
+      this.refreshPromise = null;
+    }
+    const shouldRefreshAgain = this.refreshQueued;
+    this.refreshQueued = false;
+    if (shouldRefreshAgain) await this.refresh();
+    if (refreshError) throw refreshError;
+  }
+
+  async performRefresh() {
     const container = document.getElementById('monitor-content');
     if (!container) return;
 
     if (!this.anyFieldEnabled()) {
       this.stats = null;
-      container.innerHTML = '<div class="loading">Enable parameters to see live data…</div>';
+      container.innerHTML = loadingState(t('enableParameters'));
       return;
+    }
+
+    if (!this.stats) {
+      container.innerHTML = loadingState(t('loadingMonitor'), { skeleton: true });
     }
 
     try {
       this.stats = await this.getStats();
     } catch (e) {
-      container.innerHTML = '<div class="loading">Failed to load extended stats.</div>';
+      console.warn('Extended stats fetch failed:', e);
+      container.innerHTML = loadingState(t('extendedStatsFailed'), { error: true });
       return;
     }
     if (this.pointerActive) {
@@ -499,13 +672,22 @@ export class MonitorView {
 
   buildCards() {
     if (!this.stats) return [];
-    return MONITOR_FIELDS
-      .filter(field => this.settings.fields[field.id])
-      .map(field => ({
-        id: field.id,
-        short: field.short,
-        ...CARDS[field.id](this.stats, { processView: this.settings.processView })
-      }));
+    const cards = [];
+    for (const field of MONITOR_FIELDS) {
+      if (!this.settings.fields[field.id]) continue;
+      const builder = CARDS[field.id];
+      if (typeof builder !== 'function') continue;
+      try {
+        cards.push({
+          id: field.id,
+          short: field.short,
+          ...builder(this.stats, { processView: this.settings.processView })
+        });
+      } catch (error) {
+        console.warn(`Monitor card "${field.id}" failed:`, error);
+      }
+    }
+    return cards;
   }
 
   updateTopProcessesCard(article) {
@@ -538,7 +720,7 @@ export class MonitorView {
       const metrics = cards.filter(card => card.id !== 'topProcesses');
       strip.innerHTML = metrics.length
         ? this.chips(metrics)
-        : '<span class="custom-empty">No metric panels enabled.</span>';
+        : emptyState(t('noMetricPanels'));
       const procCard = cards.find(card => card.id === 'topProcesses');
       if (procCard) {
         const article = container.querySelector('[data-field="topProcesses"]');
@@ -586,14 +768,14 @@ export class MonitorView {
     const container = document.getElementById('monitor-content');
     if (!container) return;
     if (!this.anyFieldEnabled()) {
-      container.innerHTML = '<div class="loading">Enable parameters to see live data…</div>';
+      container.innerHTML = loadingState(t('enableParameters'));
       this.renderFingerprint = '';
       return;
     }
 
     const cards = this.buildCards();
     if (cards.length === 0) {
-      container.innerHTML = '<div class="loading">Collecting system data…</div>';
+      container.innerHTML = loadingState(t('collectingData'), { skeleton: true });
       this.renderFingerprint = '';
       return;
     }
@@ -615,9 +797,10 @@ export class MonitorView {
   }
 
   cardHtml(card) {
+    const headingId = `monitor-card-${card.id}-title`;
     return `
-      <article class="monitor-card" data-field="${card.id}">
-        <h4>${escapeHtml(card.title)}</h4>
+      <article class="monitor-card" data-field="${card.id}" aria-labelledby="${headingId}">
+        <h4 id="${headingId}">${escapeHtml(card.title)}</h4>
         <div class="monitor-card-body">${card.html}</div>
       </article>`;
   }
@@ -632,10 +815,10 @@ export class MonitorView {
       const prev = (index - 1 + cards.length) % cards.length;
       const next = (index + 1) % cards.length;
       return `
-        <nav class="monitor-focus-nav">
-          <button type="button" class="seg-btn" data-panel-index="${prev}" aria-label="Previous panel">←</button>
-          <span>${escapeHtml(current.title)} · ${index + 1} of ${cards.length}</span>
-          <button type="button" class="seg-btn" data-panel-index="${next}" aria-label="Next panel">→</button>
+        <nav class="monitor-focus-nav" aria-label="${t('monitorPanels')}">
+          <button type="button" class="seg-btn" data-panel-index="${prev}" aria-label="${t('previousPanel')}">←</button>
+          <span>${escapeHtml(t('panelOf', { title: current.title, index: index + 1, total: cards.length }))}</span>
+          <button type="button" class="seg-btn" data-panel-index="${next}" aria-label="${t('nextPanel')}">→</button>
         </nav>
         ${this.cardHtml(current)}`;
     }
@@ -645,7 +828,7 @@ export class MonitorView {
               class="monitor-nav-item${i === index ? ' active' : ''}"
               data-panel-index="${i}"
               aria-pressed="${i === index}">${escapeHtml(card.title)}</button>`).join('');
-    return `<nav class="monitor-nav">${nav}</nav>${this.cardHtml(current)}`;
+    return `<nav class="monitor-nav" aria-label="${t('monitorPanels')}">${nav}</nav>${this.cardHtml(current)}`;
   }
 
   chips(cards) {
@@ -661,12 +844,12 @@ export class MonitorView {
 
     const top = `<div class="monitor-strip">${metrics.length
       ? this.chips(metrics)
-      : '<span class="custom-empty">No metric panels enabled.</span>'}</div>`;
+      : emptyState(t('noMetricPanels'))}</div>`;
 
     const bottom = processes
       ? this.cardHtml(processes)
-      : `<article class="monitor-card"><h4>Processes</h4>
-           ${empty('Enable “Top Processes” to dock the process list here.')}</article>`;
+      : `<article class="monitor-card"><h4>${escapeHtml(t('processDockTitle'))}</h4>
+           ${emptyState(t('enableTopProcesses'))}</article>`;
     return top + bottom;
   }
 

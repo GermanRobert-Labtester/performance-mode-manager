@@ -1,150 +1,88 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-echo "🔍 Performance Mode Manager - Verification Script"
-echo "================================================="
-echo ""
+set -uo pipefail
 
-# Colors
-GREEN='\033[0;32m'
-RED='\033[0;31m'
-YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$PROJECT_DIR"
 
-ERRORS=0
-WARNINGS=0
-
-# Check files
-echo "📁 Checking project files..."
-FILES=(
-  "src/main.js"
-  "src/preload.js"
-  "src/renderer.js"
-  "src/ipc-handler.js"
-  "src/index.html"
-  "src/styles.css"
-  "package.json"
-  "README.md"
-  "QUICKSTART.md"
-  "USAGE_GUIDE.md"
-  "ARCHITECTURE.md"
-  "PROJECT_SUMMARY.md"
-  "INSTALL.sh"
-  ".gitignore"
+errors=0
+required=(
+  package.json
+  branches/gui/main.js
+  branches/gui/preload.cjs
+  branches/gui/enhanced-index.html
+  branches/gui/gui-renderer.js
+  branches/gui/i18n.js
+  branches/gui/notifications.js
+  branches/gui/app-state.js
+  branches/gui/locales/en.json
+  branches/gui/locales/ar.json
+  branches/shared/monitoring/monitor-service.js
+  branches/shared/error-recovery.js
+  branches/shared/tuning/tuning-service.js
+  branches/tui/tui-app.js
 )
 
-for file in "${FILES[@]}"; do
-  if [ -f "$file" ]; then
-    echo -e "${GREEN}✓${NC} $file"
+echo "Performance Mode Manager verification"
+echo
+echo "Required files"
+for file in "${required[@]}"; do
+  if [[ -f "$file" ]]; then
+    echo "  OK  $file"
   else
-    echo -e "${RED}✗${NC} $file (missing)"
-    ERRORS=$((ERRORS+1))
+    echo "  MISSING  $file"
+    errors=$((errors + 1))
   fi
 done
 
-echo ""
-echo "📦 Checking system dependencies..."
-
-# Check Node.js
-if command -v node &> /dev/null; then
-  NODE_VERSION=$(node --version)
-  echo -e "${GREEN}✓${NC} Node.js $NODE_VERSION"
-else
-  echo -e "${YELLOW}⚠${NC} Node.js not installed (required for npm install)"
-  WARNINGS=$((WARNINGS+1))
-fi
-
-# Check npm
-if command -v npm &> /dev/null; then
-  NPM_VERSION=$(npm --version)
-  echo -e "${GREEN}✓${NC} npm $NPM_VERSION"
-else
-  echo -e "${YELLOW}⚠${NC} npm not installed (required for installation)"
-  WARNINGS=$((WARNINGS+1))
-fi
-
-# Check systemctl
-if command -v systemctl &> /dev/null; then
-  echo -e "${GREEN}✓${NC} systemctl (available)"
-else
-  echo -e "${RED}✗${NC} systemctl not found (required for service management)"
-  ERRORS=$((ERRORS+1))
-fi
-
-# Check ps
-if command -v ps &> /dev/null; then
-  echo -e "${GREEN}✓${NC} ps (available)"
-else
-  echo -e "${RED}✗${NC} ps not found (required for process listing)"
-  ERRORS=$((ERRORS+1))
-fi
-
-# Check pkexec
-if command -v pkexec &> /dev/null; then
-  echo -e "${GREEN}✓${NC} pkexec (available)"
-else
-  echo -e "${YELLOW}⚠${NC} pkexec not found (needed for privilege escalation)"
-  WARNINGS=$((WARNINGS+1))
-fi
-
-echo ""
-echo "📝 Checking code quality..."
-
-# Check for syntax errors in JavaScript
-echo "Checking JavaScript syntax..."
-for js_file in src/*.js; do
-  if node -c "$js_file" 2>/dev/null; then
-    echo -e "${GREEN}✓${NC} $js_file"
+echo
+echo "JavaScript syntax"
+while IFS= read -r -d '' file; do
+  if node --check "$file"; then
+    echo "  OK  $file"
   else
-    echo -e "${RED}✗${NC} $js_file (syntax error)"
-    ERRORS=$((ERRORS+1))
+    errors=$((errors + 1))
+  fi
+done < <(find branches tests -type f \( -name '*.js' -o -name '*.cjs' \) -print0)
+
+echo
+echo "Shell and desktop files"
+for file in VERIFY.sh INSTALL.sh bin/performance-mode-manager; do
+  if bash -n "$file"; then
+    echo "  OK  $file"
+  else
+    errors=$((errors + 1))
   fi
 done
-
-echo ""
-echo "📊 Code statistics..."
-echo "- Total JavaScript: $(find src -name '*.js' -type f | wc -l) files"
-echo "- Total HTML: $(find src -name '*.html' -type f | wc -l) files"
-echo "- Total CSS: $(find src -name '*.css' -type f | wc -l) files"
-echo "- JS Lines: $(find src -name '*.js' -type f -exec wc -l {} + | tail -1 | awk '{print $1}') lines"
-echo "- Documentation: $(find . -maxdepth 1 -name '*.md' -type f | wc -l) files"
-
-echo ""
-echo "🚀 Installation prerequisites..."
-
-if [ -d "node_modules" ]; then
-  echo -e "${GREEN}✓${NC} node_modules exists"
-  echo "  - Packages installed: $(ls node_modules | wc -l)"
-else
-  echo -e "${YELLOW}⚠${NC} node_modules not found"
-  echo "  - Run: npm install"
-  WARNINGS=$((WARNINGS+1))
+if command -v desktop-file-validate &> /dev/null; then
+  if desktop-file-validate performance-mode-manager.desktop; then
+    echo "  OK  performance-mode-manager.desktop"
+  else
+    errors=$((errors + 1))
+  fi
 fi
 
-echo ""
-echo "📋 Summary"
-echo "========="
-
-if [ $ERRORS -eq 0 ] && [ $WARNINGS -eq 0 ]; then
-  echo -e "${GREEN}✅ All checks passed!${NC}"
-  echo ""
-  echo "Next steps:"
-  echo "1. Install dependencies: npm install"
-  echo "2. Start the app: npm start"
-  echo ""
-  exit 0
-elif [ $ERRORS -eq 0 ]; then
-  echo -e "${YELLOW}⚠️  ${WARNINGS} warnings (non-critical)${NC}"
-  echo ""
-  echo "The app may still work, but consider installing:"
-  echo "- Node.js and npm (for development)"
-  echo "- pkexec (for service management)"
-  echo "- Additional system tools"
-  echo ""
-  exit 0
+echo
+echo "Lint"
+if npm run lint; then
+  echo "  OK  lint"
 else
-  echo -e "${RED}❌ ${ERRORS} critical errors found${NC}"
-  echo ""
-  echo "Cannot proceed. Please fix the errors above and try again."
-  echo ""
-  exit 1
+  errors=$((errors + 1))
 fi
+
+echo
+echo "Tests"
+if npm test; then
+  echo "  OK  tests"
+else
+  errors=$((errors + 1))
+fi
+
+echo
+if (( errors == 0 )); then
+  echo "All verification checks passed."
+  exit 0
+fi
+
+echo "$errors verification check(s) failed."
+exit 1

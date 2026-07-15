@@ -10,3 +10,4 @@ yarn.lock
 .vscode/
 .idea/
 *.code-workspace
+.vibe-local/

@@ -77,91 +77,92 @@ const PALETTES = {
     name: 'Dark', dark: true,
     primary: '#3b82f6', secondary: '#64748b', accent: '#f59e0b',
     success: '#22c55e', warning: '#eab308', error: '#ef4444', info: '#06b6d4',
-    text: '#e2e8f0', muted: '#64748b'
+    // muted targets ≥4.5:1 against a black terminal background (WCAG AA).
+    text: '#e2e8f0', muted: '#94a3b8'
   },
   light: {
     name: 'Light', dark: false,
     primary: '#2563eb', secondary: '#475569', accent: '#d97706',
     success: '#16a34a', warning: '#ca8a04', error: '#dc2626', info: '#0891b2',
-    text: '#1e293b', muted: '#64748b'
+    text: '#1e293b', muted: '#475569'
   },
   neon: {
     name: 'Neon', dark: true,
     primary: '#ff00ff', secondary: '#7b2fbe', accent: '#ffe600',
     success: '#00ffa3', warning: '#ffe600', error: '#ff2d55', info: '#00e5ff',
-    text: '#f0f0ff', muted: '#8b7fa8'
+    text: '#f0f0ff', muted: '#a899c4'
   },
   nord: {
     name: 'Nord', dark: true,
     primary: '#88c0d0', secondary: '#4c566a', accent: '#d08770',
     success: '#a3be8c', warning: '#ebcb8b', error: '#bf616a', info: '#81a1c1',
-    text: '#eceff4', muted: '#616e88'
+    text: '#eceff4', muted: '#7b88a1'
   },
   dracula: {
     name: 'Dracula', dark: true,
     primary: '#bd93f9', secondary: '#6272a4', accent: '#ffb86c',
     success: '#50fa7b', warning: '#f1fa8c', error: '#ff5555', info: '#8be9fd',
-    text: '#f8f8f2', muted: '#6272a4'
+    text: '#f8f8f2', muted: '#7d8fbf'
   },
   solarized: {
     name: 'Solarized', dark: true,
     primary: '#268bd2', secondary: '#586e75', accent: '#cb4b16',
     success: '#859900', warning: '#b58900', error: '#dc322f', info: '#2aa198',
-    text: '#93a1a1', muted: '#657b83'
+    text: '#93a1a1', muted: '#839496'
   },
   cyberpunk: {
     name: 'Cyberpunk', dark: true,
     primary: '#00f0ff', secondary: '#6b21a8', accent: '#fcee0a',
     success: '#00ff9f', warning: '#fcee0a', error: '#ff003c', info: '#00f0ff',
-    text: '#e0f7ff', muted: '#7a5c9e'
+    text: '#e0f7ff', muted: '#a07cc9'
   },
   'tokyo-night': {
     name: 'Tokyo Night', dark: true,
     primary: '#7aa2f7', secondary: '#565f89', accent: '#ff9e64',
     success: '#9ece6a', warning: '#e0af68', error: '#f7768e', info: '#7dcfff',
-    text: '#c0caf5', muted: '#565f89'
+    text: '#c0caf5', muted: '#7a83b0'
   },
   gruvbox: {
     name: 'Gruvbox', dark: true,
     primary: '#83a598', secondary: '#665c54', accent: '#fe8019',
     success: '#b8bb26', warning: '#fabd2f', error: '#fb4934', info: '#8ec07c',
-    text: '#ebdbb2', muted: '#928374'
+    text: '#ebdbb2', muted: '#a89984'
   },
   catppuccin: {
     name: 'Catppuccin', dark: true,
     primary: '#cba6f7', secondary: '#585b70', accent: '#fab387',
     success: '#a6e3a1', warning: '#f9e2af', error: '#f38ba8', info: '#89dceb',
-    text: '#cdd6f4', muted: '#6c7086'
+    text: '#cdd6f4', muted: '#8a8fa8'
   },
   monokai: {
     name: 'Monokai', dark: true,
     primary: '#66d9ef', secondary: '#75715e', accent: '#fd971f',
     success: '#a6e22e', warning: '#e6db74', error: '#f92672', info: '#66d9ef',
-    text: '#f8f8f2', muted: '#75715e'
+    text: '#f8f8f2', muted: '#95917a'
   },
   'one-dark': {
     name: 'One Dark', dark: true,
     primary: '#61afef', secondary: '#5c6370', accent: '#d19a66',
     success: '#98c379', warning: '#e5c07b', error: '#e06c75', info: '#56b6c2',
-    text: '#abb2bf', muted: '#5c6370'
+    text: '#abb2bf', muted: '#848b98'
   },
   'rose-pine': {
     name: 'Rosé Pine', dark: true,
     primary: '#c4a7e7', secondary: '#6e6a86', accent: '#ebbcba',
     success: '#9ccfd8', warning: '#f6c177', error: '#eb6f92', info: '#31748f',
-    text: '#e0def4', muted: '#6e6a86'
+    text: '#e0def4', muted: '#908ca8'
   },
   everforest: {
     name: 'Everforest', dark: true,
     primary: '#a7c080', secondary: '#5c6a72', accent: '#e69875',
     success: '#a7c080', warning: '#dbbc7f', error: '#e67e80', info: '#7fbbb3',
-    text: '#d3c6aa', muted: '#859289'
+    text: '#d3c6aa', muted: '#9da9a0'
   },
   'ayu-mirage': {
     name: 'Ayu Mirage', dark: true,
     primary: '#73d0ff', secondary: '#5c6773', accent: '#ffcc66',
     success: '#bae67e', warning: '#ffcc66', error: '#f28779', info: '#95e6cb',
-    text: '#cbccc6', muted: '#5c6773'
+    text: '#cbccc6', muted: '#848d99'
   },
   paper: {
     name: 'Paper', dark: false,
@@ -179,13 +180,20 @@ const PALETTES = {
     name: 'Kanagawa', dark: true,
     primary: '#7e9cd8', secondary: '#54546d', accent: '#ffa066',
     success: '#98bb6c', warning: '#e6c384', error: '#e46876', info: '#7fb4ca',
-    text: '#dcd7ba', muted: '#727169'
+    text: '#dcd7ba', muted: '#949188'
   },
   'high-contrast': {
     name: 'High Contrast', dark: true,
     primary: '#40b0ff', secondary: '#e0e0e0', accent: '#ffd700',
     success: '#00e000', warning: '#ffd700', error: '#ff4040', info: '#40b0ff',
     text: '#ffffff', muted: '#e0e0e0'
+  },
+  // Okabe–Ito inspired palette: distinct under protanopia/deuteranopia/tritanopia.
+  'color-blind-safe': {
+    name: 'Color Blind Safe', dark: true,
+    primary: '#56b4e9', secondary: '#999999', accent: '#e69f00',
+    success: '#009e73', warning: '#f0e442', error: '#d55e00', info: '#0072b2',
+    text: '#f5f5f5', muted: '#b0b0b0'
   },
   // Terminal-only themes. These have no GUI counterpart — they exist because a
   // terminal can do things a browser window can't: inherit the user's own
@@ -194,19 +202,19 @@ const PALETTES = {
     name: 'Matrix', dark: true,
     primary: '#00ff41', secondary: '#008f11', accent: '#00ff41',
     success: '#00ff41', warning: '#9fef00', error: '#ff0000', info: '#00d936',
-    text: '#00ff41', muted: '#008f11'
+    text: '#00ff41', muted: '#33c94a'
   },
   amber: {
     name: 'Amber CRT', dark: true,
     primary: '#ffb000', secondary: '#a06800', accent: '#ffcc00',
     success: '#ffb000', warning: '#ffcc00', error: '#ff5f00', info: '#ffd700',
-    text: '#ffb000', muted: '#a06800'
+    text: '#ffb000', muted: '#c08000'
   },
   mono: {
     name: 'Monochrome', dark: true,
     primary: '#ffffff', secondary: '#808080', accent: '#d0d0d0',
     success: '#ffffff', warning: '#c0c0c0', error: '#ffffff', info: '#e0e0e0',
-    text: '#ffffff', muted: '#808080'
+    text: '#ffffff', muted: '#a0a0a0'
   },
   'no-color': {
     name: 'No Color (accessible)', dark: true,

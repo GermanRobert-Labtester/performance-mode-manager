@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -23,6 +23,35 @@
   <link rel="stylesheet" href="gui-themes.css">
   <link rel="stylesheet" href="gui-monitor.css">
   <style>
+    .skip-link {
+      position: fixed;
+      inset-inline-start: var(--space-md, 16px);
+      top: -4rem;
+      z-index: 3000;
+      padding: 8px 12px;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      border: 2px solid var(--primary);
+      border-radius: 4px;
+    }
+    .skip-link:focus { top: var(--space-md, 16px); }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    :focus-visible {
+      outline: 3px solid var(--primary-light, var(--primary));
+      outline-offset: 3px;
+    }
+    [dir="rtl"] .notification-region { left: 20px; right: auto; }
+    [dir="rtl"] .confirm-dialog ul, [dir="rtl"] .service-detail-section ul { padding-left: 0; padding-right: 20px; }
     /* Font imports and base typography */
     :root {
       --font-main: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -77,7 +106,7 @@
 
     .mode-btn:hover {
       border-color: var(--primary);
-      background: var(--primary);
+      background: var(--bg-secondary);
     }
 
     .mode-btn .icon {
@@ -208,8 +237,9 @@
     }
 
     .service-tooltip.bottom {
-      bottom: 100%;
-      transform: translateY(10px);
+      top: 100%;
+      bottom: auto;
+      transform: translateY(-10px);
     }
 
     .service-tooltip.bottom.visible {
@@ -217,8 +247,9 @@
     }
 
     .service-tooltip.top {
-      top: 100%;
-      transform: translateY(-10px);
+      bottom: 100%;
+      top: auto;
+      transform: translateY(10px);
     }
 
     .service-tooltip.top.visible {
@@ -390,6 +421,11 @@
       color: var(--danger);
     }
 
+    .impact-unknown {
+      background: color-mix(in srgb, var(--muted) 15%, transparent);
+      color: var(--text-secondary);
+    }
+
     /* Enhanced Action Buttons */
     .action-btn {
       padding: var(--space-xs) var(--space-sm);
@@ -456,15 +492,17 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 16px;
-      height: 16px;
+      width: 24px;
+      height: 24px;
       border-radius: 50%;
       background: var(--bg-tertiary);
       color: var(--text-secondary);
-      font-size: 0.75em;
-      cursor: help;
+      font-size: 0.85em;
+      cursor: pointer;
       transition: all var(--duration-fast) ease;
       margin-left: var(--space-xs);
+      border: none;
+      padding: 0;
     }
 
     .info-icon:hover {
@@ -583,10 +621,10 @@
     .apply-custom-btn {
       width: 100%;
       padding: 12px;
-      background: linear-gradient(135deg, var(--primary), var(--primary-light));
-      border: none;
+      background: var(--bg-tertiary);
+      border: 2px solid var(--primary);
       border-radius: 8px;
-      color: white;
+      color: var(--text-primary);
       font-weight: bold;
       cursor: pointer;
       transition: all 0.3s;
@@ -621,34 +659,32 @@
     }
 
     .theme-btn.active {
-      background: var(--primary);
+      background: var(--bg-tertiary);
       border-color: var(--primary);
+      box-shadow: inset 0 -3px 0 var(--primary);
     }
 
     .notification {
-      position: fixed;
-      top: 20px;
-      right: 20px;
-      padding: 16px 24px;
+      position: relative;
+      padding: 16px 40px 16px 16px;
       background: var(--bg-secondary);
       border: 2px solid var(--border);
       border-radius: 8px;
       color: var(--text-primary);
       box-shadow: 0 4px 12px var(--shadow);
       animation: slideIn 0.3s ease-out;
-      z-index: 1000;
     }
 
     .notification-success {
       border-color: var(--success);
       background: var(--success-tint);
-      color: var(--success);
+      color: var(--text-primary);
     }
 
     .notification-error {
       border-color: var(--danger);
       background: var(--danger-tint);
-      color: var(--danger);
+      color: var(--text-primary);
     }
 
     .notification-info {
@@ -656,6 +692,157 @@
       background: var(--bg-secondary);
       color: var(--text-primary);
     }
+
+    .notification-dismiss {
+      background: none;
+      border: none;
+      cursor: pointer;
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      font-size: 1.2em;
+      color: inherit;
+      padding: 0;
+      margin: 0;
+      width: 24px;
+      height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .notification-dismiss:hover {
+      opacity: 0.7;
+    }
+
+    /* Button Loading States */
+    .profile-btn.loading,
+    .action-btn.loading {
+      position: relative;
+      opacity: 0.8;
+      cursor: wait;
+    }
+
+    .profile-btn.loading::after,
+    .action-btn.loading::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 16px;
+      height: 16px;
+      margin: -8px 0 0 -8px;
+      border: 2px solid rgba(255, 255, 255, 0.7);
+      border-top-color: rgba(255, 255, 255, 1);
+      border-radius: 50%;
+      animation: btnSpin 0.6s linear infinite;
+    }
+
+    @keyframes btnSpin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* ARIA busy state for screen readers */
+    [aria-busy="true"] {
+      cursor: progress !important;
+    }
+
+    .notification-region {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      z-index: 2100;
+      display: grid;
+      gap: 10px;
+      width: min(420px, calc(100vw - 32px));
+    }
+
+    /* Mobile Responsive Improvements */
+    @media (max-width: 768px) {
+      /* Adjust sidebar for mobile */
+      .sidebar {
+        width: var(--sidebar-width) !important;
+        min-width: var(--sidebar-width) !important;
+      }
+
+      /* Make notifications full width on mobile */
+      .notification {
+        width: calc(100vw - 40px);
+        max-width: none;
+      }
+
+      /* Improve touch targets */
+      .profile-btn,
+      .tab-btn,
+      .action-btn,
+      .info-icon {
+        min-height: 44px;
+        min-width: 44px;
+      }
+
+      /* Adjust info icon size for touch */
+      .info-icon {
+        width: 32px;
+        height: 32px;
+        font-size: 1em;
+      }
+
+      /* Make search boxes more touch-friendly */
+      .search-box input {
+        padding: 12px 16px;
+        font-size: 16px;
+      }
+
+      /* Adjust density for mobile */
+      [data-density="compact"] {
+        --space-xs: 4px;
+        --space-sm: 6px;
+      }
+    }
+
+    /* Extra small devices */
+    @media (max-width: 480px) {
+      /* Stack profile buttons vertically */
+      .profile-buttons {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .profile-btn {
+        flex: 1 1 calc(50% - 8px);
+        min-width: 0;
+      }
+
+      /* Adjust header for small screens */
+      .header {
+        padding: 12px 16px;
+      }
+
+      /* Make stats more compact */
+      .stat-card {
+        padding: 12px;
+      }
+    }
+
+    /* Improve touch scrolling */
+    .services-list,
+    .processes-list,
+    .monitor-container {
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
+    }
+
+    .notification-icon { font-weight: 700; margin-inline-end: 10px; }
+    .notification-message { display: inline; margin: 0; }
+    .notification-action { margin-inline-start: 12px; }
+    .notification-center { width: min(680px, 100%); max-height: 85vh; overflow: auto; background: var(--bg-primary); color: var(--text-primary); border: 2px solid var(--primary); border-radius: 12px; padding: 24px; box-shadow: 0 12px 32px var(--shadow); }
+    .notification-center-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+    .notification-center-header h2 { margin: 0; }
+    .notification-preferences { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 16px 0; }
+    .notification-history { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+    .notification-history-item { display: flex; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; }
+    .notification-history-item p, .notification-history-item time { margin: 0; }
+    .notification-history-item time { color: var(--text-secondary); font-size: .85em; }
 
     @keyframes slideIn {
       from {
@@ -735,29 +922,49 @@
     }
 
     .confirm-btn-danger {
-      background: var(--danger);
+      background: var(--bg-tertiary);
       border-color: var(--danger);
-      color: #fff;
+      color: var(--text-primary);
     }
 
     .confirm-btn-danger:hover {
       filter: brightness(1.1);
     }
+
+    .action-btn:hover,
+    .action-btn.stop:hover,
+    .action-btn.start:hover {
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+    }
+
+    .status-badge.active,
+    .status-badge.inactive {
+      color: var(--text-primary);
+      border: 1px solid currentColor;
+    }
   </style>
 </head>
 <body data-theme="dark" data-density="cozy" data-effects="auto">
+  <a class="skip-link" href="#main-content" data-i18n="skipToContent">Skip to main content</a>
   <div class="container">
     <header class="header">
-      <h1>⚡ Performance Mode Manager v2.0</h1>
-      <p>Advanced system optimization with multiple themes</p>
+      <h1>⚡ <span data-i18n="appName">Performance Mode Manager v2.0</span></h1>
+      <p data-i18n="appTagline">Advanced system optimization with multiple themes</p>
+      <button type="button" class="seg-btn" id="notification-center-toggle" aria-haspopup="dialog" aria-expanded="false" aria-label="Notification center">🔔</button>
     </header>
 
     <div class="main-content">
       <aside class="sidebar">
         <!-- Theme Selector -->
         <div class="themes">
-          <h3>🎨 Themes</h3>
-          <div class="theme-selector">
+          <h3>🎨 <span data-i18n="themes">Themes</span></h3>
+          <label for="language-select" data-i18n="language">Language</label>
+          <select id="language-select" class="monitor-select" aria-label="Language">
+            <option value="en">English</option>
+            <option value="ar">العربية</option>
+          </select>
+          <div class="theme-selector" role="group" aria-label="Theme selection">
             <button class="theme-btn active" data-theme-option="dark">Dark</button>
             <button class="theme-btn" data-theme-option="light">Light</button>
             <button class="theme-btn" data-theme-option="neon">Neon</button>
@@ -780,163 +987,166 @@
             <button class="theme-btn" data-theme-option="amber-crt">Amber CRT</button>
             <button class="theme-btn" data-theme-option="monochrome">Monochrome</button>
             <button class="theme-btn" data-theme-option="high-contrast">High Contrast</button>
+            <button class="theme-btn" data-theme-option="color-blind-safe" data-i18n="colorBlindTheme">Color Blind Safe</button>
             <button class="theme-btn" data-theme-option="no-color">No Color</button>
           </div>
         </div>
 
         <!-- Appearance: density / effects / font / zoom -->
         <div class="appearance">
-          <h3>🖥️ Appearance</h3>
+          <h3>🖥️ <span data-i18n="appearance">Appearance</span></h3>
           <div class="appearance-row">
-            <label>Density</label>
-            <div class="seg">
-              <button class="seg-btn" data-density-option="compact" title="Tight one-line rows, narrow sidebar">Compact</button>
-              <button class="seg-btn" data-density-option="cozy" title="Balanced spacing (default)">Cozy</button>
-              <button class="seg-btn" data-density-option="spacious" title="Generous spacing, large touch targets">Spacious</button>
+            <span data-i18n="density">Density</span>
+            <div class="seg" role="group" aria-label="Density">
+              <button type="button" class="seg-btn" data-density-option="compact" title="Tight one-line rows, narrow sidebar" data-i18n="compact">Compact</button>
+              <button type="button" class="seg-btn" data-density-option="cozy" title="Balanced spacing (default)" data-i18n="cozy">Cozy</button>
+              <button type="button" class="seg-btn" data-density-option="spacious" title="Generous spacing, large touch targets" data-i18n="spacious">Spacious</button>
             </div>
           </div>
           <div class="appearance-row">
-            <label>Effects</label>
-            <div class="seg">
-              <button class="seg-btn" data-effects-option="auto" title="Follow the system's reduced-motion preference">Auto</button>
-              <button class="seg-btn" data-effects-option="full" title="Animations, shadows, hover motion — even if the OS prefers reduced motion">Full</button>
-              <button class="seg-btn" data-effects-option="reduced" title="No animations or shadows — lightest on the GPU">Reduced</button>
+            <span data-i18n="effects">Effects</span>
+            <div class="seg" role="group" aria-label="Effects">
+              <button type="button" class="seg-btn" data-effects-option="auto" title="Follow the system's reduced-motion preference" data-i18n="auto">Auto</button>
+              <button type="button" class="seg-btn" data-effects-option="full" title="Animations, shadows, hover motion — even if the OS prefers reduced motion" data-i18n="full">Full</button>
+              <button type="button" class="seg-btn" data-effects-option="reduced" title="No animations or shadows — lightest on the GPU" data-i18n="reduced">Reduced</button>
             </div>
           </div>
           <div class="appearance-row">
-            <label>Font size</label>
-            <div class="seg">
-              <button class="seg-btn" data-font-action="dec" title="Smaller letters">A−</button>
+            <span data-i18n="fontSize">Font size</span>
+            <div class="seg" role="group" aria-label="Font size">
+              <button type="button" class="seg-btn" data-font-action="dec" title="Smaller letters" aria-label="Decrease font size">A−</button>
               <span class="seg-value" id="font-scale-label">100%</span>
-              <button class="seg-btn" data-font-action="inc" title="Larger letters">A+</button>
-              <button class="seg-btn" data-font-action="reset" title="Reset font size">↺</button>
+              <button type="button" class="seg-btn" data-font-action="inc" title="Larger letters" aria-label="Increase font size">A+</button>
+              <button type="button" class="seg-btn" data-font-action="reset" title="Reset font size" aria-label="Reset font size">↺</button>
             </div>
           </div>
           <div class="appearance-row">
-            <label>Zoom <span class="hint">(Ctrl +/−/0)</span></label>
-            <div class="seg">
-              <button class="seg-btn" data-zoom-action="dec" title="Zoom out">−</button>
+            <span><span data-i18n="zoom">Zoom</span> <span class="hint">(Ctrl +/−/0)</span></span>
+            <div class="seg" role="group" aria-label="Zoom">
+              <button type="button" class="seg-btn" data-zoom-action="dec" title="Zoom out" aria-label="Zoom out">−</button>
               <span class="seg-value" id="zoom-label">100%</span>
-              <button class="seg-btn" data-zoom-action="inc" title="Zoom in">+</button>
-              <button class="seg-btn" data-zoom-action="reset" title="Reset zoom">↺</button>
+              <button type="button" class="seg-btn" data-zoom-action="inc" title="Zoom in" aria-label="Zoom in">+</button>
+              <button type="button" class="seg-btn" data-zoom-action="reset" title="Reset zoom" aria-label="Reset zoom">↺</button>
             </div>
           </div>
         </div>
 
         <!-- Profiles -->
         <div class="profiles">
-          <h3>⚡ Profiles</h3>
-          <button class="profile-btn" data-profile="balanced">
+          <h3>⚡ <span data-i18n="profiles">Profiles</span></h3>
+          <button type="button" class="profile-btn" data-profile="balanced">
             <span class="icon">⚖️</span>
-            <span>Balanced</span>
+            <span data-i18n="balanced">Balanced</span>
           </button>
-          <button class="profile-btn" data-profile="power-saver">
+          <button type="button" class="profile-btn" data-profile="power-saver">
             <span class="icon">🔋</span>
-            <span>Power Saver</span>
+            <span data-i18n="powerSaver">Power Saver</span>
           </button>
-          <button class="profile-btn" data-profile="performance">
+          <button type="button" class="profile-btn" data-profile="performance">
             <span class="icon">🚀</span>
-            <span>Performance</span>
+            <span data-i18n="performance">Performance</span>
           </button>
-          <button class="profile-btn" data-profile="extreme-power">
+          <button type="button" class="profile-btn" data-profile="extreme-power">
             <span class="icon">🔌</span>
-            <span>Extreme Power</span>
+            <span data-i18n="extremePower">Extreme Power</span>
           </button>
-          <button class="profile-btn" data-profile="extreme-performance">
+          <button type="button" class="profile-btn" data-profile="extreme-performance">
             <span class="icon">⚡</span>
-            <span>Extreme Perf</span>
+            <span data-i18n="extremePerformance">Extreme Performance</span>
           </button>
-          <button class="profile-btn" data-profile="custom" id="custom-toggle">
+          <button type="button" class="profile-btn" data-profile="custom" id="custom-toggle" aria-expanded="false" aria-controls="custom-controls">
             <span class="icon">⚙️</span>
-            <span>Custom Mode</span>
+            <span data-i18n="customMode">Custom Mode</span>
           </button>
         </div>
 
         <!-- Stats Panel -->
         <div class="stats-panel">
-          <h3>📊 System Stats</h3>
+          <h3>📊 <span data-i18n="systemStats">System Stats</span></h3>
           <div class="stat">
-            <label>CPU</label>
-            <div class="bar-container">
+            <span data-i18n="cpu">CPU</span>
+            <div class="bar-container" role="progressbar" aria-label="CPU usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
               <div class="bar cpu-bar"></div>
             </div>
             <span class="value cpu-value">0%</span>
           </div>
           <div class="stat">
-            <label>RAM</label>
-            <div class="bar-container">
+            <span data-i18n="ram">RAM</span>
+            <div class="bar-container" role="progressbar" aria-label="RAM usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
               <div class="bar ram-bar"></div>
             </div>
             <span class="value ram-value">0%</span>
           </div>
           <div class="stat">
-            <label>GPU</label>
-            <div class="bar-container">
+            <span data-i18n="gpu">GPU</span>
+            <div class="bar-container" role="progressbar" aria-label="GPU usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
               <div class="bar gpu-bar"></div>
             </div>
             <span class="value gpu-value">0%</span>
           </div>
           <div class="stat">
-            <label>Power</label>
+            <span data-i18n="power">Power</span>
             <span class="value power-value">0W</span>
           </div>
           <div class="stat">
-            <label>Temp</label>
+            <span data-i18n="temperature">Temperature</span>
             <span class="value temp-value">0°C</span>
           </div>
         </div>
       </aside>
 
-      <main class="content">
-        <div class="tabs">
-          <button class="tab-btn active" data-tab="services">Services</button>
-          <button class="tab-btn" data-tab="processes">Processes</button>
-          <button class="tab-btn" data-tab="monitor">System Monitor</button>
-          <button class="tab-btn" data-tab="modes">Modes & Custom</button>
-          <button class="tab-btn" data-tab="diagnostics">Diagnostics</button>
-          <button class="tab-btn" data-tab="info">Info</button>
+      <main class="content" id="main-content" tabindex="-1" data-i18n-attr="aria-label:mainContent">
+        <div class="tabs" role="tablist" data-i18n-attr="aria-label:navigation">
+          <button type="button" class="tab-btn active" id="tab-services" data-tab="services" role="tab" aria-controls="services" aria-selected="true" tabindex="0" data-i18n="services">Services</button>
+          <button type="button" class="tab-btn" id="tab-processes" data-tab="processes" role="tab" aria-controls="processes" aria-selected="false" tabindex="-1" data-i18n="processes">Processes</button>
+          <button type="button" class="tab-btn" id="tab-monitor" data-tab="monitor" role="tab" aria-controls="monitor" aria-selected="false" tabindex="-1" data-i18n="systemMonitor">System Monitor</button>
+          <button type="button" class="tab-btn" id="tab-modes" data-tab="modes" role="tab" aria-controls="modes" aria-selected="false" tabindex="-1" data-i18n="modesCustom">Modes & Custom</button>
+          <button type="button" class="tab-btn" id="tab-diagnostics" data-tab="diagnostics" role="tab" aria-controls="diagnostics" aria-selected="false" tabindex="-1" data-i18n="diagnostics">Diagnostics</button>
+          <button type="button" class="tab-btn" id="tab-info" data-tab="info" role="tab" aria-controls="info" aria-selected="false" tabindex="-1" data-i18n="info">Info</button>
         </div>
 
         <!-- Services Tab -->
-        <div id="services" class="tab-content active">
-          <h2>System Services</h2>
+        <div id="services" class="tab-content active" role="tabpanel" aria-labelledby="tab-services">
+          <h2 data-i18n="systemServices">System Services</h2>
           <div class="search-box">
-            <input type="text" id="service-search" placeholder="Search services...">
+            <label class="sr-only" for="service-search" data-i18n="searchServices">Search services</label>
+            <input type="search" id="service-search" placeholder="Search services…" data-i18n-attr="placeholder:searchServices">
           </div>
-          <div class="services-list" id="services-list">
-            <div class="loading">Loading services...</div>
+          <div class="services-list" id="services-list" role="list" aria-live="polite" aria-busy="true" data-i18n-attr="aria-label:servicesList">
+            <div class="loading" data-i18n="loadingServices">Loading services…</div>
           </div>
         </div>
 
         <!-- Processes Tab -->
-        <div id="processes" class="tab-content">
-          <h2>Running Processes</h2>
+        <div id="processes" class="tab-content" role="tabpanel" aria-labelledby="tab-processes" hidden>
+          <h2 data-i18n="runningProcesses">Running Processes</h2>
           <div class="search-box">
-            <input type="text" id="process-search" placeholder="Search processes...">
+            <label class="sr-only" for="process-search" data-i18n="searchProcesses">Search processes</label>
+            <input type="search" id="process-search" placeholder="Search processes…" data-i18n-attr="placeholder:searchProcesses">
           </div>
           <!-- The four view modes are rendered by gui-processes.js, the same
                component the System Monitor's Split View uses. -->
-          <div class="sort-controls" id="process-modes"></div>
-          <div class="processes-list" id="processes-list">
-            <div class="loading">Loading processes...</div>
+          <div class="sort-controls" id="process-modes" role="group" data-i18n-attr="aria-label:processSortView"></div>
+          <div class="processes-list" id="processes-list" aria-live="polite" aria-busy="true">
+            <div class="loading" data-i18n="loadingProcesses">Loading processes…</div>
           </div>
         </div>
 
         <!-- System Monitor Tab. The data-* attributes are the styling contract:
              gui-monitor.js sets them, gui-themes.css does everything else. -->
-        <div id="monitor" class="tab-content"
+        <div id="monitor" class="tab-content" role="tabpanel" aria-labelledby="tab-monitor" hidden
              data-monitor-style="solid-blocks"
              data-monitor-layout="dashboard"
              data-legend="top"
              data-monitor-bold="true"
              data-monitor-underline="false">
-          <h2>System Monitor</h2>
-          <p class="monitor-hint">Pick the parameters to display, then a style and layout. Everything is saved automatically.</p>
+          <h2 data-i18n="systemMonitor">System Monitor</h2>
+          <p class="monitor-hint" data-i18n="monitorHint">Pick the parameters to display, then a style and layout. Everything is saved automatically.</p>
 
           <div class="monitor-controls" id="monitor-controls"></div>
 
           <div class="monitor-body">
-            <div id="monitor-content" class="monitor-content">
+            <div id="monitor-content" class="monitor-content" tabindex="0" aria-label="System monitor panels">
               <div class="loading">Enable parameters to see live data…</div>
             </div>
             <aside class="monitor-settings" id="monitor-settings"></aside>
@@ -944,8 +1154,8 @@
         </div>
 
         <!-- Modes & Custom Tab -->
-        <div id="modes" class="tab-content">
-          <h2>Profiles & Custom Mode</h2>
+        <div id="modes" class="tab-content" role="tabpanel" aria-labelledby="tab-modes" hidden>
+          <h2 data-i18n="profilesCustom">Profiles & Custom Mode</h2>
 
           <div class="custom-controls" id="custom-controls" style="display: none;">
             <!-- Populated dynamically by GUIRenderer.renderCustomModePicker() -->
@@ -986,16 +1196,16 @@
         </div>
 
         <!-- Diagnostics Tab -->
-        <div id="diagnostics" class="tab-content">
-          <h2>Diagnostics</h2>
-          <p class="monitor-hint">Checks for conflicting power tools, profile drift, thermal warnings, and more.</p>
-          <div class="diagnostics-list" id="diagnostics-content">
+        <div id="diagnostics" class="tab-content" role="tabpanel" aria-labelledby="tab-diagnostics" hidden>
+          <h2 data-i18n="diagnostics">Diagnostics</h2>
+          <p class="monitor-hint" data-i18n="diagnosticsHint">Checks for conflicting power tools, profile drift, thermal warnings, and more.</p>
+          <div class="diagnostics-list" id="diagnostics-content" role="list" aria-live="polite" aria-busy="true" data-i18n-attr="aria-label:diagnosticsList">
             <div class="loading">Checking system…</div>
           </div>
         </div>
 
         <!-- Info Tab -->
-        <div id="info" class="tab-content">
+        <div id="info" class="tab-content" role="tabpanel" aria-labelledby="tab-info" hidden>
           <h2>About Performance Mode Manager v2.0</h2>
           <div class="info-content">
             <section>
@@ -1021,11 +1231,11 @@
               <h3>Performance Gains</h3>
               <table style="width: 100%; border-collapse: collapse;">
                 <tr>
-                  <th>Profile</th>
-                  <th>CPU</th>
-                  <th>Power</th>
-                  <th>Battery</th>
-                  <th>FPS</th>
+                  <th scope="col">Profile</th>
+                  <th scope="col">CPU</th>
+                  <th scope="col">Power</th>
+                  <th scope="col">Battery</th>
+                  <th scope="col">FPS</th>
                 </tr>
                 <tr>
                   <td>🔌 Extreme Power</td>

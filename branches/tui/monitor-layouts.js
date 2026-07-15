@@ -23,14 +23,17 @@ function shortName(id) {
 // With every field enabled the summary strip is several times wider than any
 // terminal, so chips wrap onto further lines instead of running off the edge.
 function wrapChips(chips, width, separator) {
+  if (!Array.isArray(chips) || chips.length === 0) return [];
+  const safeWidth = Number.isFinite(width) && width > 0 ? width : 80;
   const separatorWidth = plainWidth(separator);
   const lines = [];
   let line = '';
   let used = 0;
 
   chips.forEach(chip => {
+    if (typeof chip !== 'string' || chip.length === 0) return;
     const chipWidth = plainWidth(chip);
-    if (line !== '' && used + separatorWidth + chipWidth > width) {
+    if (line !== '' && used + separatorWidth + chipWidth > safeWidth) {
       lines.push(line);
       line = '';
       used = 0;
@@ -44,9 +47,18 @@ function wrapChips(chips, width, separator) {
 }
 
 function summaryChips(blocks, ctx) {
-  return blocks.map(block =>
-    `${ctx.accent}${ctx.text.header}${shortName(block.id)}${ctx.reset} ${ctx.value(block.summary)}`
-  );
+  if (!Array.isArray(blocks)) return [];
+  return blocks
+    .filter(block => block && typeof block === 'object')
+    .map(block =>
+      `${ctx.accent}${ctx.text.header}${shortName(block.id)}${ctx.reset} ${ctx.value(block.summary ?? '')}`
+    );
+}
+
+function safeFocusIndex(blocks, focusIndex) {
+  if (!Array.isArray(blocks) || blocks.length === 0) return 0;
+  const index = Number.isFinite(focusIndex) ? focusIndex : 0;
+  return Math.min(Math.max(0, index), blocks.length - 1);
 }
 
 // The original arrangement, kept byte-for-byte in spirit: section headers
@@ -66,14 +78,18 @@ function dashboard(blocks, ctx, { width }) {
 // width and only wraps to a new row when it genuinely won't fit, which avoids
 // truncating content that contains escape codes.
 function grid(blocks, ctx, { width }) {
-  const boxes = blocks.map(block => ctx.box(block.title, block.lines, 24, width));
+  // Re-measure against the live terminal width so SIGWINCH / resize stays readable.
+  const budget = Number.isFinite(width) && width > 20
+    ? width
+    : Math.max(40, process.stdout?.columns ?? 78);
+  const boxes = blocks.map(block => ctx.box(block.title, block.lines, 24, budget));
   const rows = [];
   let row = [];
   let used = 0;
 
   boxes.forEach(box => {
     const boxWidth = Math.max(0, ...box.map(plainWidth));
-    if (row.length > 0 && used + GAP + boxWidth > width) {
+    if (row.length > 0 && used + GAP + boxWidth > budget) {
       rows.push(row);
       row = [];
       used = 0;
@@ -87,26 +103,30 @@ function grid(blocks, ctx, { width }) {
 }
 
 function sidebar(blocks, ctx, { focusIndex, width }) {
-  const nav = blocks.map((block, index) => {
-    const selected = index === focusIndex;
-    const label = truncate(block.title, NAV_WIDTH - 3);
+  const index = safeFocusIndex(blocks, focusIndex);
+  const nav = blocks.map((block, i) => {
+    const selected = i === index;
+    const label = truncate(block?.title ?? '?', NAV_WIDTH - 3);
     return selected
       ? padTo(`${ctx.accent}${ctx.text.header}▸ ${label}${ctx.reset}`, NAV_WIDTH)
       : padTo(`${ctx.dim}  ${label}${ctx.reset}`, NAV_WIDTH);
   });
 
-  const selected = blocks[focusIndex] ?? blocks[0];
+  const selected = blocks[index];
+  if (!selected) return [];
   // The detail pane only gets what the nav column left behind.
-  const detail = ctx.box(selected.title, selected.lines, 30, width - NAV_WIDTH - GAP);
+  const detail = ctx.box(selected.title, selected.lines ?? [], 30, width - NAV_WIDTH - GAP);
   return joinHorizontal([nav, detail]);
 }
 
 function focus(blocks, ctx, { focusIndex, width }) {
-  const block = blocks[focusIndex] ?? blocks[0];
+  const index = safeFocusIndex(blocks, focusIndex);
+  const block = blocks[index];
+  if (!block) return [];
   return [
-    `${ctx.dim}Panel ${focusIndex + 1} of ${blocks.length} — ← / → to change${ctx.reset}`,
+    `${ctx.dim}Panel ${index + 1} of ${blocks.length} — ← / → to change${ctx.reset}`,
     '',
-    ...ctx.box(block.title, block.lines, 60, width)
+    ...ctx.box(block.title, block.lines ?? [], 60, width)
   ];
 }
 
@@ -138,10 +158,12 @@ function ticker(blocks, ctx, { width }) {
 const LAYOUTS = { dashboard, grid, sidebar, focus, split, ticker };
 
 export function renderLayout(layoutId, blocks, ctx, opts = {}) {
-  if (blocks.length === 0) return [];
+  if (!Array.isArray(blocks) || blocks.length === 0) return [];
+  const safeBlocks = blocks.filter(block => block && typeof block === 'object');
+  if (safeBlocks.length === 0) return [];
   const render = LAYOUTS[layoutId] ?? LAYOUTS.dashboard;
-  const focusIndex = Math.min(Math.max(0, opts.focusIndex ?? 0), blocks.length - 1);
-  return render(blocks, ctx, { width: 78, ...opts, focusIndex });
+  const focusIndex = safeFocusIndex(safeBlocks, opts.focusIndex ?? 0);
+  return render(safeBlocks, ctx, { width: 78, ...opts, focusIndex });
 }
 
 export default { renderLayout };

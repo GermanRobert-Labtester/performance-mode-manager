@@ -10,6 +10,7 @@ export const PROFILES = {
       cpuGovernor: 'schedutil',
       turbo: true,
       swappiness: 60,
+      cpuFreqMax: 'max',
     }
   },
   'power-saver': {
@@ -22,6 +23,7 @@ export const PROFILES = {
       cpuGovernor: 'powersave',
       turbo: false,
       swappiness: 80,
+      cpuFreqMax: 'max',
     }
   },
   performance: {
@@ -34,6 +36,7 @@ export const PROFILES = {
       cpuGovernor: 'performance',
       turbo: true,
       swappiness: 30,
+      cpuFreqMax: 'max',
     }
   },
   'extreme-power': {
@@ -50,8 +53,6 @@ export const PROFILES = {
       turbo: false,
       swappiness: 100,
       cpuFreqMax: '1200MHz',
-      screenBrightness: 30,
-      keyboardBrightness: 0,
     }
   },
   'extreme-performance': {

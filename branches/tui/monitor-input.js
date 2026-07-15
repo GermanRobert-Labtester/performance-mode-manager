@@ -16,6 +16,11 @@ export function plainWidth(text) {
   return String(text).replace(ANSI_PATTERN, '').length;
 }
 
+const MAX_PENDING = 512;
+const MAX_CHUNK = 4096;
+// Reasonable terminal bounds — reject garbage coordinates that would corrupt hit tests.
+const MAX_MOUSE_COORD = 1000;
+
 export function createTerminalInput() {
   let pending = '';
 
@@ -26,11 +31,19 @@ export function createTerminalInput() {
     pending = pending.slice(match[0].length);
     if (kind !== 'M') return { consumed: true, click: null };
     const btn = Number(button);
+    const colNum = Number(col);
+    const rowNum = Number(row);
+    if (!Number.isFinite(btn) || !Number.isFinite(colNum) || !Number.isFinite(rowNum)) {
+      return { consumed: true, click: null };
+    }
+    if (colNum < 1 || rowNum < 1 || colNum > MAX_MOUSE_COORD || rowNum > MAX_MOUSE_COORD) {
+      return { consumed: true, click: null };
+    }
     // 0 = left press; 32 = left with motion (some terminals).
     if (btn !== 0 && btn !== 32) return { consumed: true, click: null };
     return {
       consumed: true,
-      click: { col: Number(col), row: Number(row) }
+      click: { col: colNum, row: rowNum }
     };
   };
 
@@ -54,6 +67,10 @@ export function createTerminalInput() {
 
   const takePrintable = () => {
     const code = pending.charCodeAt(0);
+    if (!Number.isFinite(code)) {
+      pending = '';
+      return { consumed: true, key: null };
+    }
     if (code < 32 && code !== 0) {
       if (pending[0] === '\x03') {
         pending = pending.slice(1);
@@ -63,14 +80,30 @@ export function createTerminalInput() {
       pending = pending.slice(1);
       return { consumed: true, key: null };
     }
+    // Drop DEL and non-printable Unicode beyond basic multilingual plane BMP printables.
+    if (code === 0x7f || code > 0xffff) {
+      pending = pending.slice(1);
+      return { consumed: true, key: null };
+    }
     const ch = pending[0];
     pending = pending.slice(1);
+    // Only allow keyboard-ish characters (ASCII printables + common latin-1 letters).
+    if (code > 126 && code < 160) {
+      return { consumed: true, key: null };
+    }
     return { consumed: true, key: { name: ch, str: ch } };
   };
 
   return {
     feed(chunk) {
-      pending += String(chunk);
+      // Cap inbound chunks so a runaway paste/flood cannot balloon memory.
+      const raw = String(chunk ?? '');
+      const safeChunk = raw.length > MAX_CHUNK ? raw.slice(0, MAX_CHUNK) : raw;
+      // Strip C1 controls other than ESC; keep ESC for CSI parsing.
+      const filtered = safeChunk.replace(/[\u0080-\u009f]/g, '');
+      pending += filtered;
+      if (pending.length > MAX_PENDING * 2) pending = pending.slice(-MAX_PENDING);
+
       const clicks = [];
       const keys = [];
 
@@ -95,6 +128,7 @@ export function createTerminalInput() {
 
         if (pending.startsWith('\x1b[<') && !/[Mm]/.test(pending)) {
           // Partial SGR mouse report — wait for the terminating M/m.
+          if (pending.length > MAX_PENDING) pending = '';
           break;
         }
         if (pending.startsWith('\x1b[') && pending.length < 4) {
@@ -116,13 +150,19 @@ export function createTerminalInput() {
 
         const printable = takePrintable();
         if (printable) {
-          if (printable.key) keys.push(printable.key);
+          if (printable.key) {
+            // Only pass through printable ASCII / single BMP chars.
+            const name = printable.key.name;
+            if (typeof name === 'string' && (name.length === 1 || name === 'ctrl-c')) {
+              keys.push(printable.key);
+            }
+          }
           continue;
         }
         break;
       }
 
-      if (pending.length > 512) pending = '';
+      if (pending.length > MAX_PENDING) pending = '';
       return { clicks, keys };
     },
     reset() {
@@ -132,10 +172,16 @@ export function createTerminalInput() {
 }
 
 export function hitTest(targets, click) {
+  if (!click || !Number.isFinite(click.row) || !Number.isFinite(click.col) || !Array.isArray(targets)) {
+    return null;
+  }
   const matches = targets.filter(target =>
-    click.row === target.row &&
-    click.col >= target.colStart &&
-    click.col <= target.colEnd
+    target
+    && click.row === target.row
+    && Number.isFinite(target.colStart)
+    && Number.isFinite(target.colEnd)
+    && click.col >= target.colStart
+    && click.col <= target.colEnd
   );
   if (matches.length === 0) return null;
   matches.sort((a, b) => (a.colEnd - a.colStart) - (b.colEnd - b.colStart));
@@ -146,11 +192,19 @@ export const ENABLE_MOUSE = '\x1b[?1000h\x1b[?1002h\x1b[?1006h';
 export const DISABLE_MOUSE = '\x1b[?1002l\x1b[?1006l\x1b[?1000l';
 
 export function enableMouse(out = process.stdout) {
-  out.write(ENABLE_MOUSE);
+  try {
+    out?.write?.(ENABLE_MOUSE);
+  } catch (error) {
+    console.warn('Failed to enable mouse tracking:', error?.message || error);
+  }
 }
 
 export function disableMouse(out = process.stdout) {
-  out.write(DISABLE_MOUSE);
+  try {
+    out?.write?.(DISABLE_MOUSE);
+  } catch (error) {
+    console.warn('Failed to disable mouse tracking:', error?.message || error);
+  }
 }
 
 export default {
