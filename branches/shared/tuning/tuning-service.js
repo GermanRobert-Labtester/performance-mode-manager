@@ -20,6 +20,13 @@ import {
 import { readJsonFileSync } from '../safe-json.js';
 import { assertSafeSystemPath, isSafeIntegerInRange, sanitizeErrorMessage } from '../safe-path.js';
 import { invalidateCaches } from '../perf/events.js';
+import { debug as logDebug, warn as logWarn } from '../log.js';
+import {
+  recommendGovernor,
+  recommendEpp,
+  detectFrequencyThrottle,
+  buildThermalHeadroom,
+} from '../monitoring/cpu-thermal-intelligence.js';
 
 const execFileAsync = promisify(execFile);
 const ALLOWED_SERVICE_NAMES = new Set(Object.keys(SAFE_SERVICES));
@@ -33,6 +40,22 @@ const PRIVILEGED_RATE_WINDOW_MS = 10_000;
 // future caller from turning runPrivilegedFile into an arbitrary RCE primitive.
 const ALLOWED_PRIVILEGED_COMMANDS = new Set([
   'systemctl', 'sysctl', 'sh', 'iw', 'ethtool'
+]);
+const MASKABLE_BOOT_SERVICES = new Set([
+  'NetworkManager-wait-online',
+  'dnf-makecache',
+]);
+const ENABLE_TIMER_UNITS = new Set(['fstrim']);
+const IO_SCHEDULERS = new Set(['none', 'mq-deadline', 'kyber', 'bfq', 'deadline', 'cfq']);
+const EPP_VALUES = new Set(['power', 'balance_power', 'balance_performance', 'performance', 'default']);
+const NETWORK_SYSCTL_KEYS = new Set([
+  'net.core.rmem_max',
+  'net.core.wmem_max',
+  'net.ipv4.tcp_rmem',
+  'net.ipv4.tcp_wmem',
+  'net.ipv4.tcp_congestion_control',
+  'net.core.somaxconn',
+  'net.ipv4.tcp_fastopen',
 ]);
 const WRITE_SCRIPT = 'printf "%s\\n" "$1" > "$2"';
 
@@ -51,7 +74,7 @@ async function existingChildren(base, pattern) {
     return (await fs.readdir(base)).filter(name => pattern.test(name));
   } catch (error) {
     if (error?.code !== 'ENOENT') {
-      console.debug(`Could not read ${base}:`, error?.message || error);
+      logDebug(`Could not read ${base}:`, error?.message || error);
     }
     return [];
   }
@@ -102,7 +125,7 @@ export class TuningService {
       label: 'active-profile.json'
     });
     if (!state || typeof state !== 'object') {
-      console.debug('Profile state unavailable; starting without an active profile.');
+      logDebug('Profile state unavailable; starting without an active profile.');
       return;
     }
     if (ALLOWED_PROFILE_KEYS.has(state.profileKey)) this.currentProfileKey = state.profileKey;
@@ -125,7 +148,7 @@ export class TuningService {
         managedServices: [...this.profileManagedServices.entries()],
       }, null, 2)}\n`;
     } catch (error) {
-      console.warn('Could not serialize profile state:', error?.message || error);
+      logWarn('Could not serialize profile state:', error?.message || error);
       return;
     }
     const tempFile = `${this.stateFile}.${process.pid}.tmp`;
@@ -597,9 +620,209 @@ export class TuningService {
   }
 
   async setSwappiness(value) {
-    if (!validInteger(value, 0, 100)) return { success: false, error: 'Swappiness must be 0-100' };
+    if (!validInteger(value, 0, 200)) return { success: false, error: 'Swappiness must be 0-200' };
     try {
       await this.runPrivilegedFile('sysctl', ['-w', `vm.swappiness=${value}`]);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: errorMessage(error) };
+    }
+  }
+
+  async setPageCluster(value) {
+    if (!validInteger(value, 0, 3)) return { success: false, error: 'page-cluster must be 0-3' };
+    try {
+      await this.runPrivilegedFile('sysctl', ['-w', `vm.page-cluster=${value}`]);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: errorMessage(error) };
+    }
+  }
+
+  async applyZramVmTuning() {
+    const results = await Promise.all([
+      this.setSwappiness(180),
+      this.setPageCluster(0),
+    ]);
+    const failed = results.filter(result => !result?.success);
+    if (failed.length) {
+      return { success: false, error: failed.map(result => result.error).filter(Boolean).join('; ') };
+    }
+    return { success: true };
+  }
+
+  async disableZswap() {
+    try {
+      await this.writePrivilegedFile('/sys/module/zswap/parameters/enabled', 'N');
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: errorMessage(error) };
+    }
+  }
+
+  async setEnergyPerformancePreference(value) {
+    if (typeof value !== 'string' || !EPP_VALUES.has(value)) {
+      return { success: false, error: 'Invalid energy performance preference' };
+    }
+    const targets = (await this.cpuFrequencyTargets())
+      .map(base => `${base}/energy_performance_preference`);
+    const existing = [];
+    for (const target of targets) {
+      try {
+        const available = (await fs.readFile(`${path.dirname(target)}/energy_performance_preference_available`, 'utf8'))
+          .trim().split(/\s+/);
+        if (!available.includes(value)) {
+          return { success: false, error: `EPP ${value} is unavailable on this CPU` };
+        }
+        await fs.access(target);
+        existing.push(target);
+      } catch {
+        // EPP unsupported on this CPU.
+      }
+    }
+    return this.writeDiscoveredTargets(existing, value, 'CPU energy preference controls are unavailable');
+  }
+
+  async setCpuFreqMin(mhz) {
+    if (!(typeof mhz === 'string' && /^(?:[2-9]\d\d|[1-9]\d{3,4})MHz$/.test(mhz))) {
+      return { success: false, error: `Invalid minimum CPU frequency: ${mhz}` };
+    }
+    const requestedKhz = Number.parseInt(mhz, 10) * 1000;
+    const targets = await this.cpuFrequencyTargets();
+    if (targets.length === 0) return { success: false, error: 'CPU frequency controls are unavailable' };
+    const warnings = [];
+    for (const base of targets) {
+      try {
+        const hardwareMin = Number.parseInt(await fs.readFile(`${base}/cpuinfo_min_freq`, 'utf8'), 10);
+        const hardwareMax = Number.parseInt(await fs.readFile(`${base}/cpuinfo_max_freq`, 'utf8'), 10);
+        const value = Math.max(hardwareMin, Math.min(requestedKhz, hardwareMax));
+        await this.writePrivilegedFile(`${base}/scaling_min_freq`, value);
+      } catch (error) {
+        warnings.push(`${path.basename(path.dirname(base))}: ${errorMessage(error)}`);
+      }
+    }
+    return { success: warnings.length === 0, warnings, error: warnings.join('; ') };
+  }
+
+  async applyContextGovernor() {
+    const [stats, cpu, battery] = await Promise.all([
+      this.monitor.getSystemStats(),
+      this.monitor.readCpuDetails(),
+      this.monitor.readBattery(),
+    ]);
+    const onAc = !battery || battery.status !== 'Discharging';
+    const profileKey = this.getCurrentProfileKey() || 'balanced';
+    const tempC = Number(stats?.temp) || null;
+    const throttle = detectFrequencyThrottle({
+      curFreqKhz: (cpu?.curFreqMhz ?? 0) * 1000,
+      maxFreqKhz: (cpu?.maxFreqMhz ?? 0) * 1000,
+      cpuPercent: Number(stats?.cpu) || 0,
+      tempC,
+    });
+    const headroom = buildThermalHeadroom({ tempC, tripC: 95 });
+    const rec = recommendGovernor({
+      onAc,
+      profileKey,
+      tempC,
+      headroomC: headroom.headroomC,
+      throttling: throttle.throttling,
+    });
+    const eppRec = recommendEpp({ onAc, profileKey, throttling: throttle.throttling });
+    const results = [await this.setCPUGovernor(rec.governor)];
+    if (rec.freqCapMhz) {
+      results.push(await this.setCpuFreqMax(`${rec.freqCapMhz}MHz`));
+    }
+    if (eppRec?.value && cpu?.eppAvailable?.includes?.(eppRec.value)) {
+      results.push(await this.setEnergyPerformancePreference(eppRec.value));
+    }
+    if (eppRec?.minFreqBoost) {
+      results.push(await this.setCpuFreqMin('1800MHz'));
+    }
+    const failed = results.filter(result => !result?.success);
+    if (failed.length) {
+      return {
+        success: false,
+        error: failed.map(result => result.error).filter(Boolean).join('; '),
+        recommendation: rec,
+      };
+    }
+    return { success: true, recommendation: rec, epp: eppRec };
+  }
+
+  async applyNetworkSysctl(entries) {
+    if (!Array.isArray(entries) || entries.length === 0) {
+      return { success: false, error: 'No sysctl entries to apply' };
+    }
+    const warnings = [];
+    for (const entry of entries) {
+      const key = entry?.key;
+      const value = entry?.value;
+      if (typeof key !== 'string' || !NETWORK_SYSCTL_KEYS.has(key)) {
+        warnings.push(`Rejected sysctl key: ${String(key).slice(0, 64)}`);
+        continue;
+      }
+      const text = String(value ?? '');
+      if (text.length === 0 || text.length > 64 || /[\0\n\r;]/.test(text)) {
+        warnings.push(`Rejected sysctl value for ${key}`);
+        continue;
+      }
+      try {
+        await this.runPrivilegedFile('sysctl', ['-w', `${key}=${text}`]);
+      } catch (error) {
+        warnings.push(`${key}: ${errorMessage(error)}`);
+      }
+    }
+    return {
+      success: warnings.length === 0,
+      warnings,
+      error: warnings.join('; '),
+    };
+  }
+
+  validateBlockDevice(name) {
+    return typeof name === 'string' && /^[a-z0-9]+$/.test(name) && !/^(loop|ram|zram|dm-)/.test(name);
+  }
+
+  async setDeviceIoScheduler(device, scheduler) {
+    if (!this.validateBlockDevice(device)) {
+      return { success: false, error: 'Invalid block device' };
+    }
+    if (!IO_SCHEDULERS.has(scheduler)) {
+      return { success: false, error: 'Scheduler is not allowed' };
+    }
+    const schedulerPath = `/sys/block/${device}/queue/scheduler`;
+    try {
+      const available = (await fs.readFile(schedulerPath, 'utf8'))
+        .replaceAll('[', '').replaceAll(']', '').trim().split(/\s+/);
+      if (!available.includes(scheduler)) {
+        return { success: false, error: `Scheduler ${scheduler} is unavailable on ${device}` };
+      }
+      await this.writePrivilegedFile(schedulerPath, scheduler);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: errorMessage(error) };
+    }
+  }
+
+  async maskBootService(name) {
+    if (!MASKABLE_BOOT_SERVICES.has(name)) {
+      return { success: false, error: `Service cannot be masked: ${name}` };
+    }
+    try {
+      await this.runPrivilegedFile('systemctl', ['mask', `${name}.service`]);
+      invalidateCaches('services', { name, action: 'mask' });
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: errorMessage(error) };
+    }
+  }
+
+  async enableSystemdTimer(name) {
+    if (!ENABLE_TIMER_UNITS.has(name)) {
+      return { success: false, error: `Timer cannot be enabled: ${name}` };
+    }
+    try {
+      await this.runPrivilegedFile('systemctl', ['enable', '--now', `${name}.timer`]);
       return { success: true };
     } catch (error) {
       return { success: false, error: errorMessage(error) };

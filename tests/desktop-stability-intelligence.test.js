@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  parseOomJournalLine,
+  parseHungTaskLine,
+  parseProcIonice,
+  matchPriorityRule,
+  analyzeProcessPriorities,
+  parseCpuidleStates,
+  detectPowerDaemonConflicts,
+  recommendWatchdogProfile,
+  SCHEDULER_PRESETS,
+} from '../branches/shared/monitoring/desktop-stability-intelligence.js';
+
+test('parseOomJournalLine extracts killed process', () => {
+  const ev = parseOomJournalLine('Killed process 1234 (firefox) total-vm:...');
+  assert.equal(ev.pid, 1234);
+  assert.equal(ev.comm, 'firefox');
+});
+
+test('parseHungTaskLine parses blocked task', () => {
+  const t = parseHungTaskLine('task firefox:1234 blocked for more than 120 seconds');
+  assert.equal(t.comm, 'firefox');
+  assert.equal(t.pid, 1234);
+  assert.equal(t.seconds, 120);
+});
+
+test('parseProcIonice decodes I/O class', () => {
+  const io = parseProcIonice(1, String((2 << 13) | 4));
+  assert.equal(io.className, 'Best-Effort');
+  assert.equal(io.level, 4);
+});
+
+test('matchPriorityRule finds PipeWire audio rule', () => {
+  const rule = matchPriorityRule('pipewire');
+  assert.equal(rule.nice, -10);
+});
+
+test('analyzeProcessPriorities flags nice mismatch', () => {
+  const rows = analyzeProcessPriorities([{ pid: 1, name: 'kwin_wayland', nice: 0, ioPriority: '4' }]);
+  assert.ok(rows[0].mismatch);
+});
+
+test('parseCpuidleStates computes residency', () => {
+  const states = parseCpuidleStates([
+    { name: 'C0', timeUs: 100 },
+    { name: 'C6', timeUs: 900 },
+  ]);
+  assert.ok(states.find(s => s.name === 'C6').residencyPct > 80);
+});
+
+test('detectPowerDaemonConflicts finds TLP + PPD', () => {
+  const audit = detectPowerDaemonConflicts([
+    { name: 'tlp', active: true },
+    { name: 'power-profiles-daemon', active: true },
+  ]);
+  assert.ok(audit.conflicts.length > 0);
+});
+
+test('recommendWatchdogProfile differs for VM workload', () => {
+  const desktop = recommendWatchdogProfile('desktop');
+  const vm = recommendWatchdogProfile('vm');
+  const dSoft = desktop.find(r => r.key === 'softlockup_panic');
+  const vSoft = vm.find(r => r.key === 'softlockup_panic');
+  assert.equal(dSoft.recommended, 1);
+  assert.equal(vSoft.recommended, 0);
+});
+
+test('SCHEDULER_PRESETS include zen-desktop', () => {
+  assert.ok(SCHEDULER_PRESETS['zen-desktop'].values.sched_latency_ns < SCHEDULER_PRESETS.balanced.values.sched_latency_ns);
+});

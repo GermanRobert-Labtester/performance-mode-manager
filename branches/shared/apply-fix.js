@@ -6,12 +6,21 @@
 // the "UI -> user chooses fix -> Tuning" step in that flow.
 import diagnosis from './diagnosis/diagnosis-service.js';
 import tuning from './tuning/tuning-service.js';
+import configSnapshots from './tuning/config-snapshot-service.js';
+import cgroupLimits from './tuning/cgroup-limits-service.js';
 import { TUNABLE_SETTINGS } from './tuning/tunable-settings.js';
 import { PROFILES } from './tuning/core-profiles.js';
 import { sanitizeErrorMessage } from './safe-path.js';
-import { asFindingId, asServiceName, asProfileKey } from './ipc-validate.js';
+import {
+  asFindingId, asServiceName, asProfileKey, asBlockDevice, asIoScheduler, asMaskableService,
+  asEnableTimer, asNetworkSysctlEntries, asEppValue, asPid, asCgroupLimits
+} from './ipc-validate.js';
 
-const FIX_TYPES = new Set(['stopService', 'startService', 'applySetting', 'applyProfile']);
+const FIX_TYPES = new Set([
+  'stopService', 'startService', 'applySetting', 'applyProfile',
+  'applyZramVmTuning', 'applyIoScheduler', 'maskService', 'enableTimer', 'disableZswap',
+  'applyContextGovernor', 'applyNetworkSysctl', 'setEpp', 'setCgroupLimits',
+]);
 
 function applySettingFix(key, value) {
   if (typeof key !== 'string' || key.length === 0 || key.length > 64) {
@@ -55,8 +64,64 @@ function resolveFix(fix) {
       return applySettingFix(params.key, params.value);
     case 'applyProfile':
       return applyProfileFix(params.profileKey);
+    case 'applyZramVmTuning':
+      return tuning.applyZramVmTuning();
+    case 'applyIoScheduler': {
+      const device = asBlockDevice(params.device);
+      const scheduler = asIoScheduler(params.scheduler);
+      if (!device || !scheduler) return Promise.resolve({ success: false, error: 'Invalid I/O scheduler request' });
+      return tuning.setDeviceIoScheduler(device, scheduler);
+    }
+    case 'maskService': {
+      const name = asMaskableService(params.name);
+      if (!name) return Promise.resolve({ success: false, error: 'Invalid maskable service' });
+      return tuning.maskBootService(name);
+    }
+    case 'enableTimer': {
+      const name = asEnableTimer(params.name);
+      if (!name) return Promise.resolve({ success: false, error: 'Invalid timer unit' });
+      return tuning.enableSystemdTimer(name);
+    }
+    case 'disableZswap':
+      return tuning.disableZswap();
+    case 'applyContextGovernor':
+      return tuning.applyContextGovernor();
+    case 'applyNetworkSysctl': {
+      const entries = asNetworkSysctlEntries(params.entries);
+      if (!entries) return Promise.resolve({ success: false, error: 'Invalid network sysctl entries' });
+      return tuning.applyNetworkSysctl(entries);
+    }
+    case 'setEpp': {
+      const epp = asEppValue(params.value);
+      if (!epp) return Promise.resolve({ success: false, error: 'Invalid EPP value' });
+      return tuning.setEnergyPerformancePreference(epp);
+    }
+    case 'setCgroupLimits': {
+      const pid = asPid(params.pid);
+      const limits = asCgroupLimits(params);
+      if (pid == null || !limits) {
+        return Promise.resolve({ success: false, error: 'Invalid cgroup limit request' });
+      }
+      return cgroupLimits.applyProcessLimits(pid, limits);
+    }
     default:
       return Promise.resolve({ success: false, error: `Unknown fix type: ${fix.type}` });
+  }
+}
+
+export async function applyFixDescriptor(fix, { snapshotLabel = 'pre-fix' } = {}) {
+  try {
+    await configSnapshots.captureState(snapshotLabel).catch(() => {});
+    const result = await resolveFix(fix);
+    if (result && typeof result === 'object') {
+      return {
+        ...result,
+        error: result.error ? sanitizeErrorMessage(result.error) : result.error,
+      };
+    }
+    return { success: true };
+  } catch (e) {
+    return { success: false, error: sanitizeErrorMessage(e) };
   }
 }
 
@@ -68,6 +133,7 @@ export async function applyDiagnosisFix(findingId) {
     if (!Array.isArray(findings)) return { success: false, error: 'Diagnostics unavailable' };
     const finding = findings.find(f => f && f.id === id);
     if (!finding?.suggestedFix) return { success: false, error: 'No fix available for this finding' };
+    await configSnapshots.captureState('pre-diagnosis-fix').catch(() => {});
     const result = await resolveFix(finding.suggestedFix);
     if (result && typeof result === 'object') {
       return {

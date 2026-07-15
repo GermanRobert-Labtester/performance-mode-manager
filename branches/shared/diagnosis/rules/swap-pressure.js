@@ -13,6 +13,9 @@ export function swapPressureRule(context) {
   const mem = context.extendedStats?.memDetails;
   const swappiness = context.tunableCurrentValues?.swappiness;
   if (!mem || !mem.swapTotal) return [];
+  const zramActive = context.intelligence?.memory?.zramDevices?.length > 0
+    || context.intelligence?.memory?.swapEntries?.some(entry => entry.isZram);
+  if (zramActive) return [];
 
   const ratio = mem.swapUsed / mem.swapTotal;
   if (ratio <= SWAP_USAGE_WARN_RATIO) return [];

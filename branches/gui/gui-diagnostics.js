@@ -4,6 +4,7 @@
 // service-item, action-btn) instead of introducing new styles, and follows
 // the same per-tab module shape as gui-monitor.js / gui-processes.js.
 import { escapeHtml, loadingState, emptyState } from './gui-dom.js';
+import { warn as logWarn } from './log.js';
 import { t } from './i18n.js';
 
 // Reuses the impact-indicator CSS classes (impact-low/medium/high) that
@@ -81,7 +82,7 @@ export class DiagnosticsView {
     try {
       this.findings = this.normalizeFindings(await this.getFindings());
     } catch (e) {
-      console.warn('Diagnostics fetch failed:', e);
+      logWarn('Diagnostics fetch failed:', e);
       this.root.innerHTML = `
         ${loadingState(t('diagnosticsFailed'), { error: true })}
         <p class="empty-state-message">${escapeHtml(t('diagnosticsFailedHint'))}</p>
@@ -136,7 +137,7 @@ export class DiagnosticsView {
           </div>
         </div>`);
       } catch (error) {
-        console.warn('Skipping malformed diagnostic finding:', error);
+        logWarn('Skipping malformed diagnostic finding:', error);
       }
     }
     this.root.innerHTML = parts.join('')

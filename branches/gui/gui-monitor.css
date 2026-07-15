@@ -645,3 +645,145 @@ body[data-theme="no-color"] #monitor[data-monitor-style] {
     display: none;
   }
 }
+
+.intel-section {
+  margin-bottom: 1.25rem;
+}
+
+.intel-section h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.adv-toolbar {
+  margin-bottom: 0.75rem;
+}
+
+.adv-workload-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.adv-list {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.adv-list li {
+  margin-bottom: 0.5rem;
+}
+
+.severity-healthy {
+  color: var(--color-healthy, #3dd68c);
+  font-weight: 600;
+}
+
+.severity-warning {
+  color: var(--color-warning, #f5c542);
+  font-weight: 600;
+}
+
+.severity-critical {
+  color: var(--color-critical, #f87171);
+  font-weight: 600;
+}
+
+.severity-info {
+  color: var(--color-accent, #51a2da);
+  font-weight: 600;
+}
+
+.severity-suggestion {
+  color: var(--color-suggestion, #c084fc);
+  font-weight: 600;
+}
+
+.hl-progress {
+  height: 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-primary, #e8e8e8) 12%, transparent);
+  margin: 0.5rem 0 0.75rem;
+  overflow: hidden;
+}
+
+.hl-progress-bar {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.2s ease;
+}
+
+.hl-progress-bar.healthy {
+  background: var(--color-healthy, #3dd68c);
+}
+
+.hl-progress-bar.warning {
+  background: var(--color-warning, #f5c542);
+}
+
+.hl-progress-bar.critical {
+  background: var(--color-critical, #f87171);
+}
+
+.gov-limit-panel {
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--text-primary, #e8e8e8) 12%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-secondary, #1a1a1a) 80%, transparent);
+}
+
+.gov-limit-panel h4 {
+  margin: 0 0 0.5rem;
+  font-size: 0.95rem;
+}
+
+.gov-limit-panel label {
+  display: block;
+  margin: 0.5rem 0;
+  font-size: 0.9rem;
+}
+
+.gov-limit-panel input[type="range"] {
+  width: 100%;
+  max-width: 280px;
+  vertical-align: middle;
+}
+
+.intel-boot-plot {
+  margin: 0.75rem 0;
+  overflow-x: auto;
+  border: 1px solid color-mix(in srgb, var(--text-primary, #e8e8e8) 12%, transparent);
+  border-radius: 6px;
+  padding: 0.5rem;
+  background: color-mix(in srgb, var(--bg-secondary, #1a1a1a) 80%, transparent);
+}
+
+.intel-boot-plot img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.intel-thermal-spark {
+  margin: 0.75rem 0;
+}
+
+.intel-spark-track {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 48px;
+  margin-bottom: 0.35rem;
+}
+
+.intel-spark-bar {
+  flex: 1;
+  min-width: 4px;
+  background: color-mix(in srgb, var(--primary, #3b82f6) 70%, transparent);
+  border-radius: 2px 2px 0 0;
+}
+
+.intel-spark-bar--hot {
+  background: color-mix(in srgb, var(--danger, #ef4444) 80%, transparent);
+}

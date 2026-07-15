@@ -11,6 +11,13 @@
 // vmDirtyBackgroundRatio value; every other entry ignores it.
 export const TUNABLE_SETTINGS = [
   {
+    id: 'energyPerformancePreference',
+    apply: (controller, value) => controller.setEnergyPerformancePreference(value),
+    readCurrent: async (monitor) => (await monitor.readCpuDetails()).epp,
+    validate: (value) => typeof value === 'string'
+      && /^(power|balance_power|balance_performance|performance|default)$/.test(value),
+  },
+  {
     id: 'cpuGovernor',
     apply: (controller, value) => controller.setCPUGovernor(value),
     readCurrent: async (monitor) => (await monitor.readCpuDetails()).governor,
@@ -28,9 +35,20 @@ export const TUNABLE_SETTINGS = [
     id: 'swappiness',
     apply: (controller, value) => controller.setSwappiness(value),
     readCurrent: async (monitor) => monitor.readSwappiness(),
-    // vm.swappiness is a kernel-documented 0-100 range; values outside it
-    // are silently accepted by sysctl but have no defined meaning.
-    validate: (value) => Number.isSafeInteger(value) && value >= 0 && value <= 100,
+    // Linux accepts 0-200; zram setups commonly use 180.
+    validate: (value) => Number.isSafeInteger(value) && value >= 0 && value <= 200,
+  },
+  {
+    id: 'pageCluster',
+    apply: (controller, value) => controller.setPageCluster(value),
+    readCurrent: async (monitor) => monitor.readPageCluster(),
+    validate: (value) => Number.isSafeInteger(value) && value >= 0 && value <= 3,
+  },
+  {
+    id: 'applyZramVmTuning',
+    apply: (controller, value) =>
+      value ? controller.applyZramVmTuning() : Promise.resolve({ success: true, skipped: true }),
+    validate: (value) => typeof value === 'boolean',
   },
   {
     id: 'cpuFreqMax',

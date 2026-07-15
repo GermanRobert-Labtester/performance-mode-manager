@@ -12,6 +12,22 @@ import { profileDriftRule } from './rules/profile-drift.js';
 import { thermalRule } from './rules/thermal.js';
 import { swapPressureRule } from './rules/swap-pressure.js';
 import { batteryMismatchRule } from './rules/battery-mismatch.js';
+import { zswapZramConflictRule } from './rules/zswap-zram-conflict.js';
+import { memoryPsiPressureRule } from './rules/memory-psi-pressure.js';
+import { zramVmTuningRule } from './rules/zram-vm-tuning.js';
+import { ioSchedulerSuboptimalRule } from './rules/io-scheduler-suboptimal.js';
+import { fstrimInactiveRule } from './rules/fstrim-inactive.js';
+import { bootRegressionRule } from './rules/boot-regression.js';
+import { thermalThrottleRule } from './rules/thermal-throttle.js';
+import { governorMismatchRule } from './rules/governor-mismatch.js';
+import { dnsSlowRule } from './rules/dns-slow.js';
+import { networkSysctlSuboptimalRule } from './rules/network-sysctl-suboptimal.js';
+import { hiddenTaxProcessesRule } from './rules/hidden-tax-processes.js';
+import { auditOverheadRule } from './rules/audit-overhead.js';
+import { selinuxDenialRateRule } from './rules/selinux-denial-rate.js';
+import systemIntelligence from '../monitoring/system-intelligence-service.js';
+import governance from '../monitoring/governance-service.js';
+import { warn as logWarn, error as logError } from '../log.js';
 
 const DEFAULT_RULES = [
   conflictingDaemonsRule,
@@ -19,6 +35,19 @@ const DEFAULT_RULES = [
   thermalRule,
   swapPressureRule,
   batteryMismatchRule,
+  zswapZramConflictRule,
+  memoryPsiPressureRule,
+  zramVmTuningRule,
+  ioSchedulerSuboptimalRule,
+  fstrimInactiveRule,
+  bootRegressionRule,
+  thermalThrottleRule,
+  governorMismatchRule,
+  dnsSlowRule,
+  networkSysctlSuboptimalRule,
+  hiddenTaxProcessesRule,
+  auditOverheadRule,
+  selinuxDenialRateRule,
 ];
 
 function asObject(value) {
@@ -37,7 +66,9 @@ function normalizeContext(raw) {
     profileKey: typeof raw.profileKey === 'string' ? raw.profileKey : null,
     profile: raw.profile && typeof raw.profile === 'object' ? raw.profile : null,
     tunableCurrentValues: asObject(raw.tunableCurrentValues),
-    tunableReadErrors: asArray(raw.tunableReadErrors)
+    tunableReadErrors: asArray(raw.tunableReadErrors),
+    intelligence: raw.intelligence && typeof raw.intelligence === 'object' ? raw.intelligence : {},
+    governance: raw.governance && typeof raw.governance === 'object' ? raw.governance : {},
   };
 }
 
@@ -82,7 +113,7 @@ export class DiagnosisService {
       if (!Array.isArray(result)) return [];
       return result.filter(isFinding);
     } catch (error) {
-      console.warn('Diagnosis rule failed:', rule?.name || 'anonymous', error);
+      logWarn('Diagnosis rule failed:', rule?.name || 'anonymous', error);
       return [{
         id: `rule-error-${rule?.name || 'anonymous'}`,
         severity: 'info',
@@ -96,7 +127,7 @@ export class DiagnosisService {
   async getFindings() {
     try {
       if (!this.monitor || !this.tuning) {
-        console.error('DiagnosisService is missing monitor/tuning dependencies');
+        logError('DiagnosisService is missing monitor/tuning dependencies');
         return [];
       }
 
@@ -111,7 +142,7 @@ export class DiagnosisService {
         ['services', servicesResult],
       ].filter(([, result]) => result.status === 'rejected');
       for (const [name, result] of rejectedInputs) {
-        console.warn(`Diagnosis input ${name} failed:`, result.reason);
+        logWarn(`Diagnosis input ${name} failed:`, result.reason);
       }
       const stats = statsResult.status === 'fulfilled' ? statsResult.value : {};
       const extendedStats = extendedResult.status === 'fulfilled' ? extendedResult.value : {};
@@ -126,10 +157,24 @@ export class DiagnosisService {
         try {
           tunableCurrentValues[entry.id] = await entry.readCurrent(this.monitor);
         } catch (error) {
-          console.warn(`Diagnosis could not read tunable ${entry.id}:`, error);
+          logWarn(`Diagnosis could not read tunable ${entry.id}:`, error);
           tunableCurrentValues[entry.id] = null;
           tunableReadErrors.push(entry.id);
         }
+      }
+
+      let intelligence = {};
+      let governanceSnapshot = {};
+      try {
+        [intelligence, governanceSnapshot] = await Promise.all([
+          systemIntelligence.getSystemIntelligence({
+            recordSnapshot: true,
+            profileKey,
+          }),
+          governance.getGovernanceSnapshot(),
+        ]);
+      } catch (error) {
+        logWarn('Diagnosis intelligence/governance snapshot failed:', error);
       }
 
       const context = normalizeContext({
@@ -139,7 +184,9 @@ export class DiagnosisService {
         profileKey,
         profile,
         tunableCurrentValues,
-        tunableReadErrors
+        tunableReadErrors,
+        intelligence,
+        governance: governanceSnapshot,
       });
 
       const findings = this.rules.flatMap(rule => this.runRule(rule, context));
@@ -174,7 +221,7 @@ export class DiagnosisService {
       return findings.sort((a, b) =>
         (SEVERITY_ORDER[a.severity] ?? 99) - (SEVERITY_ORDER[b.severity] ?? 99));
     } catch (e) {
-      console.error('Error computing diagnosis findings:', e);
+      logError('Error computing diagnosis findings:', e);
       return [];
     }
   }

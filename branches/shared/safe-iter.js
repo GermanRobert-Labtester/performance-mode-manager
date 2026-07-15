@@ -1,6 +1,8 @@
 // Safe iteration helpers. forEach/map that throw mid-way leave partial work and
 // silent failures; these continue with logging and skip nullish entries.
 
+import { warn as logWarn } from './log.js';
+
 export function forEachSafe(items, fn, { label = 'forEachSafe', skipNull = true } = {}) {
   if (items == null) return 0;
   const list = Array.isArray(items) ? items : Array.from(items ?? []);
@@ -14,7 +16,7 @@ export function forEachSafe(items, fn, { label = 'forEachSafe', skipNull = true 
       fn(item, current);
       handled += 1;
     } catch (error) {
-      console.warn(`${label} failed at index ${current}:`, error?.message || error);
+      logWarn(`${label} failed at index ${current}:`, error?.message || error);
     }
   }
   return handled;
@@ -29,7 +31,7 @@ export function mapSafe(items, fn, { label = 'mapSafe', skipNull = true } = {}) 
     try {
       out.push(fn(item, index));
     } catch (error) {
-      console.warn(`${label} failed at index ${index}:`, error?.message || error);
+      logWarn(`${label} failed at index ${index}:`, error?.message || error);
     }
   });
   return out;

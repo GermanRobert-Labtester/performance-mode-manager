@@ -11,6 +11,8 @@ import { atIndex } from '../safe-iter.js';
 import {
   LruCache, registerCache, topK, uniqueBy, internString, onCacheInvalidate
 } from '../perf/index.js';
+import { computeGpuBusyPercents, estimateProcessPower } from './process-power-estimate.js';
+import { warn as logWarn } from '../log.js';
 
 const execFileAsync = promisify(execFile);
 const SAFE_SERVICE_NAMES = new Set(Object.keys(SAFE_SERVICES));
@@ -23,6 +25,8 @@ const SERVICES_TTL_MS = 3000;
 const CPU_DETAILS_TTL_MS = 4000;
 const DISKS_TTL_MS = 5000;
 const SYSINFO_TTL_MS = 5 * 60 * 1000;
+// Matches /proc/<pid>/fdinfo's documented DRM client accounting fields.
+const DRM_ENGINE_PATTERN = /^drm-engine-(gfx|compute):\s+(\d+)/;
 
 // One below the -20 nice floor, so real-time processes sort ahead of even the
 // most favourably niced ordinary process — which is exactly how the kernel
@@ -38,7 +42,7 @@ async function settleReaders(readers, fallback, label) {
   const results = await Promise.allSettled(readers.map(reader => reader()));
   return results.map((result, index) => {
     if (result.status === 'fulfilled') return result.value;
-    console.warn(`${label} reader ${index} failed:`, result.reason);
+    logWarn(`${label} reader ${index} failed:`, result.reason);
     return typeof fallback === 'function' ? fallback(index, result.reason) : fallback;
   });
 }
@@ -56,6 +60,8 @@ export class MonitorService {
     this.lastRaplSample = null;      // { energyUj, timestamp } for package-power delta
     this.lastRaplPower = 0;
     this.gpuSource = undefined;      // { kind: 'nvidia' } | { kind: 'amd', path } | null
+    this.gpuPowerPath = undefined;   // undefined = not probed, null = unavailable
+    this.lastGpuProcessSample = null; // { engineNs: {[pid]: number}, timestamp } for per-process GPU busy% deltas
     this.netInterface = undefined;   // undefined = not probed, null = unavailable
     this.lastNetProbe = 0;
     this.lastNetSample = null;       // { rx, tx, timestamp } for throughput deltas
@@ -251,7 +257,7 @@ export class MonitorService {
         return topK(interesting, (a, b) => b.cpu - a.cpu, 50);
       });
     } catch (e) {
-      console.error('Error getting processes:', e);
+      logWarn('Error getting processes:', e);
       return [];
     }
   }
@@ -274,7 +280,7 @@ export class MonitorService {
         timestamp: Date.now()
       };
     } catch (error) {
-      console.error('getSystemStats failed:', error);
+      logWarn('getSystemStats failed:', error);
       return { cpu: 0, ram: 0, gpu: 0, power: 0, temp: 0, timestamp: Date.now() };
     }
   }
@@ -318,7 +324,7 @@ export class MonitorService {
         try {
           disk = await this.readDiskUsage();
         } catch (error) {
-          console.warn('Root disk fallback failed:', error);
+          logWarn('Root disk fallback failed:', error);
           disk = null;
         }
       }
@@ -337,7 +343,7 @@ export class MonitorService {
         timestamp: Date.now()
       };
     } catch (error) {
-      console.error('getExtendedStats failed:', error);
+      logWarn('getExtendedStats failed:', error);
       return {
         perCoreCpu: [],
         disk: null,
@@ -361,16 +367,22 @@ export class MonitorService {
   }
 
   async readCpuDetailsUncached() {
-    const result = { governor: null, curFreqMhz: null, minFreqMhz: null, maxFreqMhz: null, turbo: null, modelName: null, coreCount: null };
+    const result = {
+      governor: null, curFreqMhz: null, minFreqMhz: null, maxFreqMhz: null,
+      turbo: null, modelName: null, coreCount: null,
+      epp: null, eppAvailable: [],
+    };
     try {
       // Batch cpufreq reads in parallel to cut serial sysfs latency.
-      const [governor, curStr, minStr, maxStr, noTurboStr, boostStr] = await Promise.all([
+      const [governor, curStr, minStr, maxStr, noTurboStr, boostStr, eppStr, eppAvailStr] = await Promise.all([
         readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor').catch(() => null),
         readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq').catch(() => null),
         readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq').catch(() => null),
         readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq').catch(() => null),
         readSysFile('/sys/devices/system/cpu/intel_pstate/no_turbo').catch(() => null),
-        readSysFile('/sys/devices/system/cpu/cpufreq/boost').catch(() => null)
+        readSysFile('/sys/devices/system/cpu/cpufreq/boost').catch(() => null),
+        readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference').catch(() => null),
+        readSysFile('/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference_available').catch(() => null),
       ]);
       if (governor) result.governor = internString(governor);
       const cur = parseInt(curStr || '', 10);
@@ -383,6 +395,10 @@ export class MonitorService {
         result.turbo = parseInt(noTurboStr, 10) === 0;
       } else if (boostStr != null) {
         result.turbo = parseInt(boostStr, 10) === 1;
+      }
+      if (eppStr) result.epp = internString(eppStr);
+      if (eppAvailStr) {
+        result.eppAvailable = eppAvailStr.trim().split(/\s+/).filter(Boolean);
       }
 
       // CPU model and core count come from os.cpus(), NOT from parsing
@@ -983,6 +999,114 @@ export class MonitorService {
     return values.length ? Math.max(...values) : 0;
   }
 
+  async findGpuPowerPath() {
+    // Mirrors findGpuSource(): AMD/Intel expose GPU-specific power via a
+    // hwmon child of the DRM device node. Not every GPU has one.
+    try {
+      const cards = (await fs.readdir('/sys/class/drm')).filter(c => /^card\d+$/.test(c));
+      for (const card of cards) {
+        const hwmonBase = `/sys/class/drm/${card}/device/hwmon`;
+        let hwmons;
+        try {
+          hwmons = await fs.readdir(hwmonBase);
+        } catch (e) {
+          continue;
+        }
+        for (const hwmon of hwmons) {
+          const candidate = `${hwmonBase}/${hwmon}/power1_input`;
+          try {
+            await fs.access(candidate);
+            return candidate;
+          } catch (e) { /* this hwmon has no power1_input */ }
+        }
+      }
+    } catch (e) { /* no drm class at all */ }
+    return null;
+  }
+
+  async readGpuPowerWatts() {
+    if (this.gpuPowerPath === undefined) {
+      this.gpuPowerPath = await this.findGpuPowerPath();
+    }
+    if (!this.gpuPowerPath) return 0;
+    try {
+      const uw = parseInt(await readSysFile(this.gpuPowerPath), 10);
+      return Number.isFinite(uw) ? uw / 1e6 : 0;
+    } catch (e) {
+      // Hot-unplugged/driver reload — re-probe next call rather than
+      // sticking at 0 for the rest of the app session.
+      this.gpuPowerPath = undefined;
+      return 0;
+    }
+  }
+
+  // Per-process GPU engine time from /proc/<pid>/fdinfo — the same source
+  // nvtop/btop's GPU panels use. /proc/<pid>/fdinfo/<fd> is a plain
+  // pseudo-file (not a symlink like /proc/<pid>/fd/<fd>), so it is not
+  // caught by safe-path.js's PROC_ESCAPE guard, which specifically targets
+  // the *fd* symlink directory.
+  async sampleGpuEngineTimes(pids) {
+    const result = {};
+    await Promise.allSettled((pids ?? []).map(async pid => {
+      const safePid = Number(pid);
+      if (!Number.isSafeInteger(safePid) || safePid <= 0) return;
+      const fdDir = `/proc/${safePid}/fdinfo`;
+      let entries;
+      try {
+        entries = await fs.readdir(fdDir);
+      } catch (e) {
+        return; // process exited, or fdinfo not accessible (not our uid)
+      }
+      let totalNs = 0;
+      let sawDrmClient = false;
+      await Promise.allSettled(entries.map(async fd => {
+        let content;
+        try {
+          content = await readSysFile(`${fdDir}/${fd}`);
+        } catch (e) {
+          return;
+        }
+        if (!content.includes('drm-driver:')) return;
+        sawDrmClient = true;
+        for (const line of content.split('\n')) {
+          const match = DRM_ENGINE_PATTERN.exec(line);
+          if (match) totalNs += parseInt(match[2], 10) || 0;
+        }
+      }));
+      if (sawDrmClient) result[safePid] = totalNs;
+    }));
+    return result;
+  }
+
+  // Combines existing CPU%/power data with the new GPU engine sampling into
+  // one ranked list. Scoped to getProcesses()'s existing top-50-by-CPU cache
+  // rather than every system process, bounding the fdinfo I/O cost.
+  async getProcessPower() {
+    try {
+      const [processes, totalPowerW, totalGpuPowerW] = await settleReaders([
+        () => this.getProcesses(),
+        () => this.readPowerDraw(),
+        () => this.readGpuPowerWatts()
+      ], (index) => index === 0 ? [] : 0, 'getProcessPower');
+
+      const pids = processes.map(p => p.pid).filter(pid => Number.isSafeInteger(pid) && pid > 0);
+      const currentSample = await this.sampleGpuEngineTimes(pids);
+      const now = Date.now();
+
+      let gpuBusyPercents = {};
+      if (this.lastGpuProcessSample) {
+        const deltaMs = now - this.lastGpuProcessSample.timestamp;
+        gpuBusyPercents = computeGpuBusyPercents(this.lastGpuProcessSample.engineNs, currentSample, deltaMs);
+      }
+      this.lastGpuProcessSample = { engineNs: currentSample, timestamp: now };
+
+      return estimateProcessPower({ processes, gpuBusyPercents, totalPowerW, totalGpuPowerW });
+    } catch (error) {
+      logWarn('getProcessPower failed:', error);
+      return [];
+    }
+  }
+
   // Reads /proc/sys/vm/swappiness (0-100). Used by the Tuning layer's
   // TUNABLE_SETTINGS registry to report the current value of the
   // "swappiness" setting, and by Diagnosis's profile-drift and
@@ -992,6 +1116,15 @@ export class MonitorService {
       const value = parseInt(await readSysFile('/proc/sys/vm/swappiness'), 10);
       return Number.isFinite(value) ? value : null;
     } catch (e) {
+      return null;
+    }
+  }
+
+  async readPageCluster() {
+    try {
+      const value = parseInt(await readSysFile('/proc/sys/vm/page-cluster'), 10);
+      return Number.isFinite(value) ? value : null;
+    } catch {
       return null;
     }
   }

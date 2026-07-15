@@ -4,6 +4,8 @@
 // bytes — mouse sequences get chopped up or turned into junk key events. This
 // module owns the whole stream while the monitor is open.
 
+import { warn as logWarn } from '../shared/log.js';
+
 const ANSI_PATTERN = /\x1b\[[0-9;]*m/g;
 
 // SGR 1006 — allow extra ;fields before M/m (Kitty, Ghostty, Windows Terminal…).
@@ -195,7 +197,7 @@ export function enableMouse(out = process.stdout) {
   try {
     out?.write?.(ENABLE_MOUSE);
   } catch (error) {
-    console.warn('Failed to enable mouse tracking:', error?.message || error);
+    logWarn('Failed to enable mouse tracking:', error?.message || error);
   }
 }
 
@@ -203,7 +205,7 @@ export function disableMouse(out = process.stdout) {
   try {
     out?.write?.(DISABLE_MOUSE);
   } catch (error) {
-    console.warn('Failed to disable mouse tracking:', error?.message || error);
+    logWarn('Failed to disable mouse tracking:', error?.message || error);
   }
 }
 

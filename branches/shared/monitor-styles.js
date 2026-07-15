@@ -7,6 +7,8 @@
 //   accentMode: 'fixed'  — carry a signature hue, but surrender it on global
 //                          themes where it would clash (see resolveAccentHex).
 //
+import { warn as logWarn } from './log.js';
+
 // That fallback is what lets these styles combine with all 23 global themes
 // without a hand-maintained matrix of per-pair overrides: a neon green that
 // looks superb on Nord is unreadable on Paper, so on Paper it simply isn't used.
@@ -185,7 +187,7 @@ export function validateStyle(style) {
 // either front-end at render time.
 const _invalid = MONITOR_STYLES.filter(style => !validateStyle(style));
 if (_invalid.length) {
-  console.warn('Some monitor styles failed validation and were ignored:', _invalid.map(s => s?.id));
+  logWarn('Some monitor styles failed validation and were ignored:', _invalid.map(s => s?.id));
   for (let i = MONITOR_STYLES.length - 1; i >= 0; i -= 1) {
     if (!validateStyle(MONITOR_STYLES[i])) MONITOR_STYLES.splice(i, 1);
   }

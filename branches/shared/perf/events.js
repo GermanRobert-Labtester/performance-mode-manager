@@ -1,5 +1,7 @@
 // Lightweight invalidation bus so writers (tuning) can drop stale monitor caches.
 
+import { warn as logWarn } from '../log.js';
+
 const listeners = new Set();
 
 export function onCacheInvalidate(listener) {
@@ -13,7 +15,7 @@ export function invalidateCaches(scope = '*', detail = {}) {
     try {
       listener(scope, detail);
     } catch (error) {
-      console.warn('Cache invalidation listener failed:', error?.message || error);
+      logWarn('Cache invalidation listener failed:', error?.message || error);
     }
   }
 }

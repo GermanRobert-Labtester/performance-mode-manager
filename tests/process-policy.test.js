@@ -27,6 +27,13 @@ test('protected desktop and manager processes are recognized', () => {
   assert.equal(isProtectedProcessName('/usr/bin/anodenum'), false);
 });
 
+test('protected patterns match mixed-case executable names', () => {
+  assert.equal(isProtectedProcessName('/usr/sbin/NetworkManager'), true);
+  assert.equal(isProtectedProcessName('/usr/bin/Xorg :0'), true);
+  assert.equal(isProtectedProcessName('/usr/bin/Xwayland'), true);
+  assert.equal(isKillableProcessName('/usr/sbin/NetworkManager'), false);
+});
+
 test('normalizeKillableProcessName rejects shell metacharacters', () => {
   assert.equal(normalizeKillableProcessName('firefox;rm -rf /'), null);
   assert.equal(normalizeKillableProcessName('chrome|bash'), null);

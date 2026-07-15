@@ -1,146 +1,58 @@
-# Performance Mode Manager
+# Performance Mode Manager v2.0
 
-> **⚠️ Deprecated (2026-07-15):** this document describes the original v1.0 `src/`
-> prototype, which is dead code — nothing in `package.json` references it. The current
-> app lives under `branches/` (GUI + TUI + shared backend). For accurate current docs,
-> see [AGENTS.md](AGENTS.md), [ARCHITECTURE.md](ARCHITECTURE.md), and
-> [BRANCHED_VERSION_README.md](BRANCHED_VERSION_README.md).
+A Fedora-focused system performance manager with **Electron GUI** and **terminal UI**, sharing one hardened backend under `branches/`.
 
-A lightweight Electron GUI for Fedora KDE Plasma that helps you optimize system performance by selectively stopping services and processes.
+## Quick start
 
-## Features
-
-✨ **Key Features:**
-- 📊 Real-time system monitoring (CPU, RAM, GPU, Power usage)
-- 🛑 Stop/start system services with a single click
-- 💾 Terminate resource-hungry processes
-- ⚡ Quick performance profiles (Balanced, Performance, Power Saver)
-- ⚙️ Custom configuration for fine-tuned control
-- 🔍 Search and filter services/processes
-- 📈 Sort processes by CPU, Memory, or Name
-
-## Installation
-
-### Prerequisites
-- Fedora 44+ with KDE Plasma
-- Node.js and npm
-- pkexec (for sudo access to systemctl)
-
-### Setup
-
-1. **Clone/Navigate to the project:**
 ```bash
-cd /home/robertsrff/performance-mode-manager
-```
-
-2. **Install dependencies:**
-```bash
+cd branched-performance-mode-manager
 npm install
+npm run start:gui   # Electron desktop app (default)
+npm run start:tui   # Terminal UI
 ```
 
-3. **Start the application:**
-```bash
-npm start
-```
+## What it does
 
-## Usage
-
-### Quick Profiles
-Click one of the quick profile buttons in the sidebar:
-- **Balanced** - No changes (baseline)
-- **Performance** - Stops non-essential services (Bluetooth, CUPS, Avahi)
-- **Power Saver** - Aggressive optimization for battery life
-- **Custom** - Manually select what to stop
-
-### Manual Control
-1. Go to the **Services** tab to stop/start system services
-2. Go to the **Processes** tab to terminate running applications
-3. Use checkboxes to select what to disable
-4. Monitor impact in real-time via system stats
-
-### System Stats
-The sidebar displays live metrics:
-- **CPU** - Processor utilization
-- **RAM** - Memory usage
-- **GPU** - Graphics processor usage
-- **Power** - Current power consumption (Watts)
-
-## Services You Can Stop
-
-Common candidates for disabling:
-- **bluetooth.service** - Bluetooth adapter (saves power)
-- **cups.service** - Printing service
-- **avahi-daemon.service** - Service discovery
-- **ModemManager.service** - Cellular modem manager
-- **irqbalance.service** - IRQ balancing daemon
-
-⚠️ **Warning:** Do not stop critical services like:
-- NetworkManager.service
-- systemd-journald.service
-- systemd-logind.service
-
-## Performance Impact
-
-Disabling unnecessary services typically provides:
-- **CPU reduction**: 2-5% lower baseline
-- **RAM savings**: 100-500 MB freed
-- **Power savings**: 0.5-2W lower draw
-- **Responsiveness**: Noticeably faster system feel
+- Apply performance profiles (Balanced, Power Saver, Performance, Extreme modes, Custom)
+- Stop/start allow-listed systemd services (Bluetooth, CUPS, Avahi, …)
+- Terminate allow-listed desktop apps (Firefox, Chrome, Steam, …) — same-UID only
+- Monitor CPU, RAM, GPU, power, temperature, disks, and processes
+- Diagnose conflicts, profile drift, thermal pressure, swap pressure
+- Estimate per-process CPU/GPU power draw
+- Manage kernel cmdline parameters and optional dependencies (gated sensitive flows)
 
 ## Architecture
 
 ```
-performance-mode-manager/
-├── src/
-│   ├── main.js           # Electron main process
-│   ├── preload.js        # Preload script for IPC
-│   ├── renderer.js       # Frontend logic
-│   ├── ipc-handler.js    # IPC event handlers
-│   ├── index.html        # UI markup
-│   └── styles.css        # Styling
-├── package.json
-└── README.md
+branches/
+├── shared/   # monitor-service, tuning-service, diagnosis-service, apply-fix.js
+├── gui/      # Electron (main.js, gui-renderer.js, enhanced-index.html)
+└── tui/      # Terminal UI (tui-app.js)
 ```
 
-## System Requirements
+Legacy v1 `src/` was removed 2026-07-15. See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md) for the full map.
 
-- **OS**: Fedora 44 with KDE Plasma
-- **RAM**: 2GB minimum
-- **Disk**: 100MB
-- **Permissions**: Needs sudo access via pkexec
+## Documentation
 
-## Troubleshooting
+| Doc | Purpose |
+|-----|---------|
+| [START_HERE.md](START_HERE.md) | First-run walkthrough |
+| [BRANCHED_QUICKSTART.md](BRANCHED_QUICKSTART.md) | Examples by use case |
+| [BRANCHED_FEATURES.md](BRANCHED_FEATURES.md) | Feature tables |
+| [BRANCHED_VERSION_README.md](BRANCHED_VERSION_README.md) | Multi-version overview |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Technical architecture |
+| [AGENTS.md](AGENTS.md) | Maintainer / AI agent checklist |
 
-### "Command not found" errors
-- Install missing system utilities: `dnf install -y psmisc procps-ng`
+## Development
 
-### pkexec password prompts
-- Install: `dnf install -y polkit-kde-agent-1`
-
-### GPU stats showing 0%
-- Install: `dnf install -y nvidia-utils` (for NVIDIA GPUs)
-
-### Application won't start
-- Clear cache: `rm -rf ~/.cache/electron`
-- Reinstall: `npm install --force`
-
-## Building for Distribution
-
-To create a standalone executable:
 ```bash
-npm run build
+npm test        # 113 tests (node --test)
+npm run lint    # ESLint
+PMM_DEBUG=1 npm run start:gui   # Verbose warn/debug logging
 ```
 
-This creates a desktop package under `dist/`.
+## Requirements
 
-## License
-
-MIT
-
-## Contributing
-
-Bug reports and feature requests welcome! Please test thoroughly before stopping critical services.
-
-## Version
-
-**v1.0.0** - Initial release
+- Fedora 44+ (developed on KDE Plasma; backend is distro-generic where possible)
+- Node.js 18+
+- `pkexec` / `sudo` + `ksshaskpass` for privileged operations

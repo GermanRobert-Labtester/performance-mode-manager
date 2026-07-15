@@ -36,5 +36,13 @@
     "gaming",
     "electron",
     "terminal"
-  ]
+  ],
+  "build": {
+    "appId": "com.performancemodemanager.app",
+    "linux": {
+      "target": ["rpm"],
+      "category": "System",
+      "depends": ["ksshaskpass"]
+    }
+  }
 }

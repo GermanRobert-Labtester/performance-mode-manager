@@ -7,6 +7,7 @@
 // driven by the data-* attributes set on the monitor root. That is why adding a
 // style here is a palette entry plus a CSS rule, not a new render path.
 
+import { warn as logWarn } from './log.js';
 import {
   MONITOR_FIELDS, MONITOR_FIELD_IDS, MONITOR_LAYOUTS, MONITOR_LAYOUT_IDS,
   DEFAULT_LAYOUT, LEGEND_POSITIONS, DEFAULT_LEGEND, SINGLE_PANEL_LAYOUTS
@@ -396,13 +397,13 @@ export class MonitorView {
           try {
             this.settings.fields[id] = box.checked;
             this.save();
-            this.refresh()?.catch?.(error => console.warn('Monitor refresh after field toggle failed:', error));
+            this.refresh()?.catch?.(error => logWarn('Monitor refresh after field toggle failed:', error));
           } catch (error) {
-            console.warn('Monitor field toggle failed:', error);
+            logWarn('Monitor field toggle failed:', error);
           }
         }, { signal });
       } catch (error) {
-        console.warn('Monitor field bind failed:', error);
+        logWarn('Monitor field bind failed:', error);
       }
     });
 
@@ -436,7 +437,7 @@ export class MonitorView {
           this.save();
           this.applyAttributes();
         } catch (error) {
-          console.warn('Legend option update failed:', error);
+          logWarn('Legend option update failed:', error);
         }
       }, { signal });
     });
@@ -450,7 +451,7 @@ export class MonitorView {
           this.save();
           this.applyAttributes();
         } catch (error) {
-          console.warn('Monitor text toggle failed:', error);
+          logWarn('Monitor text toggle failed:', error);
         }
       }, { signal });
     });
@@ -569,10 +570,10 @@ export class MonitorView {
         if (event.key === 'r' || event.key === 'R') {
           if (event.target.closest('input, textarea, select')) return;
           event.preventDefault();
-          this.refresh()?.catch?.(error => console.warn('Monitor refresh shortcut failed:', error));
+          this.refresh()?.catch?.(error => logWarn('Monitor refresh shortcut failed:', error));
         }
       } catch (error) {
-        console.warn('Monitor keyboard navigation failed:', error);
+        logWarn('Monitor keyboard navigation failed:', error);
       }
     });
 
@@ -631,7 +632,7 @@ export class MonitorView {
     try {
       await this.refreshPromise;
     } catch (error) {
-      console.warn('Monitor refresh failed:', error);
+      logWarn('Monitor refresh failed:', error);
       refreshError = error;
     } finally {
       this.refreshPromise = null;
@@ -659,7 +660,7 @@ export class MonitorView {
     try {
       this.stats = await this.getStats();
     } catch (e) {
-      console.warn('Extended stats fetch failed:', e);
+      logWarn('Extended stats fetch failed:', e);
       container.innerHTML = loadingState(t('extendedStatsFailed'), { error: true });
       return;
     }
@@ -684,7 +685,7 @@ export class MonitorView {
           ...builder(this.stats, { processView: this.settings.processView })
         });
       } catch (error) {
-        console.warn(`Monitor card "${field.id}" failed:`, error);
+        logWarn(`Monitor card "${field.id}" failed:`, error);
       }
     }
     return cards;

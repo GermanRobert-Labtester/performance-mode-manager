@@ -1102,6 +1102,18 @@
           <button type="button" class="tab-btn" id="tab-monitor" data-tab="monitor" role="tab" aria-controls="monitor" aria-selected="false" tabindex="-1" data-i18n="systemMonitor">System Monitor</button>
           <button type="button" class="tab-btn" id="tab-modes" data-tab="modes" role="tab" aria-controls="modes" aria-selected="false" tabindex="-1" data-i18n="modesCustom">Modes & Custom</button>
           <button type="button" class="tab-btn" id="tab-diagnostics" data-tab="diagnostics" role="tab" aria-controls="diagnostics" aria-selected="false" tabindex="-1" data-i18n="diagnostics">Diagnostics</button>
+          <button type="button" class="tab-btn" id="tab-power" data-tab="power" role="tab" aria-controls="power" aria-selected="false" tabindex="-1" data-i18n="power">Power</button>
+          <button type="button" class="tab-btn" id="tab-intelligence" data-tab="intelligence" role="tab" aria-controls="intelligence" aria-selected="false" tabindex="-1" data-i18n="intelligence">Intelligence</button>
+          <button type="button" class="tab-btn" id="tab-governance" data-tab="governance" role="tab" aria-controls="governance" aria-selected="false" tabindex="-1" data-i18n="governance">Governance</button>
+          <button type="button" class="tab-btn" id="tab-amd" data-tab="amd" role="tab" aria-controls="amd" aria-selected="false" tabindex="-1" data-i18n="amd">AMD</button>
+          <button type="button" class="tab-btn" id="tab-firmware" data-tab="firmware" role="tab" aria-controls="firmware" aria-selected="false" tabindex="-1" data-i18n="firmware">Firmware</button>
+          <button type="button" class="tab-btn" id="tab-kernel-params" data-tab="kernel-params" role="tab" aria-controls="kernel-params" aria-selected="false" tabindex="-1" data-i18n="kernelParams">Kernel Params</button>
+          <button type="button" class="tab-btn" id="tab-dependencies" data-tab="dependencies" role="tab" aria-controls="dependencies" aria-selected="false" tabindex="-1" data-i18n="dependencies">Dependencies</button>
+          <button type="button" class="tab-btn" id="tab-health" data-tab="health" role="tab" aria-controls="health" aria-selected="false" tabindex="-1" data-i18n="health">Health</button>
+          <button type="button" class="tab-btn" id="tab-stability" data-tab="stability" role="tab" aria-controls="stability" aria-selected="false" tabindex="-1" data-i18n="stability">Stability</button>
+          <button type="button" class="tab-btn" id="tab-psi" data-tab="psi" role="tab" aria-controls="psi" aria-selected="false" tabindex="-1" data-i18n="psi">Pressure</button>
+          <button type="button" class="tab-btn" id="tab-advanced" data-tab="advanced" role="tab" aria-controls="advanced" aria-selected="false" tabindex="-1" data-i18n="advanced">Advanced</button>
+          <button type="button" class="tab-btn" id="tab-systemd" data-tab="systemd" role="tab" aria-controls="systemd" aria-selected="false" tabindex="-1" data-i18n="systemd">System</button>
           <button type="button" class="tab-btn" id="tab-info" data-tab="info" role="tab" aria-controls="info" aria-selected="false" tabindex="-1" data-i18n="info">Info</button>
         </div>
 
@@ -1201,6 +1213,110 @@
           <p class="monitor-hint" data-i18n="diagnosticsHint">Checks for conflicting power tools, profile drift, thermal warnings, and more.</p>
           <div class="diagnostics-list" id="diagnostics-content" role="list" aria-live="polite" aria-busy="true" data-i18n-attr="aria-label:diagnosticsList">
             <div class="loading">Checking system…</div>
+          </div>
+        </div>
+
+        <!-- Power Tab -->
+        <div id="power" class="tab-content" role="tabpanel" aria-labelledby="tab-power" hidden>
+          <h2 data-i18n="power">Power</h2>
+          <p class="monitor-hint" data-i18n="powerHint">Estimated per-process CPU and GPU power draw, based on CPU% share and real GPU engine-time sampling.</p>
+          <div id="power-content" role="list" aria-busy="true">
+            <div class="loading">Sampling CPU/GPU power…</div>
+          </div>
+        </div>
+
+        <div id="intelligence" class="tab-content" role="tabpanel" aria-labelledby="tab-intelligence" hidden>
+          <h2 data-i18n="intelligence">Intelligence</h2>
+          <p class="monitor-hint" data-i18n="intelHint">Memory/zram analytics, boot timeline diffs, I/O scheduler guidance, and PSI pressure warnings.</p>
+          <div id="intelligence-content" aria-busy="true">
+            <div class="loading" data-i18n="intelSampling">Sampling system intelligence…</div>
+          </div>
+        </div>
+
+        <div id="governance" class="tab-content" role="tabpanel" aria-labelledby="tab-governance" hidden>
+          <h2 data-i18n="governance">Governance</h2>
+          <p class="monitor-hint" data-i18n="govHint">Process impact ranking, cgroup limits, Flatpak sandboxes, health reports, and config snapshots.</p>
+          <div id="governance-content" aria-busy="true">
+            <div class="loading" data-i18n="govSampling">Sampling governance data…</div>
+          </div>
+        </div>
+
+        <div id="amd" class="tab-content" role="tabpanel" aria-labelledby="tab-amd" hidden>
+          <h2 data-i18n="amd">AMD</h2>
+          <p class="monitor-hint" data-i18n="amdHint">RyzenAdj APU power, amdgpu telemetry, P-State, ROCm, AGESA, and firmware tracking.</p>
+          <div id="amd-content" aria-busy="true">
+            <div class="loading" data-i18n="amdSampling">Sampling AMD telemetry…</div>
+          </div>
+        </div>
+
+        <div id="firmware" class="tab-content" role="tabpanel" aria-labelledby="tab-firmware" hidden>
+          <h2 data-i18n="firmware">Firmware</h2>
+          <p class="monitor-hint" data-i18n="fwHint">fwupd/LVFS dashboard, update policies, staging, OEM channels, and laptop platform controls.</p>
+          <div id="firmware-content" aria-busy="true">
+            <div class="loading" data-i18n="fwSampling">Sampling firmware status…</div>
+          </div>
+        </div>
+
+        <!-- Kernel Params Tab -->
+        <div id="kernel-params" class="tab-content" role="tabpanel" aria-labelledby="tab-kernel-params" hidden>
+          <h2 data-i18n="kernelParams">Kernel Params</h2>
+          <p class="monitor-hint" data-i18n="kernelParamsHint">Toggle known kernel command-line parameters via grubby. Changes take effect after your next reboot.</p>
+          <div id="kernel-params-content" role="list" aria-busy="true">
+            <div class="loading">Loading kernel parameters…</div>
+          </div>
+        </div>
+
+        <!-- Dependencies Tab -->
+        <div id="dependencies" class="tab-content" role="tabpanel" aria-labelledby="tab-dependencies" hidden>
+          <h2 data-i18n="dependencies">Dependencies</h2>
+          <p class="monitor-hint" data-i18n="dependenciesHint">Optional helpers this app can use for safer privileged actions.</p>
+          <div id="dependencies-content" role="list" aria-busy="true">
+            <div class="loading">Checking dependency status…</div>
+          </div>
+        </div>
+
+        <!-- System Health Tab -->
+        <div id="health" class="tab-content" role="tabpanel" aria-labelledby="tab-health" hidden>
+          <h2 data-i18n="health">Health</h2>
+          <p class="monitor-hint" data-i18n="hlHint">DNS cache, journal, USB autosuspend, coredumps, SMART, package caches, env/locale, timers, and kernel messages.</p>
+          <div id="health-content" aria-busy="true">
+            <div class="loading" data-i18n="hlSampling">Sampling system health…</div>
+          </div>
+        </div>
+
+        <!-- Stability Tab -->
+        <div id="stability" class="tab-content" role="tabpanel" aria-labelledby="tab-stability" hidden>
+          <h2 data-i18n="stability">Stability</h2>
+          <p class="monitor-hint" data-i18n="stHint">Watchdog, OOM, hung tasks, scheduler presets, process priorities, C-states, and power-daemon conflicts.</p>
+          <div id="stability-content" aria-busy="true">
+            <div class="loading" data-i18n="stSampling">Sampling stability data…</div>
+          </div>
+        </div>
+
+        <!-- PSI Tab -->
+        <div id="psi" class="tab-content" role="tabpanel" aria-labelledby="tab-psi" hidden>
+          <h2 data-i18n="psi">Pressure</h2>
+          <p class="monitor-hint" data-i18n="psiHint">Live CPU/memory/I/O stall metrics, cgroup breakdown, triggers, snapshots, and kernel correlation.</p>
+          <div id="psi-content" aria-busy="true">
+            <div class="loading" data-i18n="psiSampling">Sampling pressure stall information…</div>
+          </div>
+        </div>
+
+        <!-- Advanced Tuning Tab -->
+        <div id="advanced" class="tab-content" role="tabpanel" aria-labelledby="tab-advanced" hidden>
+          <h2 data-i18n="advanced">Advanced</h2>
+          <p class="monitor-hint" data-i18n="advHint">Realtime scheduling, THP, NUMA, kernel modules, deep I/O, TCP congestion, and RPS/RFS.</p>
+          <div id="advanced-content" aria-busy="true">
+            <div class="loading" data-i18n="advSampling">Sampling advanced tuning data…</div>
+          </div>
+        </div>
+
+        <!-- System Administration Tab -->
+        <div id="systemd" class="tab-content" role="tabpanel" aria-labelledby="tab-systemd" hidden>
+          <h2 data-i18n="systemd">System</h2>
+          <p class="monitor-hint" data-i18n="sysHint">Package boot impact, systemd security, timers, cron migration, /etc/ config tracking, and desktop session controls.</p>
+          <div id="systemd-content" aria-busy="true">
+            <div class="loading" data-i18n="sysSampling">Sampling system administration data…</div>
           </div>
         </div>
 

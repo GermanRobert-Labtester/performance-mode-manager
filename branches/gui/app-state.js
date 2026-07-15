@@ -1,6 +1,7 @@
 // Small observable store for application data. Preferences remain owned by
 // their focused managers, while shared runtime state has one mutation path.
 import { safeJsonParseObject, safeJsonStringify } from '../shared/safe-json.js';
+import { warn as logWarn } from './log.js';
 
 export class AppState {
   constructor(initialState, {
@@ -101,7 +102,7 @@ export class AppState {
         subscription.value = value;
         subscription.listener(value, previous, this.state);
       } catch (error) {
-        console.warn('AppState subscriber failed:', error);
+        logWarn('AppState subscriber failed:', error);
       }
     }
   }
@@ -129,7 +130,7 @@ export class AppState {
       this.storage.setItem(this.persistKey, payload);
     } catch (error) {
       // Quota or private mode — preferences are optional.
-      console.warn('AppState persist failed:', error?.message || error);
+      logWarn('AppState persist failed:', error?.message || error);
     }
   }
 

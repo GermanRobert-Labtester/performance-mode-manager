@@ -1,6 +1,7 @@
 import { t } from './i18n.js';
 import { trapFocus } from './a11y.js';
 import { storageParse, storageSetJson } from './storage.js';
+import { warn as logWarn } from './log.js';
 
 const STORAGE_KEY = 'notificationPreferences';
 const HISTORY_KEY = 'notificationHistory';
@@ -62,7 +63,7 @@ export class NotificationManager {
       historyOk = storageSetJson(HISTORY_KEY, this.history);
     }
     if (!prefsOk || !historyOk) {
-      console.warn('Notification preferences/history could not be fully persisted (storage quota or unavailable).');
+      logWarn('Notification preferences/history could not be fully persisted (storage quota or unavailable).');
     }
   }
 

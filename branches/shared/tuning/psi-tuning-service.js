@@ -1,0 +1,108 @@
+// PSI-triggered remediation: renice, ionice, drop_caches, zram hint, oomd-style kill.
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import fs from 'fs/promises';
+import monitor from '../monitoring/monitor-service.js';
+import tuning from './tuning-service.js';
+import desktopStabilityTuning from './desktop-stability-tuning-service.js';
+import { PRIORITY_RULES } from '../monitoring/desktop-stability-intelligence.js';
+import { pickOomdKillCandidate, PSI_REMEDIATION_ACTIONS } from '../monitoring/psi-intelligence.js';
+import { isProtectedProcessName } from './process-policy.js';
+import { assertSafeSystemPath } from '../safe-path.js';
+
+const execFileAsync = promisify(execFile);
+
+export class PsiTuningService {
+  async applyRemediation(actionId, authSession = null) {
+    const meta = PSI_REMEDIATION_ACTIONS[actionId];
+    if (!meta) return { success: false, error: 'Unknown remediation action' };
+
+    switch (actionId) {
+      case 'renice_background':
+        return this.reniceBackground(authSession);
+      case 'ionice_idle':
+        return this.ioniceBackground(authSession);
+      case 'drop_caches':
+        return this.dropCaches(authSession);
+      case 'zram_compact':
+        return this.zramCompactHint(authSession);
+      case 'oomd_kill':
+        return this.proactiveOomKill(authSession);
+      case 'notify':
+      case 'snapshot':
+        return { success: true, action: actionId, note: 'Handled by trigger monitor' };
+      default:
+        return { success: false, error: 'Action not implemented' };
+    }
+  }
+
+  async reniceBackground(authSession) {
+    const processes = await monitor.getProcesses();
+    const results = [];
+    for (const proc of processes ?? []) {
+      if (!proc?.pid || !proc?.name) continue;
+      if (isProtectedProcessName(proc.name)) continue;
+      if ((proc.nice ?? 0) < 5) continue;
+      if (!/index|tracker|baloo|updatedb|docker|flatpak|dnf|packagekit/i.test(proc.name)) continue;
+      const result = await desktopStabilityTuning.applyProcessNice(proc.pid, Math.min(19, (proc.nice ?? 0) + 5), authSession);
+      results.push({ pid: proc.pid, name: proc.name, ...result });
+    }
+    const ok = results.some(r => r.success);
+    return { success: ok, action: 'renice_background', results };
+  }
+
+  async ioniceBackground(authSession) {
+    const processes = await monitor.getProcesses();
+    const results = [];
+    for (const proc of processes ?? []) {
+      if (!proc?.pid || !proc?.name) continue;
+      if (isProtectedProcessName(proc.name)) continue;
+      if (!/dnf|packagekit|flatpak|docker|make|gcc|rustc/i.test(proc.name)) continue;
+      const result = await desktopStabilityTuning.applyProcessIonice(proc.pid, 3, 7, authSession);
+      results.push({ pid: proc.pid, name: proc.name, ...result });
+    }
+    const ok = results.some(r => r.success);
+    return { success: ok, action: 'ionice_idle', results };
+  }
+
+  async dropCaches(authSession) {
+    try {
+      const path = assertSafeSystemPath('/proc/sys/vm/drop_caches', { forWrite: true });
+      await fs.writeFile(path, '1\n', 'utf8');
+      return { success: true, action: 'drop_caches' };
+    } catch (error) {
+      if (!authSession) return { success: false, error: error?.message || String(error) };
+      return authSession.runPrivileged('bash', ['-c', 'echo 1 > /proc/sys/vm/drop_caches']);
+    }
+  }
+
+  async zramCompactHint(authSession) {
+    try {
+      await execFileAsync('zramctl', [], { timeout: 5000 });
+      if (authSession) {
+        return authSession.runPrivileged('bash', ['-c', 'for d in /sys/block/zram*/compact; do [ -w "$d" ] && echo 1 > "$d"; done']);
+      }
+      return { success: true, action: 'zram_compact', note: 'zramctl present — compaction sysfs may require root' };
+    } catch {
+      return { success: false, error: 'zramctl not available' };
+    }
+  }
+
+  async proactiveOomKill(_authSession) {
+    const processes = await monitor.getProcesses();
+    const enriched = (processes ?? []).map(p => ({
+      pid: p.pid,
+      name: p.name,
+      cpu: p.cpu,
+      memoryMb: p.memory,
+    }));
+    const candidate = pickOomdKillCandidate(enriched, PRIORITY_RULES);
+    if (!candidate) return { success: false, error: 'No killable candidate found' };
+    if (isProtectedProcessName(candidate.name)) {
+      return { success: false, error: 'Candidate is protected' };
+    }
+    return tuning.killProcess(candidate.pid);
+  }
+}
+
+export default new PsiTuningService();

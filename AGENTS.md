@@ -6,22 +6,21 @@ without shared memory of each other's work. **This file is the single source of 
 "what's already done" — check it and the actual source before re-implementing anything.**
 If you finish notable work, update this file so the next agent doesn't redo it.
 
-Last updated: 2026-07-15, at working-repo commit `644ec5e` (release snapshot `0.10.5`).
+Last updated: 2026-07-15. HEAD is `0fede11`; the Per-Process Power Attribution work and the
+Sensitive Action Confirmation Flow / Kernel Parameter Manager / Dependency Manager work
+described in §3 below are both present in the working tree but **not yet committed** —
+check `git status` before assuming either is absent just because it postdates `644ec5e`
+(release snapshot `0.10.5`).
 
 ## 1. What's live vs. dead code
 
 - **`package.json`'s real entry points:** `branches/gui/main.js` (GUI, `npm start` /
   `npm run start:gui`) and `branches/tui/tui-app.js` (TUI, `npm run start:tui`).
-- **`src/` is legacy v1 and is not part of the shipped app.** Nothing in `package.json`
-  references it. It still contains an older, weaker IPC implementation
-  (`src/ipc-handler.js` builds shell commands via string interpolation instead of
-  `execFile`/allowlists). A security review on 2026-07-15 confirmed it's unreachable and
-  therefore not a live vulnerability, but **do not "fix" security issues in `src/`** —
-  that work is superseded by `branches/shared/`. The only valid fix for `src/` is
-  deleting it outright, which is an open, deliberately-deferred decision (ask the user
-  before doing it).
+- **Legacy `src/` was removed 2026-07-15** (6 files, ~42KB). It was an unreachable v1
+  prototype with weaker IPC (`exec` + string interpolation). All live code is under
+  `branches/`.
 - **Top-level docs `README.md`, `QUICKSTART.md`, `USAGE_GUIDE.md`, `PROJECT_SUMMARY.md`,
-  `INDEX.md`** describe that legacy v1 `src/` app, not the current one. They carry
+  `INDEX.md`** still describe that removed v1 app for historical reference. They carry
   deprecation banners pointing here. Don't treat their architecture claims as current.
 
 ## 2. Current architecture
@@ -30,12 +29,19 @@ Last updated: 2026-07-15, at working-repo commit `644ec5e` (release snapshot `0.
 branches/
 ├── shared/                          # Backend, used by both GUI and TUI
 │   ├── monitoring/monitor-service.js   # Read-only system stats (CPU/RAM/GPU/power/...)
+│   ├── monitoring/{memory,boot,storage,process-governance,security-performance,amd}-intelligence.js
+│   ├── monitoring/{system-intelligence,governance,amd}-service.js  # Live read orchestrators
+│   ├── reporting/{health-report,benchmark}-service.js  # Markdown reports, stress-ng harness
 │   ├── tuning/
 │   │   ├── tuning-service.js            # Mutating actions: kill process, apply profile,
 │   │   │                                # sysctl-style tuning. Privileged-command allowlist,
 │   │   │                                # rate limiting, same-uid enforcement on killProcess.
 │   │   ├── core-profiles.js             # Profile/service metadata (Balanced/Performance/...)
 │   │   ├── tunable-settings.js          # TUNABLE_SETTINGS registry + per-setting validate()
+│   │   ├── cgroup-limits-service.js     # cgroup v2 user.slice limits + persistence
+│   │   ├── config-snapshot-service.js   # Timestamped config snapshots + rollback
+│   │   ├── ryzenadj-service.js          # RyzenAdj profiles + systemd units
+│   │   ├── amd-gpu-tuning-service.js    # AMDGPU DPM level writes
 │   │   └── process-policy.js            # Protected/killable process allow-deny lists
 │   ├── diagnosis/
 │   │   ├── diagnosis-service.js         # getFindings() ONLY — strictly read-only, no applyFix
@@ -56,6 +62,8 @@ branches/
 │   ├── main.js, preload.cjs             # Main process + contextBridge (contextIsolation,
 │   │                                    # sandbox, nodeIntegration:false, IPC channel allowlist)
 │   ├── gui-renderer.js, gui-dom.js, gui-monitor.js, gui-processes.js, gui-diagnostics.js,
+│   │   gui-intelligence.js, gui-governance.js, gui-amd.js, gui-power.js, gui-kernel-params.js,
+│   │   gui-dependencies.js,
 │   │   appearance.js, enhanced-index.html, gui-themes.css (25 themes), gui-monitor.css
 │   ├── a11y.js                          # Accessibility helpers (WCAG AA contrast, focus states)
 │   ├── i18n.js + locales/{en,ar}.json   # i18n with RTL fallback
@@ -71,7 +79,7 @@ branches/
 
 `bin/performance-mode-manager` is a thin launcher script (`npm --prefix <repo> start`).
 `.eslintrc.cjs` configures ESLint (`npm run lint`); `tests/` holds the `node --test` suite
-(`npm test`, 60 tests as of this writing).
+(`npm test`, 176 tests as of this writing).
 
 ## 3. Already implemented — do not re-implement
 
@@ -88,6 +96,9 @@ add one of these from scratch, **stop and read the existing file first**:
   subscriptions) + `branches/gui/storage.js`.
 - ✅ Error recovery: `branches/shared/error-recovery.js` — retry, exponential backoff with
   bound, timeout, per-key serialization, metrics.
+- ✅ Sandboxed GUI module graph: browser-safe utilities live outside Node-only modules;
+  `tests/gui-import-graph.test.js` prevents renderer imports from pulling in Node built-ins
+  and leaving the visible GUI inert before event handlers mount.
 - ✅ Input-safety hardening:
   - `branches/shared/safe-path.js` — proc/sys path allowlists, traversal/symlink/null-byte
     guards, separate (narrower) write-root allowlist.
@@ -97,7 +108,191 @@ add one of these from scratch, **stop and read the existing file first**:
     rejection
 - ✅ Perf utilities: `branches/shared/perf/` (LRU cache, memoize, topK, binary search,
   debounce/throttle, string interning, cache registry).
-- ✅ Full test suite: `tests/*.test.js` (60 tests, `npm test`), `.eslintrc.cjs` (`npm run
+- ✅ Per-Process Power Attribution (uncommitted as of this writing — see the note above):
+  `branches/shared/monitoring/{process-power-estimate,powertop-service}.js` +
+  `MonitorService.{findGpuPowerPath,readGpuPowerWatts,sampleGpuEngineTimes,getProcessPower}`.
+  Real per-process GPU engine busy% from `/proc/<pid>/fdinfo` (`drm-engine-gfx`/
+  `-compute` deltas — confirmed working against real `chrome`/`kwin_wayland` DRM
+  clients on this machine), proportional CPU/GPU wattage estimates (`estGpuPowerW` is
+  `null`, not `0`, when no GPU power sensor exists — that distinction matters, don't
+  collapse it), and an optional sudo-mode `powertop` CSV cross-check whose column-name
+  assumptions are **unverified against a live `sudo powertop` run** (no root password
+  was available in the session that wrote it) — it degrades to `unavailable` rather than
+  showing wrong numbers, but if you have root, it's worth a real `sudo powertop --csv`
+  run to confirm the parser actually finds the right columns on this machine. GUI "Power"
+  tab (`branches/gui/gui-power.js`), TUI Power screen (`p` key in `tui-app.js` — manually
+  smoke-tested against real processes on this machine, ranked list and refresh both work).
+- ✅ Sensitive Action Confirmation Flow, Kernel Parameter Manager, Dependency Manager
+  (uncommitted as of this writing — see the note above): `branches/shared/tuning/
+  {sensitive-auth,kernel-cmdline-service,dependency-service}.js`. This app's first
+  boot/hardware-risk-tier mutation: a three-gate human confirmation (dry-run → two
+  fresh sudo+ksshaskpass/pkexec authentications → 15s+checkbox final gate, no further
+  prompt) gates a curated, `grubby`-based kernel command-line parameter manager.
+  **Important:** this system uses Fedora BLS — `/etc/default/grub`'s `GRUB_CMDLINE_LINUX`
+  is empty and two leftover lines in it are inert; the real source is
+  `/etc/kernel/cmdline`, and `grubby --update-kernel=ALL` is the correct write path, not
+  hand-editing GRUB config (confirmed by reading this exact machine's config). **Documented,
+  unverified-in-session assumption:** gate 3 skipping a third prompt relies on `sudo`'s
+  credential cache surviving across separate `execFile('sudo', ...)` calls without a
+  controlling TTY — confirmed in principle (`ksshaskpass` present, `sudo` confirmed to
+  require an askpass helper here) but never run through end-to-end with a real password,
+  since doing that automatically would defeat the human-in-the-loop point of the feature.
+  If gate 3 does prompt in practice, that's a safe degradation, not a bug — worth
+  confirming on first real use. Dry-run stage of the TUI Kernel Params screen (`k` key)
+  was smoke-tested live on this machine (parameter selection → value entry → dry-run
+  diff → safe cancel, never reaching a real `grubby` call); the TUI Dependencies screen
+  (`s` key) was smoke-tested against `ksshaskpass`'s real installed status here. GUI tabs:
+  "Kernel Params" (`branches/gui/gui-kernel-params.js`), "Dependencies"
+  (`branches/gui/gui-dependencies.js`) — GUI launch was smoke-tested for startup errors
+  only, not visually confirmed (no screenshot tooling in that session).
+- ✅ Privileged Web API hardening: `branches/gui/security-policy.js` — Chromium
+  `disable-blink-features`, expanded `Permissions-Policy`, and Electron session
+  permission guards for WebBluetooth/WebUSB/WebSerial/WebHID/WebGPU/etc. (uncommitted).
+- ✅ Legacy `src/` removal + CSP/font alignment: header CSP in `security-policy.js` now
+  matches `enhanced-index.html` Google Fonts allowances (uncommitted).
+- ✅ Debug-gated logging: `branches/shared/log.js` + `branches/gui/log.js` — production
+  paths stay quiet; set `PMM_DEBUG=1` (or `NODE_ENV=development`) for verbose warns.
+- ✅ Top-level docs (`README.md`, `QUICKSTART.md`, `USAGE_GUIDE.md`, `PROJECT_SUMMARY.md`,
+  `INDEX.md`, `GETTING_STARTED.md`) rewritten for `branches/` (2026-07-15).
+- ✅ System Intelligence (Memory/Boot/Storage — uncommitted as of this writing):
+  `branches/shared/monitoring/{memory-intelligence,boot-intelligence,storage-intelligence,
+  system-intelligence-service}.js` — live zramctl compression analytics, PSI memory-pressure
+  early warning, zswap/zram conflict detection, zram-optimal VM tuning
+  (`swappiness=180`, `page-cluster=0`), systemd-analyze boot timeline snapshots/diffs with
+  SVG plot capture (`~/.config/performance-mode-manager/boot-plot.svg`), service optimization
+  hints, initrd size/module hints, block-device I/O scheduler recommendations, diskstats-based
+  I/O latency sampling, fstrim.timer health, optional `filefrag` fragmentation on `$HOME`.
+  Six diagnosis rules wire findings into `apply-fix.js` (`disableZswap`, `applyZramVmTuning`,
+  `applyIoScheduler`, `maskService`, `enableTimer`). GUI Intelligence tab
+  (`branches/gui/gui-intelligence.js`, `i` key / Intelligence tab), TUI `i` screen. One-click
+  actions from Intelligence tab via `applyIntelligenceFix` IPC. **Not implemented (by design
+  or scope):** zram-generator algorithm writes (recommendations only), full initrd
+  lspci/lsusb module stripping workflow, eBPF `biolatency` histograms, in-GUI SVG boot diff
+  overlay (path + inline preview only).
+- ✅ CPU/Thermal & Network Intelligence (uncommitted as of this writing):
+  `branches/shared/monitoring/{cpu-thermal-intelligence,network-intelligence}.js` extended
+  through `system-intelligence-service.js` — thermal zone + optional `lm_sensors` reads,
+  frequency-based throttle detection with persistent thermal history
+  (`~/.config/performance-mode-manager/thermal-history.json`), sparkline + load correlation,
+  context-aware governor/EPP recommendations, one-click `applyContextGovernor` /
+  `setEnergyPerformancePreference`. Network: DNS latency probes (system/1.1.1.1/8.8.8.8),
+  gateway ping RTT, Wi-Fi signal (`iw`/`/proc/net/wireless`), `/proc/net/dev` throughput
+  sampling, optional loopback `iperf3`, sysctl profiling + runtime `applyNetworkSysctl`,
+  suggested `/etc/sysctl.d/` drop-in text. Four diagnosis rules (`thermal-throttle`,
+  `governor-mismatch`, `dns-slow`, `network-sysctl-suboptimal`). GUI Intelligence tab
+  sections + TUI `i` screen. **Not implemented:** persistent auto-governor daemon loop,
+  writing `/etc/sysctl.d/` files (runtime sysctl only), full iperf3 gateway tests without a
+  server.
+- ✅ AMD CPU/APU/GPU Management (uncommitted as of this writing):
+  `branches/shared/monitoring/{amd-intelligence,amd-service}.js`, `branches/shared/tuning/
+  {ryzenadj-service,amd-gpu-tuning-service}.js` — RyzenAdj `--info` parsing + gaming/battery/
+  compile APU profiles with systemd unit generation, per-scenario profile recommendation
+  (Lutris/compile/browser+battery), amd_pstate mode manager (GRUB via grubby), unified AMDGPU
+  sysfs telemetry (util/VRAM/clocks/temps/power/DPM), firmware blob tracker (journalctl/dmesg vs
+  `/lib/firmware/amdgpu`), VBIOS version, rocm-smi health, AGESA/DMI issue hints, Infinity
+  Fabric summary from RyzenAdj, Curve Optimizer/amdctl availability gates. GUI **AMD** tab
+  (`gui-amd.js`), TUI `y` screen. AMD kernel params merged into `KNOWN_KERNEL_PARAMS`
+  (`amd_pstate`, `iomem`, `amdgpu.ppfeaturemask`, `amdgpu.runpm`). **Not implemented (by design
+  or scope):** live Curve Optimizer/PBO2 MSR writes, amdctl P-state voltage apply + systemd,
+  automatic scenario daemon loop, radeontop/amdgpu_top live merge, grub2-mkconfig (uses grubby
+  BLS path), OEM VBIOS update workflow, full ECC page-retirement on APUs.
+- ✅ Process & Resource Governance, Security-Performance Analysis, Data/Export (uncommitted
+  as of this writing): `branches/shared/monitoring/{process-governance-intelligence,
+  security-performance-intelligence,governance-service}.js`, `branches/shared/tuning/
+  {cgroup-limits-service,config-snapshot-service}.js`, `branches/shared/reporting/
+  {health-report-service,benchmark-service}.js` — composite process impact ranker (CPU + I/O
+  + memory + context-switch weighting, `hiddenTax` flag for low-CPU/high-overhead processes),
+  cgroup v2 limits under `user.slice` with persistence to `cgroup-limits.json`, Flatpak
+  sandbox cgroup aggregation (`flatpak ps` + `/sys/fs/cgroup` reads), auditd CPU overhead +
+  SELinux denial-rate profiling with policy-tuning suggestions (not disable-SELinux). Three
+  diagnosis rules (`hidden-tax-processes`, `audit-overhead`, `selinux-denial-rate`) wired via
+  `context.governance`. Auto-snapshot before mutating fixes (`apply-fix.js`, profile apply,
+  cgroup limits). Markdown health report (`generateHealthReport` IPC), optional `stress-ng`
+  quick benchmark with before/after delta in `benchmark-history.json`. GUI Governance tab
+  (`gui-governance.js`), TUI `v` screen. **Not implemented (by design or scope):** PDF export
+  (Markdown/clipboard only), Flatpak portal per-app limit writes, phoronix/geekbench orchestration,
+  cgroup limit re-apply daemon on process restart, inline per-row drag sliders (select process +
+  slider panel instead).
+- ✅ Automated Firmware Update System & Platform (uncommitted as of this writing):
+  `branches/shared/monitoring/{firmware-intelligence,firmware-service,firmware-validation-service,
+  platform-service}.js`, `branches/shared/tuning/{firmware-policy-service,firmware-staging-service}.js`
+  — unified fwupd/LVFS dashboard (devices + updates + `fwupd-refresh.timer` status), per-category
+  policy engine (`~/.config/performance-mode-manager/firmware-policies.json`), staging queue with
+  AC/battery gates and category ordering (`firmware-staging.json`), pre/post validation snapshots
+  with benchmark/diagnostic regression diff (`firmware-validation.json`), OEM channel monitor
+  (Lenovo IdeaPad Slim 3 15ABR8 support URL + Linux-relevant release-note hints), NVIDIA GSP/VBIOS
+  via `nvidia-smi -q`, dock/peripheral fwupd candidates, battery charge threshold +
+  `ideapad_laptop` conservation mode, adaptive thermal recommendations (RyzenAdj profile hints),
+  PCIe GPU topology + lane-degradation detection (`lspci -vvv`), PSU load estimator, read-only fan
+  hwmon sensors, hybrid AMD+NVIDIA status. GUI **Firmware** tab (`gui-firmware.js`), TUI `f`
+  screen. IPC: `getFirmwareSnapshot`, `setFirmwarePolicy`, `stageFirmwareUpdates`,
+  `clearFirmwareStaging`, `enableFwupdRefresh`, `captureFirmwareValidation`,
+  `setBatteryChargeThreshold`, `applyFirmwareUpdate`. **Not implemented (by design or scope):**
+  live OEM page scraping (support URLs only), scheduled maintenance-window daemon, fan-curve PWM
+  writes, PRIME mode switching mutations, Timeshift/btrfs backup orchestration (disk-free check
+  only), GSP regression database, automatic batched `fwupdmgr install` during off-hours.
+- ✅ System Administration & systemd tooling (uncommitted as of this writing):
+  `branches/shared/monitoring/{systemd-intelligence,systemd-admin-service,package-upgrade-intelligence,
+  package-upgrade-service,config-intelligence,desktop-session-service,system-ops-service}.js`,
+  `branches/shared/tuning/{systemd-hardening-service,cron-migration-service,etc-config-service}.js`
+  — package upgrade boot-impact predictor (`dnf check-update` / `apt-get -s upgrade`), extended
+  kernel parameter manager with distro detection (Fedora `grubby` + `/etc/kernel/cmdline` vs Debian
+  `update-grub` + `/etc/default/grub`) and per-param categories/sources, `systemd-analyze security`
+  audit + per-unit drill-down/isolation view, auto-hardening drop-in generator (`pmm-hardening.conf`),
+  SELinux/AppArmor MAC awareness, timer collision analysis + journal timer health, cron→timer
+  migration assistant, `/etc/` config git mirror (`~/.config/performance-mode-manager/etc-config-repo/`),
+  sysctl/modprobe unified view, dracut/initramfs-tools advisor, KDE/GNOME autostart aggregation,
+  Wayland/KWin tunable reference, Flatpak background monitor. GUI **System** tab (`gui-systemd.js`),
+  TUI `u` screen. IPC: `getSystemOpsSnapshot`, `getServiceSecurityDetail`, `applyHardeningOverride`,
+  `migrateCronEntry`, `commitEtcConfigSnapshot`. **Not implemented (by design or scope):** live OEM
+  scraping, timer Gantt chart UI, full drop-in visual editor (preview via inspect), inotify auto-commit
+  daemon, socket activation converter, PRIME GPU switching, AppArmor profile writes.
+- ✅ Boot Image & Deep Kernel Optimization (uncommitted as of this writing):
+  `branches/shared/monitoring/{boot-optimization-intelligence,boot-optimization-service,
+  kernel-tuning-intelligence,kernel-tuning-service}.js`, `branches/shared/tuning/dracut-tuning-service.js`
+  — hardware-aware dracut module pruning (`lspci`/`lsusb`/`/proc/mounts`), generates
+  `/etc/dracut.conf.d/pmm-optimized.conf`, compression Pareto model (lz4/zstd/xz/gzip), hostonly
+  advisor with fallback GRUB note, AMD microcode early-load checks, initrd size + `systemd-analyze`
+  metrics, `/proc/config.gz` preemption detection + custom-kernel `.config` diff hints, compiler
+  flag guide, simplified KconfigTune benchmark loop (`kconfig-tune-history.json`), CFS/EEVDF
+  `sched_*` tunables panel with runtime writes. Integrated into System tab / TUI `u` screen via
+  `system-ops-service`. IPC: `applyDracutOptimizedConf`, `regenerateInitramfs`,
+  `applySchedulerTunable`, `runKconfigTuneStep`. **Not implemented (by design or scope):** live
+  multi-compression dracut rebuild benchmark harness (Pareto uses modeled tradeoffs), full Bayesian
+  KconfigTune (simplified round-robin + stress-ng), custom kernel compile orchestration, GRUB
+  fallback entry writer.
+- ✅ Desktop Stability & Responsiveness (uncommitted as of this writing):
+  `branches/shared/monitoring/{desktop-stability-intelligence,desktop-stability-service}.js`,
+  `branches/shared/tuning/desktop-stability-tuning-service.js` — kernel watchdog sysctls
+  (`watchdog`, `softlockup_panic`, `nmi_watchdog`, `watchdog_thresh`, `hung_task_timeout_secs`)
+  with desktop vs VM recommendations, hardware WDT detection (`/dev/watchdog`, sp5100_tco hints),
+  systemd `RuntimeWatchdogSec`/`RebootWatchdogSec` drop-in writes, OOM kill journal timeline +
+  PSI memory-pressure correlation, panic/kdump status (`kernel.panic*`, `kdumpctl`), hung-task
+  journal parsing, CFS/EEVDF scheduler presets (`balanced`, `zen-desktop`, `server-throughput`),
+  Ananicy-style priority rule DB + mismatch highlighting, `nice`/`ionice`/`cpulimit` apply,
+  C-state residency from cpuidle sysfs, wakeup/IRQ ranking from `/proc/interrupts`, TLP/
+  auto-cpufreq/PPD conflict detector. GUI **Stability** tab (`gui-stability.js`), TUI `b`
+  screen (`z` zen preset, `w` softlockup_panic, `s` systemd watchdog). IPC:
+  `getDesktopStabilitySnapshot`, `applyWatchdogSysctl`, `applyPanicSysctl`,
+  `applySchedulerPreset`, `applyProcessNice`, `applyProcessIonice`, `applyCpulimit`,
+  `setSystemdWatchdog`. **Not implemented (by design or scope):** live KWin frame histogram /
+  D-Bus compositor lag, evdev↔KWin input-latency correlation, Ananicy launch-hook daemon,
+  full `/etc/kdump.conf` editor, scheduler per-tunable sliders (presets + list only),
+  wakeup-source delta sampling (static IRQ counts).
+- ✅ PSI / Pressure Stall Information (uncommitted as of this writing):
+  `branches/shared/monitoring/{psi-intelligence,psi-service,psi-trigger-service}.js`,
+  `branches/shared/tuning/psi-tuning-service.js` — live `/proc/pressure/{cpu,memory,io}`
+  dashboard with sparklines + JSON history (`psi-history.json`), systemd slice aggregator,
+  Flatpak cgroup PSI, top cgroup tree walk, baseline/anomaly detection (`psi-baseline.json`),
+  adaptive trigger threshold advisor, 1s threshold trigger monitor with snapshots
+  (`psi-snapshots.json`), kernel journal correlation, oomd-style proactive kill candidate,
+  remediation (renice/ionice/drop_caches/zram hint). GUI **Pressure** tab (`gui-psi.js`),
+  TUI `j` screen. IPC: `getPsiSnapshot`, `savePsiTriggers`, `updatePsiBaseline`,
+  `applyPsiRemediation`. MOTD + health report PSI sections. **Not implemented (by design or
+  scope):** SQLite history, kernel poll() epoll FD loop (uses avg10 sampling), full cgroup
+  tree UI editor, PSI-aware automatic profile switching daemon, live statistical correlation
+  engine.
+- ✅ Full test suite: `tests/*.test.js` (259 tests, `npm test`), `.eslintrc.cjs` (`npm run
   lint`).
 - ✅ Three-layer backend split (monitoring/tuning/diagnosis) and `apply-fix.js` bridge —
   completed 2026-07-14, predates the above but still commonly rediscovered as "missing"
@@ -109,18 +304,8 @@ add one of these from scratch, **stop and read the existing file first**:
 Don't re-flag these as new discoveries — they're known, low-severity, and left alone on
 purpose:
 
-- `TuningService.isProtectedProcess()` lowercases process names before matching
-  `PROTECTED_PROCESS_PATTERNS`, so the mixed-case patterns `NetworkManager`, `Xorg`,
-  `Xwayland` never actually match. Harmless today because `KILLABLE_PROCESS_PATTERNS`
-  (the actual allowlist gate) doesn't include those names either.
 - `PerformanceModeTUI.ask()` throws `ERR_USE_AFTER_CLOSE` under piped multi-line stdin
   that closes before all lines are consumed. Doesn't affect real interactive terminals.
-- Legacy `src/` (see §1) — MEDIUM-severity per the 2026-07-15 security review, deletion
-  deferred pending user decision, not an oversight.
-- CSP mismatch: `enhanced-index.html`'s `<meta>` CSP allows Google Fonts domains that
-  `main.js`'s response-header CSP blocks — the stricter header wins, so fonts are
-  effectively blocked. Likely an unintended functional bug, not a vulnerability; low
-  priority.
 - `npm audit` flags advisories in `node-tar` via the `electron-builder` devDependency —
   build-time only, not shipped in the runtime app.
 
@@ -133,7 +318,7 @@ purpose:
 | `BRANCHED_FEATURES.md` | Current-ish, has a "Recently Added" addendum at the bottom for anything not yet folded into the main tables |
 | `BRANCHED_VERSION_README.md`, `SUPERUSER_MODE.md` | Mostly current; still describe the pre-2026-07-14 single `system-controller.js` class in places — the file-location pointers were corrected, but treat AGENTS.md/ARCHITECTURE.md as authoritative over these for architecture |
 | `START_HERE.md`, `BRANCHED_QUICKSTART.md` | Current — generic run/troubleshoot instructions, no stale architecture claims |
-| `README.md`, `QUICKSTART.md`, `USAGE_GUIDE.md`, `PROJECT_SUMMARY.md`, `INDEX.md` | **Deprecated** — describe the legacy v1 `src/` prototype, carry a banner pointing here |
+| `README.md`, `QUICKSTART.md`, `USAGE_GUIDE.md`, `PROJECT_SUMMARY.md`, `INDEX.md`, `GETTING_STARTED.md` | **Current** — rewritten 2026-07-15 for `branches/`; prefer these or `START_HERE.md` for human onboarding |
 | `docs/superpowers/specs/*.md`, `docs/superpowers/plans/*.md` | Historical design specs/plans, dated — useful for "why," not "current state" |
 
 ## 6. Versioning

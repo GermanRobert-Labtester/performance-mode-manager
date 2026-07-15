@@ -75,3 +75,17 @@ test('translation catalogues cover declarative UI keys with RTL fallback support
   for (const key of runtimeKeys) assert.ok(english[key], `English catalogue is missing runtime key ${key}`);
   assert.ok(Object.keys(arabic).length > 50, 'Arabic must provide substantial RTL coverage');
 });
+
+test('Arabic catalogue is at full parity with English (no untranslated fallbacks)', () => {
+  const englishKeys = Object.keys(english);
+  const missingInArabic = englishKeys.filter(key => !(key in arabic));
+  const extraInArabic = Object.keys(arabic).filter(key => !(key in english));
+  assert.deepEqual(
+    missingInArabic, [],
+    `Arabic is missing ${missingInArabic.length} key(s) that exist in English: ${missingInArabic.join(', ')}`
+  );
+  assert.deepEqual(
+    extraInArabic, [],
+    `Arabic has ${extraInArabic.length} stale key(s) absent from English: ${extraInArabic.join(', ')}`
+  );
+});

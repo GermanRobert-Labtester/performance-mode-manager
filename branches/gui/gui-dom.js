@@ -5,6 +5,7 @@
 // follows that rule — never pass raw user/system strings as html.
 
 import { truncate as sharedTruncate, formatPercent, toFiniteNumber } from '../shared/format.js';
+import { warn as logWarn, error as logError } from './log.js';
 
 const ESCAPE_MAP = {
   '&': '&amp;',
@@ -32,7 +33,7 @@ const renderedHtml = new WeakMap();
 export function updateHtml(element, html) {
   if (!element) return false;
   if (typeof html !== 'string') {
-    console.warn('updateHtml ignored non-string markup');
+    logWarn('updateHtml ignored non-string markup');
     return false;
   }
   if (renderedHtml.get(element) === html) return false;
@@ -44,7 +45,7 @@ export function updateHtml(element, html) {
     || /javascript:/i.test(html)
     || /data:text\/html/i.test(html)
   ) {
-    console.error('updateHtml blocked potentially unsafe markup');
+    logError('updateHtml blocked potentially unsafe markup');
     return false;
   }
   // Avoid synchronous layout thrash when the document is hidden.

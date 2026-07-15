@@ -4,10 +4,15 @@
 
 import path from 'path';
 
+// Backwards-compatible server-side export. Renderer code must import the
+// browser-safe module directly so Chromium never tries to resolve Node's path.
+export { sanitizeErrorMessage } from './safe-error.js';
+
 const READ_ROOTS = Object.freeze([
   '/proc/',
   '/sys/',
-  '/etc/os-release'
+  '/etc/os-release',
+  '/etc/kernel/cmdline'
 ]);
 
 const WRITE_ROOTS = Object.freeze([
@@ -16,7 +21,9 @@ const WRITE_ROOTS = Object.freeze([
   '/sys/devices/system/cpu/intel_pstate/',
   '/sys/devices/system/cpu/cpufreq/',
   '/sys/block/',
-  '/sys/class/'
+  '/sys/class/',
+  '/sys/module/zswap/parameters/',
+  '/sys/fs/cgroup/user.slice/',
 ]);
 
 // /proc escape hatches that can re-root into the real filesystem.
@@ -92,18 +99,4 @@ export function isFiniteNumber(value) {
 
 export function isSafeIntegerInRange(value, min, max) {
   return Number.isSafeInteger(value) && value >= min && value <= max;
-}
-
-export function sanitizeErrorMessage(error, maxLength = 240) {
-  const raw = error?.stderr?.toString?.()?.trim?.()
-    || error?.message
-    || (typeof error === 'string' ? error : String(error ?? 'Unknown error'));
-  return String(raw)
-    // eslint-disable-next-line no-control-regex -- intentional control-char strip
-    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
-    // Drop absolute home paths and long hex tokens that might leak host detail.
-    .replace(/\/home\/[^/\s]+/g, '/home/<user>')
-    .replace(/\b[0-9a-f]{32,}\b/gi, '<hex>')
-    .trim()
-    .slice(0, maxLength) || 'Unknown error';
 }

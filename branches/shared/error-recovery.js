@@ -1,4 +1,4 @@
-import { sanitizeErrorMessage } from './safe-path.js';
+import { sanitizeErrorMessage } from './safe-error.js';
 
 const TRANSIENT_CODES = new Set([
   'EAGAIN', 'EBUSY', 'ECONNRESET', 'EIO', 'EMFILE', 'ENFILE', 'ETIMEDOUT',

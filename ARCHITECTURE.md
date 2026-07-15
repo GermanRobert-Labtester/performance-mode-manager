@@ -28,7 +28,6 @@ branched-performance-mode-manager/
 │   └── tui/                # Terminal frontend
 │       ├── tui-app.js, themes.js
 │       └── monitor-{fields,input,layouts,render,mouse}.js
-├── src/                    # LEGACY v1 prototype — dead code, not part of the shipped app
 ├── tests/                  # node --test suite (npm test)
 ├── bin/performance-mode-manager   # thin launcher: npm --prefix <repo> start
 ├── .eslintrc.cjs           # npm run lint
@@ -36,9 +35,8 @@ branched-performance-mode-manager/
 ```
 
 `package.json` scripts point at `branches/gui/main.js` (`npm start` / `start:gui`) and
-`branches/tui/tui-app.js` (`start:tui`). `src/` is not referenced by any script — it
-predates the branched GUI/TUI split and is kept around only pending a deletion decision
-(see AGENTS.md §1/§4).
+`branches/tui/tui-app.js` (`start:tui`). The legacy `src/` v1 prototype was removed
+2026-07-15.
 
 ## Technology Stack
 
@@ -163,10 +161,9 @@ enforcement). `npm run lint` runs ESLint (`.eslintrc.cjs`) over `branches/**` an
 
 ## Known, deliberately-not-fixed quirks
 
-See [AGENTS.md](AGENTS.md) §4 for the current list (process-name case-sensitivity bug in
-`isProtectedProcess`, a TUI `ask()` edge case under piped stdin, the legacy `src/`
-deletion decision, and a CSP mismatch around font loading). They're tracked there instead
-of here so there's one place to check, not two.
+See [AGENTS.md](AGENTS.md) §4 for the current list (TUI `ask()` edge case under piped
+stdin, `npm audit` devDependency advisories). They're tracked there instead of here so
+there's one place to check, not two.
 
 ## Roadmap
 

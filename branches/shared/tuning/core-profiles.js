@@ -177,6 +177,8 @@ export const SAFE_SERVICES = {
   crond: { safe: false, impact: 'Medium', power: '0.1W', what: 'Runs scheduled cron jobs (backups, maintenance scripts, timers). Stopping it silently breaks anything relying on cron — check for important jobs first.' },
   logrotate: { safe: false, impact: 'Low', power: '0W', what: 'Rotates and compresses log files on a timer. Safe to stop short-term; leaving it off long-term lets logs grow unbounded.' },
   fstrim: { safe: true, impact: 'Low', power: '0W', what: 'Periodic SSD TRIM maintenance timer. Safe to stop temporarily; disabling long-term can slowly degrade SSD write performance.' },
+  'NetworkManager-wait-online': { safe: true, impact: 'Low', power: '0W', what: 'Blocks boot until NetworkManager reports connectivity. Mask on laptops if you do not need network before login.' },
+  'dnf-makecache': { safe: true, impact: 'Low', power: '0W', what: 'Refreshes DNF metadata at boot. Mask to shorten boot; first manual dnf may be slower.' },
   mcelog: { safe: true, impact: 'Low', power: '0.1W', what: 'Logs hardware machine-check (CPU/memory error) events. Safe to stop; you lose early hardware-fault logging.' },
 };
 

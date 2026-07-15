@@ -1,6 +1,8 @@
 // Safe localStorage helpers. Storage can throw (quota, private mode, disabled
 // APIs) or return unusable values — callers should never assume it works.
 
+import { warn as logWarn } from './log.js';
+
 const OPTIONAL_KEYS = [
   'notificationHistory',
   'tooltipSmartPositioning',
@@ -20,7 +22,7 @@ export function storageGet(key, fallback = null) {
     const value = globalThis.localStorage?.getItem(key);
     return value == null ? fallback : value;
   } catch (error) {
-    console.warn(`localStorage get failed for "${key}":`, error);
+    logWarn(`localStorage get failed for "${key}":`, error);
     return fallback;
   }
 }
@@ -58,11 +60,11 @@ export function storageSet(key, value) {
         trySet(key, value);
         return true;
       } catch (retryError) {
-        console.warn(`localStorage set failed for "${key}" after reclaim:`, retryError);
+        logWarn(`localStorage set failed for "${key}" after reclaim:`, retryError);
         return false;
       }
     }
-    console.warn(`localStorage set failed for "${key}":`, error);
+    logWarn(`localStorage set failed for "${key}":`, error);
     return false;
   }
 }
@@ -74,7 +76,7 @@ export function storageParse(key, fallback) {
     const parsed = JSON.parse(raw);
     return parsed == null ? fallback : parsed;
   } catch (error) {
-    console.warn(`localStorage parse failed for "${key}":`, error);
+    logWarn(`localStorage parse failed for "${key}":`, error);
     return fallback;
   }
 }
@@ -85,12 +87,12 @@ export function storageSetJson(key, value) {
     try {
       payload = JSON.stringify(value);
     } catch (error) {
-      console.warn(`localStorage JSON serialize failed for "${key}":`, error);
+      logWarn(`localStorage JSON serialize failed for "${key}":`, error);
       return false;
     }
     return storageSet(key, payload);
   } catch (error) {
-    console.warn(`localStorage JSON set failed for "${key}":`, error);
+    logWarn(`localStorage JSON set failed for "${key}":`, error);
     return false;
   }
 }

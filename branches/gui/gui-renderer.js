@@ -6,8 +6,22 @@ import { DEFAULT_PROCESS_VIEW, PROCESS_VIEW_IDS } from '../shared/process-views.
 import { AppearanceManager } from './appearance.js';
 import { MonitorView } from './gui-monitor.js';
 import { DiagnosticsView } from './gui-diagnostics.js';
+import { PowerView } from './gui-power.js';
+import { SensitiveActionFlow } from './gui-sensitive-action.js';
+import { KernelParamsView } from './gui-kernel-params.js';
+import { DependenciesView } from './gui-dependencies.js';
+import { IntelligenceView } from './gui-intelligence.js';
+import { GovernanceView } from './gui-governance.js';
+import { AmdView } from './gui-amd.js';
+import { FirmwareView } from './gui-firmware.js';
+import { SystemdView } from './gui-systemd.js';
+import { AdvancedView } from './gui-advanced.js';
+import { HealthView } from './gui-health.js';
+import { StabilityView } from './gui-stability.js';
+import { PsiView } from './gui-psi.js';
 import { renderProcessPanel, renderProcessModes } from './gui-processes.js';
 import { escapeHtml, updateHtml } from './gui-dom.js';
+import { warn as logWarn, error as logError } from './log.js';
 import { i18n, t } from './i18n.js';
 import { trapFocus } from './a11y.js';
 import { NotificationManager } from './notifications.js';
@@ -18,7 +32,7 @@ import {
 } from '../shared/tuning/process-policy.js';
 import { storageGet, storageSet } from './storage.js';
 import { forEachSafe, mapSafe } from '../shared/safe-iter.js';
-import { sanitizeErrorMessage } from '../shared/safe-path.js';
+import { sanitizeErrorMessage } from '../shared/safe-error.js';
 import { debounce, throttle, getMemorySnapshot } from '../shared/perf/index.js';
 
 const SEARCH_DEBOUNCE_MS = 150;
@@ -86,6 +100,120 @@ class GUIRenderer {
       getFindings: () => recovery.run('diagnostics', () => window.api.getDiagnosticFindings(), { retries: 1 }),
       onApplyFix: (findingId) => this.applyDiagnosisFix(findingId)
     });
+    this.power = new PowerView({
+      getProcessPower: () => recovery.run('process-power', () => window.api.getProcessPower(), { retries: 1 }),
+      getPowertopEstimates: () => recovery.run('powertop-estimates', () => window.api.getPowertopEstimates(), { retries: 1 })
+    });
+    this.sensitiveActionFlow = new SensitiveActionFlow({
+      authSession: { authenticateFresh: () => window.api.authenticateFresh() }
+    });
+    this.kernelParams = new KernelParamsView({
+      getKnownParams: () => recovery.run('kernel-params', () => window.api.getKnownKernelParams(), { retries: 1 }),
+      getCurrentCmdline: () => recovery.run('cmdline', () => window.api.getCurrentCmdline(), { retries: 1 }),
+      applyKernelParam: (key, value) => window.api.applyKernelParam(key, value),
+      sensitiveActionFlow: this.sensitiveActionFlow,
+      notify: (message, type) => this.showNotification(message, type)
+    });
+    this.dependencies = new DependenciesView({
+      checkDependency: (id) => window.api.checkDependency(id),
+      installDependency: (id) => window.api.installDependency(id),
+      reinstallDependency: (id) => window.api.reinstallDependency(id),
+      removeDependency: (id) => window.api.removeDependency(id),
+      notify: (message, type) => this.showNotification(message, type)
+    });
+    this.intelligence = new IntelligenceView({
+      getSystemIntelligence: () => recovery.run('system-intelligence', () => window.api.getSystemIntelligence(), { retries: 1 }),
+      getBootPlotSvg: () => window.api.getBootPlotSvg(),
+      onApplyFix: (fix) => window.api.applyIntelligenceFix(fix),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.governance = new GovernanceView({
+      getGovernanceSnapshot: () => recovery.run('governance', () => window.api.getGovernanceSnapshot(), { retries: 1 }),
+      setCgroupLimits: (payload) => window.api.setCgroupLimits(payload),
+      generateHealthReport: () => window.api.generateHealthReport(),
+      listConfigSnapshots: () => window.api.listConfigSnapshots(),
+      rollbackConfigSnapshot: (id) => window.api.rollbackConfigSnapshot(id),
+      runBenchmark: () => window.api.runBenchmark(),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.amd = new AmdView({
+      getAmdSnapshot: () => recovery.run('amd', () => window.api.getAmdSnapshot(), { retries: 1 }),
+      applyRyzenadjProfile: (id) => window.api.applyRyzenadjProfile(id),
+      installRyzenadjService: (id) => window.api.installRyzenadjService(id),
+      applyAmdGpuDpmLevel: (payload) => window.api.applyAmdGpuDpmLevel(payload),
+      applyKernelParam: (key, value) => window.api.applyKernelParam(key, value),
+      authenticateFresh: () => window.api.authenticateFresh(),
+      runBenchmark: () => window.api.runBenchmark(),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.firmware = new FirmwareView({
+      getFirmwareSnapshot: () => recovery.run('firmware', () => window.api.getFirmwareSnapshot(), { retries: 1 }),
+      setFirmwarePolicy: (category, action) => window.api.setFirmwarePolicy(category, action),
+      stageFirmwareUpdates: (ids) => window.api.stageFirmwareUpdates(ids),
+      clearFirmwareStaging: () => window.api.clearFirmwareStaging(),
+      enableFwupdRefresh: () => window.api.enableFwupdRefresh(),
+      captureFirmwareValidation: (mode) => window.api.captureFirmwareValidation(mode),
+      setBatteryChargeThreshold: (percent) => window.api.setBatteryChargeThreshold(percent),
+      applyFirmwareUpdate: (id) => window.api.applyFirmwareUpdate(id),
+      authenticateFresh: () => window.api.authenticateFresh(),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.psi = new PsiView({
+      getPsiSnapshot: () => recovery.run('psi', () => window.api.getPsiSnapshot(), { retries: 1 }),
+      savePsiTriggers: (triggers) => window.api.savePsiTriggers(triggers),
+      updatePsiBaseline: () => window.api.updatePsiBaseline(),
+      applyPsiRemediation: (action) => window.api.applyPsiRemediation(action),
+      authenticateFresh: () => window.api.authenticateFresh(),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.stability = new StabilityView({
+      getDesktopStabilitySnapshot: (wl) => recovery.run('desktop-stability', () => window.api.getDesktopStabilitySnapshot(wl), { retries: 1 }),
+      applyWatchdogSysctl: (key, value) => window.api.applyWatchdogSysctl(key, value),
+      applyPanicSysctl: (key, value) => window.api.applyPanicSysctl(key, value),
+      applySchedulerPreset: (id) => window.api.applySchedulerPreset(id),
+      applyProcessNice: (pid, nice) => window.api.applyProcessNice(pid, nice),
+      applyProcessIonice: (pid, cls, lvl) => window.api.applyProcessIonice(pid, cls, lvl),
+      applyCpulimit: (pid, pct) => window.api.applyCpulimit(pid, pct),
+      setSystemdWatchdog: (r, b) => window.api.setSystemdWatchdog(r, b),
+      authenticateFresh: () => window.api.authenticateFresh(),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.health = new HealthView({
+      getSystemHealthSnapshot: () => recovery.run('system-health', () => window.api.getSystemHealthSnapshot(), { retries: 1 }),
+      vacuumJournal: (size) => window.api.vacuumJournal(size),
+      setJournaldMaxUse: (value) => window.api.setJournaldMaxUse(value),
+      setUsbAutosuspend: (p, enable) => window.api.setUsbAutosuspend(p, enable),
+      purgeCoredumps: () => window.api.purgeCoredumps(),
+      updateCoredumpConf: (patch) => window.api.updateCoredumpConf(patch),
+      installMotdScript: (script) => window.api.installMotdScript(script),
+      cleanPackageCache: (cat) => window.api.cleanPackageCache(cat),
+      applyDnsOverTls: (provider) => window.api.applyDnsOverTls(provider),
+      authenticateFresh: () => window.api.authenticateFresh(),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.advanced = new AdvancedView({
+      getAdvancedTuningSnapshot: (workload) => recovery.run('advanced-tuning', () => window.api.getAdvancedTuningSnapshot(workload), { retries: 1 }),
+      applyThpPolicy: (policy) => window.api.applyThpPolicy(policy),
+      applyTcpCongestion: (algo) => window.api.applyTcpCongestion(algo),
+      applyRealtimeSched: (pid, priority) => window.api.applyRealtimeSched(pid, priority),
+      applyIntelligenceFix: (fix) => window.api.applyIntelligenceFix(fix),
+      setWorkload: (wl) => window.api.setWorkload(wl),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.systemd = new SystemdView({
+      getSystemOpsSnapshot: () => recovery.run('systemd', () => window.api.getSystemOpsSnapshot(), { retries: 1 }),
+      previewHardening: (unit) => window.api.getServiceSecurityDetail(unit),
+      applyHardening: (unit) => window.api.applyHardeningOverride(unit),
+      migrateCron: (id) => window.api.migrateCronEntry(id),
+      commitEtcConfig: (label) => window.api.commitEtcConfigSnapshot(label),
+      applyDracutOptimized: () => window.api.applyDracutOptimizedConf(),
+      regenerateInitramfs: () => window.api.regenerateInitramfs(),
+      applySchedulerTunable: (key, value) => window.api.applySchedulerTunable(key, value),
+      runKconfigTuneStep: () => window.api.runKconfigTuneStep(),
+      getServiceSecurityDetail: (unit) => window.api.getServiceSecurityDetail(unit),
+      authenticateFresh: () => window.api.authenticateFresh(),
+      notify: (message, type) => this.showNotification(message, type),
+    });
     this.appearance.init();
     forEachSafe(document.querySelectorAll('.icon'), icon => {
       icon.setAttribute('aria-hidden', 'true');
@@ -94,6 +222,18 @@ class GUIRenderer {
     this.setupGlobalErrorHandling();
     this.monitor.mount();
     this.diagnostics.mount();
+    this.power.mount();
+    this.kernelParams.mount();
+    this.dependencies.mount();
+    this.intelligence.mount();
+    this.governance.mount();
+    this.amd.mount();
+    this.firmware.mount();
+    this.systemd.mount();
+    this.advanced.mount();
+    this.health.mount();
+    this.stability.mount();
+    this.psi.mount();
     this.setupEventListeners();
     this.setActiveProfile(null);
     this.runInitialLoad();
@@ -137,7 +277,7 @@ class GUIRenderer {
     try {
       return fn();
     } catch (error) {
-      console.error(`UI render failed (${label}):`, error);
+      logError(`UI render failed (${label}):`, error);
       this.showNotification(t('unexpectedError', { error: error?.message || String(error) }), 'error', {
         persistent: true,
         groupKey: `render-error:${label}`
@@ -197,7 +337,7 @@ class GUIRenderer {
       }
 
       const message = this.formatErrors(failures);
-      console.error('Initial GUI load failed:', failures);
+      logError('Initial GUI load failed:', failures);
       this.showNotification(t('initialLoadFailed', { error: message }), 'error', {
         persistent: true,
         groupKey: 'initial-load-failed',
@@ -208,7 +348,7 @@ class GUIRenderer {
       });
     } catch (error) {
       if (token !== this.initialLoadGeneration) return;
-      console.error('Initial GUI load crashed:', error);
+      logError('Initial GUI load crashed:', error);
       this.showNotification(t('initialLoadFailed', { error: error?.message || String(error) }), 'error', {
         persistent: true,
         groupKey: 'initial-load-failed',
@@ -257,7 +397,7 @@ class GUIRenderer {
       // re-render critical lists so one bad component cannot blank the app.
       event.preventDefault?.();
       const message = event.error?.message || event.message;
-      console.error('Uncaught renderer error:', event.error ?? event.message);
+      logError('Uncaught renderer error:', event.error ?? event.message);
       this.showNotification(t('unexpectedError', { error: message }), 'error', {
         persistent: true,
         groupKey: `runtime-error:${message}`
@@ -269,7 +409,7 @@ class GUIRenderer {
       // Prevent Electron from treating this as a fatal renderer crash.
       event.preventDefault();
       const message = event.reason?.message || String(event.reason);
-      console.error('Unhandled promise rejection:', event.reason);
+      logError('Unhandled promise rejection:', event.reason);
       this.showNotification(t('unexpectedError', { error: message }), 'error', {
         persistent: true,
         groupKey: `promise-error:${message}`
@@ -290,6 +430,14 @@ class GUIRenderer {
     this.store?.destroy?.();
     this.monitor.destroy?.();
     this.diagnostics.destroy?.();
+    this.power?.destroy?.();
+    this.kernelParams?.destroy?.();
+    this.dependencies?.destroy?.();
+    this.intelligence?.destroy?.();
+    this.governance?.destroy?.();
+    this.amd?.destroy?.();
+    this.firmware?.destroy?.();
+    this.systemd?.destroy?.();
     this.notifications.destroy?.();
     this.releaseServiceDetailFocus?.();
     this.releaseServiceDetailFocus = null;
@@ -302,7 +450,7 @@ class GUIRenderer {
       btn.addEventListener('click', (e) => {
         const profile = e.currentTarget?.dataset?.profile;
         if (profile) this.applyProfile(profile).catch?.(err => {
-          console.warn('Profile apply failed:', err);
+          logWarn('Profile apply failed:', err);
         });
       }, { signal });
     }, { label: 'bind-profile-btns' });
@@ -400,10 +548,46 @@ class GUIRenderer {
     const firstVisit = !this.loadedTabs.has(tab);
     this.loadedTabs.add(tab);
     if (tab === 'monitor') {
-      this.refreshMonitor()?.catch?.(err => console.warn('Monitor lazy refresh failed:', err));
+      this.refreshMonitor()?.catch?.(err => logWarn('Monitor lazy refresh failed:', err));
     }
     if (tab === 'diagnostics') {
-      this.refreshDiagnostics()?.catch?.(err => console.warn('Diagnostics lazy refresh failed:', err));
+      this.refreshDiagnostics()?.catch?.(err => logWarn('Diagnostics lazy refresh failed:', err));
+    }
+    if (tab === 'power') {
+      this.refreshPower()?.catch?.(err => logWarn('Power lazy refresh failed:', err));
+    }
+    if (tab === 'kernel-params') {
+      this.refreshKernelParams()?.catch?.(err => logWarn('Kernel params lazy refresh failed:', err));
+    }
+    if (tab === 'dependencies') {
+      this.refreshDependencies()?.catch?.(err => logWarn('Dependencies lazy refresh failed:', err));
+    }
+    if (tab === 'intelligence') {
+      this.refreshIntelligence()?.catch?.(err => logWarn('Intelligence lazy refresh failed:', err));
+    }
+    if (tab === 'governance') {
+      this.refreshGovernance()?.catch?.(err => logWarn('Governance lazy refresh failed:', err));
+    }
+    if (tab === 'amd') {
+      this.refreshAmd()?.catch?.(err => logWarn('AMD lazy refresh failed:', err));
+    }
+    if (tab === 'firmware') {
+      this.refreshFirmware()?.catch?.(err => logWarn('Firmware lazy refresh failed:', err));
+    }
+    if (tab === 'systemd') {
+      this.refreshSystemd()?.catch?.(err => logWarn('System ops lazy refresh failed:', err));
+    }
+    if (tab === 'advanced') {
+      this.refreshAdvanced()?.catch?.(err => logWarn('Advanced tuning lazy refresh failed:', err));
+    }
+    if (tab === 'health') {
+      this.refreshHealth()?.catch?.(err => logWarn('Health lazy refresh failed:', err));
+    }
+    if (tab === 'stability') {
+      this.refreshStability()?.catch?.(err => logWarn('Stability lazy refresh failed:', err));
+    }
+    if (tab === 'psi') {
+      this.refreshPsi()?.catch?.(err => logWarn('PSI lazy refresh failed:', err));
     }
     if (tab === 'processes' && firstVisit) {
       this.throttledRenderProcesses();
@@ -419,6 +603,54 @@ class GUIRenderer {
 
   refreshDiagnostics() {
     return this.diagnostics.refresh();
+  }
+
+  refreshPower() {
+    return this.power.refresh();
+  }
+
+  refreshKernelParams() {
+    return this.kernelParams.refresh();
+  }
+
+  refreshDependencies() {
+    return this.dependencies.refresh();
+  }
+
+  refreshIntelligence() {
+    return this.intelligence.refresh();
+  }
+
+  refreshGovernance() {
+    return this.governance.refresh();
+  }
+
+  refreshAmd() {
+    return this.amd.refresh();
+  }
+
+  refreshFirmware() {
+    return this.firmware.refresh();
+  }
+
+  refreshSystemd() {
+    return this.systemd.refresh();
+  }
+
+  refreshAdvanced() {
+    return this.advanced.refresh();
+  }
+
+  refreshHealth() {
+    return this.health.refresh();
+  }
+
+  refreshStability() {
+    return this.stability.refresh();
+  }
+
+  refreshPsi() {
+    return this.psi.refresh();
   }
 
   /** Debug/perf: expose heap + cache stats without shipping a full profiler. */
@@ -441,7 +673,7 @@ class GUIRenderer {
       ]);
       for (const settled of refreshResults) {
         if (settled.status === 'rejected') {
-          console.warn('Post-fix refresh failed:', settled.reason);
+          logWarn('Post-fix refresh failed:', settled.reason);
         }
       }
     } catch (error) {
@@ -625,7 +857,7 @@ class GUIRenderer {
   async applyProfile(profileKey) {
     const profile = PROFILES[profileKey];
     if (!profile) {
-      console.error(`Unknown profile: ${profileKey}`);
+      logError(`Unknown profile: ${profileKey}`);
       this.showNotification(t('unknownProfile', { profile: profileKey }), 'error');
       return;
     }
@@ -694,7 +926,7 @@ class GUIRenderer {
     try {
       this.setActiveProfile(await recovery.run('active-profile', () => window.api.getCurrentProfileKey(), { retries: 1 }));
     } catch (error) {
-      console.error('Could not load active profile:', error);
+      logError('Could not load active profile:', error);
       this.showNotification(t('activeProfileFailed'), 'error');
     }
   }
@@ -1272,7 +1504,7 @@ async function initializeGui() {
   try {
     await i18n.init();
   } catch (error) {
-    console.error('Application initialization failed:', error);
+    logError('Application initialization failed:', error);
     const alert = document.createElement('main');
     alert.setAttribute('role', 'alert');
     const title = document.createElement('h1');
@@ -1310,17 +1542,17 @@ async function initializeGui() {
       try {
         updateStatsDisplay(await recovery.run('system-stats', () => window.api.getSystemStats(), { retries: 1, timeoutMs: 4000 }));
       } catch (e) {
-        console.error('Failed to refresh system stats:', e);
+        logError('Failed to refresh system stats:', e);
       }
       if (!tornDown && document.getElementById('monitor')?.classList.contains('active')) {
         try {
           await window.guiRenderer?.refreshMonitor();
         } catch (e) {
-          console.error('Failed to refresh monitor panel:', e);
+          logError('Failed to refresh monitor panel:', e);
         }
       }
     } catch (e) {
-      console.error('Stats poll failed:', e);
+      logError('Stats poll failed:', e);
     } finally {
       statsPollInFlight = false;
       statsPollStartedAt = 0;
@@ -1329,7 +1561,7 @@ async function initializeGui() {
 
   const onVisibilityChange = () => {
     if (!document.hidden && !tornDown) {
-      pollStats().catch(error => console.error('Visibility poll failed:', error));
+      pollStats().catch(error => logError('Visibility poll failed:', error));
     }
   };
   document.addEventListener('visibilitychange', onVisibilityChange);
@@ -1350,9 +1582,9 @@ async function initializeGui() {
   window.addEventListener('pagehide', teardown);
   window.addEventListener('beforeunload', teardown);
 
-  pollStats().catch(error => console.error('Initial stats poll failed:', error));
+  pollStats().catch(error => logError('Initial stats poll failed:', error));
   statsPollIntervalId = setInterval(() => {
-    pollStats().catch(error => console.error('Interval stats poll failed:', error));
+    pollStats().catch(error => logError('Interval stats poll failed:', error));
   }, STATS_POLL_INTERVAL_MS);
 }
 

@@ -11,6 +11,7 @@ test('resolveSafeSystemPath allows proc/sys reads and rejects traversal', () => 
   assert.equal(resolveSafeSystemPath('/proc/meminfo'), '/proc/meminfo');
   assert.equal(resolveSafeSystemPath('/sys/class/thermal/thermal_zone0/temp'), '/sys/class/thermal/thermal_zone0/temp');
   assert.equal(resolveSafeSystemPath('/etc/os-release'), '/etc/os-release');
+  assert.equal(resolveSafeSystemPath('/etc/kernel/cmdline'), '/etc/kernel/cmdline');
   assert.equal(resolveSafeSystemPath('/etc/passwd'), null);
   assert.equal(resolveSafeSystemPath('/proc/../etc/passwd'), null);
   assert.equal(resolveSafeSystemPath('proc/meminfo'), null);
