@@ -231,9 +231,9 @@ export class FirmwareView {
         ${adaptive.ryzenadjError ? `<p class="monitor-hint">${escapeHtml(adaptive.ryzenadjError)}</p>` : ''}
         ${(adaptive.recommendedActions ?? []).slice(0, 3).map(a => `<p class="monitor-hint">→ ${escapeHtml(a.type)} ${escapeHtml(a.profileId ?? a.level ?? '')}</p>`).join('')}
         <p class="monitor-hint">PSU est. ${platform.psu?.totalW?.toFixed?.(0) ?? '—'} W (${platform.psu?.loadPct?.toFixed?.(0) ?? '—'}% · ${platform.psu?.efficiencyBand ?? '—'})</p>
-        <p class="monitor-hint">${escapeHtml(t('fwPcieTitle'))}: ${pciLinks.map(l => `${l.slot} x${l.currentWidth ?? '?'}/${l.capWidth ?? '?'}`).join(', ') || '—'}</p>
-        ${degradedPcie.length ? `<p class="monitor-hint">${escapeHtml(t('fwPcieDegraded'))}: ${degradedPcie.map(l => l.slot).join(', ')}</p>` : ''}
-        <p class="monitor-hint">${escapeHtml(t('fwFansTitle'))}: ${fans.slice(0, 4).map(f => `${f.name}#${f.fan} ${f.rpm}rpm`).join(' · ') || '—'}</p>
+        <p class="monitor-hint">${escapeHtml(t('fwPcieTitle'))}: ${pciLinks.map(l => `${escapeHtml(l.slot)} x${escapeHtml(l.currentWidth ?? '?')}/${escapeHtml(l.capWidth ?? '?')}`).join(', ') || '—'}</p>
+        ${degradedPcie.length ? `<p class="monitor-hint">${escapeHtml(t('fwPcieDegraded'))}: ${degradedPcie.map(l => escapeHtml(l.slot)).join(', ')}</p>` : ''}
+        <p class="monitor-hint">${escapeHtml(t('fwFansTitle'))}: ${fans.slice(0, 4).map(f => `${escapeHtml(f.name)}#${escapeHtml(f.fan)} ${escapeHtml(f.rpm)}rpm`).join(' · ') || '—'}</p>
         ${platform.fans?.designerNote ? `<p class="monitor-hint">${escapeHtml(platform.fans.designerNote)}</p>` : ''}
         ${validation?.available
     ? `<p class="monitor-hint">${escapeHtml(t('fwValidation'))}: pre ${validation.pre?.timestamp ? new Date(validation.pre.timestamp).toLocaleString() : '—'} · post ${validation.post?.timestamp ? new Date(validation.post.timestamp).toLocaleString() : '—'}</p>

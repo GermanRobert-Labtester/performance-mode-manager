@@ -86,7 +86,9 @@ export class AdvancedTuningService {
       return { success: true, policy };
     } catch (error) {
       if (!authSession) return { success: false, error: error?.message || String(error) };
-      return authSession.runPrivileged('bash', ['-c', `echo ${policy} > /sys/kernel/mm/transparent_hugepage/enabled`]);
+      // policy is passed as argv ($1); the destination is a fixed literal. No
+      // user-influenced value reaches the root shell string.
+      return authSession.runPrivileged('bash', ['-c', 'printf "%s" "$1" > /sys/kernel/mm/transparent_hugepage/enabled', 'pmm-thp', policy]);
     }
   }
 

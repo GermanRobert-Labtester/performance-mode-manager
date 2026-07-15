@@ -3,6 +3,7 @@ import fs from 'fs/promises';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { parseCronLine, buildCronMigrationUnits } from '../monitoring/systemd-intelligence.js';
+import { writePrivilegedFile } from './privileged-file-write.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -84,16 +85,24 @@ export class CronMigrationService {
     const preview = this.previewMigration(entryId, entries);
     if (!preview.success) return preview;
     const { units } = preview;
+    if (!/^[a-zA-Z0-9@._-]+\.(service|timer)$/.test(units.serviceName)
+      || !/^[a-zA-Z0-9@._-]+\.(service|timer)$/.test(units.timerName)) {
+      return { success: false, error: 'Invalid generated unit names' };
+    }
     const servicePath = `/etc/systemd/system/${units.serviceName}`;
     const timerPath = `/etc/systemd/system/${units.timerName}`;
-    const script = [
-      `cat > '${servicePath}' <<'PMM_EOF'\n${units.service}\nPMM_EOF`,
-      `cat > '${timerPath}' <<'PMM_EOF'\n${units.timer}\nPMM_EOF`,
-      'systemctl daemon-reload',
-      `systemctl enable --now '${units.timerName}'`,
-    ].join(' && ');
-    const result = await authSession.runPrivileged('bash', ['-c', script]);
-    if (result.success === false) return { success: false, error: result.stderr || 'Migration failed' };
+    const serviceWrite = await writePrivilegedFile(authSession, servicePath, `${units.service}\n`);
+    if (serviceWrite.success === false) {
+      return { success: false, error: serviceWrite.stderr || 'Failed to write service unit' };
+    }
+    const timerWrite = await writePrivilegedFile(authSession, timerPath, `${units.timer}\n`);
+    if (timerWrite.success === false) {
+      return { success: false, error: timerWrite.stderr || 'Failed to write timer unit' };
+    }
+    const reload = await authSession.runPrivileged('systemctl', ['daemon-reload']);
+    if (reload.success === false) return { success: false, error: reload.stderr || 'daemon-reload failed' };
+    const enable = await authSession.runPrivileged('systemctl', ['enable', '--now', units.timerName]);
+    if (enable.success === false) return { success: false, error: enable.stderr || 'Failed to enable timer' };
     return { success: true, servicePath, timerPath, note: 'Verify timer with systemctl list-timers and journalctl.' };
   }
 }

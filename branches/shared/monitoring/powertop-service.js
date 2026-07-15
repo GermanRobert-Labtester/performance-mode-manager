@@ -5,14 +5,12 @@
 // fixed-position, so a differently-worded but structurally similar report
 // still parses; if nothing recognizable is found, the whole refresh reports
 // unavailable rather than showing a wrong number.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { warn as logWarn } from '../log.js';
 
-const execFileAsync = promisify(execFile);
 const REFRESH_INTERVAL_MS = 60_000;
 const SAMPLE_SECONDS = 5;
 const POWER_VALUE_PATTERN = /([\d.]+)\s*(m?W)\b/i;

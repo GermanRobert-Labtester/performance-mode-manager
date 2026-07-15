@@ -201,6 +201,27 @@ export function parseJournalTimerRuns(text) {
 }
 
 const CRON_FIELD = /^(\*|\*\/\d+|\d+(-\d+)?(,\d+(-\d+)?)*|\d+)$/;
+const CRON_USER = /^[a-z_][a-z0-9_-]{0,31}$/i;
+const CRON_DOW_NAMES = Object.freeze(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
+
+function cronSourceHasUserField(source) {
+  const s = String(source ?? '');
+  return s.startsWith('/etc/crontab') || s.includes('/cron.d/');
+}
+
+function padCronPart(value) {
+  if (value == null || value === '*' || /[*/,-]/.test(value)) return value;
+  return String(value).padStart(2, '0');
+}
+
+function cronTimeToSystemd(hour, minute) {
+  if (String(minute).startsWith('*/')) {
+    const step = String(minute).slice(2);
+    const h = hour === '*' ? '*' : padCronPart(hour);
+    return `${h}:0/${step}:00`;
+  }
+  return `${padCronPart(hour)}:${padCronPart(minute)}:00`;
+}
 
 export function parseCronFields(expression) {
   const parts = String(expression ?? '').trim().split(/\s+/);
@@ -215,27 +236,58 @@ export function parseCronFields(expression) {
 export function parseCronLine(line, source = 'unknown') {
   const raw = String(line ?? '').trim();
   if (!raw || raw.startsWith('#')) return null;
-  const match = /^(@reboot|@yearly|@annually|@monthly|@weekly|@daily|@hourly)\s+(.+)$/.exec(raw)
-    || /^(\S+\s+\S+\s+\S+\s+\S+\s+\S+)(?:\s+(\S+))?\s+(.+)$/.exec(raw);
-  if (!match) return null;
-  if (match[1].startsWith('@')) {
+  const special = /^(@reboot|@yearly|@annually|@monthly|@weekly|@daily|@hourly)\s+(.+)$/.exec(raw);
+  if (special) {
     return {
       id: `${source}:${raw.slice(0, 40)}`,
       source,
-      schedule: match[1],
-      command: match[2].trim(),
+      schedule: special[1],
+      command: special[2].trim(),
       user: null,
       special: true,
     };
   }
+
+  // Five schedule fields, then either "user command" (system crontab / cron.d)
+  // or just "command" (user crontab spool — no user column).
+  const match = /^(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.+)$/.exec(raw);
+  if (!match) return null;
   const fields = parseCronFields(match[1]);
   if (!fields) return null;
+
+  const rest = match[2].trim();
+  const withUser = cronSourceHasUserField(source);
+  let user = null;
+  let command = rest;
+  if (withUser) {
+    const split = /^(\S+)\s+(.+)$/.exec(rest);
+    if (!split || !CRON_USER.test(split[1]) || /[/.]/.test(split[1])) {
+      return null;
+    }
+    user = split[1];
+    command = split[2].trim();
+  } else {
+    const spoolUser = /^crontab:([^:]+):/.exec(String(source));
+    if (spoolUser) {
+      user = spoolUser[1];
+    } else {
+      // Ambiguous source (tests / callers): split only when the first token is a
+      // username and the remainder looks like a command path.
+      const split = /^(\S+)\s+(.+)$/.exec(rest);
+      if (split && CRON_USER.test(split[1]) && !/[/.]/.test(split[1]) && /^[/~.]/.test(split[2])) {
+        user = split[1];
+        command = split[2].trim();
+      }
+    }
+  }
+  if (!command || /[\0\n\r]/.test(command)) return null;
+
   return {
-    id: `${source}:${fields.minute}-${fields.hour}-${match[3].slice(0, 24)}`,
+    id: `${source}:${fields.minute}-${fields.hour}-${command.slice(0, 24)}`,
     source,
     schedule: `${fields.minute} ${fields.hour} ${fields.dayOfMonth} ${fields.month} ${fields.dayOfWeek}`,
-    command: match[3].trim(),
-    user: match[2] ?? fields.user ?? 'root',
+    command,
+    user: user ?? 'root',
     special: false,
     fields,
   };
@@ -254,11 +306,27 @@ export function cronScheduleToOnCalendar(entry) {
     };
     return map[entry.schedule] ?? 'OnCalendar=daily';
   }
-  const { minute, hour, dayOfMonth, month, dayOfWeek } = entry.fields;
-  if (dayOfMonth === '*' && month === '*' && dayOfWeek === '*') {
-    return `OnCalendar=*-*-* ${hour.padStart(2, '0')}:${minute.padStart(2, '0')}:00`;
+  const { minute, hour, dayOfMonth, month, dayOfWeek } = entry.fields ?? {};
+  if (minute == null || hour == null) return 'OnCalendar=daily';
+  const time = cronTimeToSystemd(hour, minute);
+
+  // Weekly (DOW set, DOM/month wildcards): preserve weekday.
+  if (dayOfMonth === '*' && month === '*' && dayOfWeek !== '*') {
+    const n = Number(dayOfWeek);
+    if (Number.isFinite(n) && n >= 0 && n <= 7) {
+      return `OnCalendar=${CRON_DOW_NAMES[n % 7]} *-*-* ${time}`;
+    }
   }
-  return `OnCalendar=${month}-${dayOfMonth} ${hour.padStart(2, '0')}:${minute.padStart(2, '0')}:00`;
+
+  // Daily / every calendar day.
+  if (dayOfMonth === '*' && month === '*' && dayOfWeek === '*') {
+    return `OnCalendar=*-*-* ${time}`;
+  }
+
+  // Specific month and/or day-of-month (systemd: *-MM-DD).
+  const mon = month === '*' ? '*' : padCronPart(month);
+  const day = dayOfMonth === '*' ? '*' : padCronPart(dayOfMonth);
+  return `OnCalendar=*-${mon}-${day} ${time}`;
 }
 
 export function buildCronMigrationUnits(entry, index = 0) {

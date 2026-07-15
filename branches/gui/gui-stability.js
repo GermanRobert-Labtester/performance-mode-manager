@@ -73,7 +73,7 @@ export class StabilityView {
     try {
       const action = el.dataset.stAction;
       let result;
-      const auth = ['watchdog', 'panic', 'systemd-wdt'].includes(action)
+      const auth = ['watchdog', 'panic', 'systemd-wdt', 'nice', 'ionice', 'cpulimit', 'scheduler-preset'].includes(action)
         ? await this.authenticateFresh()
         : { ok: true };
       if (!auth?.ok) { this.notify?.(t('stAuthFailed'), 'warning'); return; }

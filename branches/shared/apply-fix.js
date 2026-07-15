@@ -111,6 +111,9 @@ function resolveFix(fix) {
 
 export async function applyFixDescriptor(fix, { snapshotLabel = 'pre-fix' } = {}) {
   try {
+    if (!fix || typeof fix !== 'object' || !FIX_TYPES.has(fix.type)) {
+      return { success: false, error: `Unknown fix type: ${fix?.type}` };
+    }
     await configSnapshots.captureState(snapshotLabel).catch(() => {});
     const result = await resolveFix(fix);
     if (result && typeof result === 'object') {
@@ -133,6 +136,9 @@ export async function applyDiagnosisFix(findingId) {
     if (!Array.isArray(findings)) return { success: false, error: 'Diagnostics unavailable' };
     const finding = findings.find(f => f && f.id === id);
     if (!finding?.suggestedFix) return { success: false, error: 'No fix available for this finding' };
+    if (!FIX_TYPES.has(finding.suggestedFix.type)) {
+      return { success: false, error: `Unknown fix type: ${finding.suggestedFix.type}` };
+    }
     await configSnapshots.captureState('pre-diagnosis-fix').catch(() => {});
     const result = await resolveFix(finding.suggestedFix);
     if (result && typeof result === 'object') {

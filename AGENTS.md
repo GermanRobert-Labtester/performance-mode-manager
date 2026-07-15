@@ -6,11 +6,10 @@ without shared memory of each other's work. **This file is the single source of 
 "what's already done" — check it and the actual source before re-implementing anything.**
 If you finish notable work, update this file so the next agent doesn't redo it.
 
-Last updated: 2026-07-15. HEAD is `0fede11`; the Per-Process Power Attribution work and the
-Sensitive Action Confirmation Flow / Kernel Parameter Manager / Dependency Manager work
-described in §3 below are both present in the working tree but **not yet committed** —
-check `git status` before assuming either is absent just because it postdates `644ec5e`
-(release snapshot `0.10.5`).
+Last updated: 2026-07-15. HEAD is `8e7a6d7` (release 0.10.7). Working-tree bugfix
+pass (heredoc injection, cron parse/OnCalendar, PSI remediation, XSS escapes, IPC
+validation) may be present as uncommitted changes — check `git status` before assuming
+those fixes are in HEAD.
 
 ## 1. What's live vs. dead code
 
@@ -292,12 +291,20 @@ add one of these from scratch, **stop and read the existing file first**:
   scope):** SQLite history, kernel poll() epoll FD loop (uses avg10 sampling), full cgroup
   tree UI editor, PSI-aware automatic profile switching daemon, live statistical correlation
   engine.
-- ✅ Full test suite: `tests/*.test.js` (259 tests, `npm test`), `.eslintrc.cjs` (`npm run
+- ✅ Full test suite: `tests/*.test.js` (267 tests, `npm test`), `.eslintrc.cjs` (`npm run
   lint`).
 - ✅ Three-layer backend split (monitoring/tuning/diagnosis) and `apply-fix.js` bridge —
   completed 2026-07-14, predates the above but still commonly rediscovered as "missing"
   by agents reading the legacy docs. `system-controller.js` (the old god-class) **no
   longer exists** — if a doc still references it, that doc is stale (see §5).
+- ✅ Quality / security hardening pass (uncommitted as of this writing — check `git status`):
+  `branches/shared/tuning/privileged-file-write.js` replaces heredoc-based privileged
+  writes in cron-migration / systemd-hardening / dracut-tuning (delimiter-injection fix);
+  cron user-spool parse + OnCalendar weekday/monthly fixes in `systemd-intelligence.js`;
+  PSI `renice_background` nice-gate inversion + oomd `memoryMb` from `rss`; PSI auto-
+  remediation now threads `sensitiveAuth`; Stability nice/ionice/cpulimit auth; GUI XSS
+  escapes in firmware/AMD tabs; `asDependencyId` + snapshot-before-validate in apply-fix;
+  ionice class error-string correction.
 
 ## 4. Known, tracked, deliberately-not-fixed issues
 

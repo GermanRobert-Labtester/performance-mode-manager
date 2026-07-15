@@ -1,6 +1,5 @@
 // Live boot/initramfs optimization reads and dracut conf generation.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { parseSystemdAnalyzeTime } from './boot-intelligence.js';
@@ -15,7 +14,6 @@ import {
   pruneDracutModules,
 } from './boot-optimization-intelligence.js';
 
-const execFileAsync = promisify(execFile);
 
 async function commandAvailable(binary) {
   try {

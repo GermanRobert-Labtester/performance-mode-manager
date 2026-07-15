@@ -1,6 +1,5 @@
 // Live AMD CPU/APU/GPU reads — RyzenAdj, amdgpu telemetry, ROCm, AGESA.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import defaultMonitor from './monitor-service.js';
 import { assertSafeSystemPath } from '../safe-path.js';
@@ -24,7 +23,6 @@ import {
 } from './amd-intelligence.js';
 import { readCurrentCmdline } from '../tuning/kernel-cmdline-service.js';
 
-const execFileAsync = promisify(execFile);
 
 async function readSysFile(filePath) {
   const safePath = assertSafeSystemPath(filePath, { forWrite: false });

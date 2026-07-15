@@ -5,6 +5,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { buildHardeningOverride } from '../monitoring/systemd-intelligence.js';
 import systemdAdmin from '../monitoring/systemd-admin-service.js';
+import { writePrivilegedFile } from './privileged-file-write.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -56,7 +57,12 @@ export class SystemdHardeningService {
 
     const dropinDir = `${DROPIN_ROOT}/${name}.d`;
     const dropinFile = `${dropinDir}/pmm-hardening.conf`;
-    const write = await authSession.runPrivileged('bash', ['-c', `mkdir -p '${dropinDir}' && cat > '${dropinFile}' <<'PMM_EOF'\n${preview}\nPMM_EOF`]);
+    const write = await writePrivilegedFile(
+      authSession,
+      dropinFile,
+      preview.endsWith('\n') ? preview : `${preview}\n`,
+      { mkdirParent: true }
+    );
     if (write.success === false) return { success: false, error: write.stderr || 'Failed to write drop-in' };
     const reload = await authSession.runPrivileged('systemctl', ['daemon-reload']);
     if (reload.success === false) return { success: false, error: reload.stderr || 'daemon-reload failed' };

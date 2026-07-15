@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { assertSafeSystemPath } from '../safe-path.js';
 import { readJsonFileSync } from '../safe-json.js';
-import { readFileSync } from 'fs';
+import { readFileSync, existsSync } from 'fs';
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'performance-mode-manager');
 const LIMITS_FILE = path.join(CONFIG_DIR, 'cgroup-limits.json');
@@ -36,6 +36,25 @@ export function loadPersistedLimits() {
 export async function savePersistedLimits(limits) {
   await fs.mkdir(CONFIG_DIR, { recursive: true });
   await fs.writeFile(LIMITS_FILE, JSON.stringify({ limits }, null, 2));
+}
+
+// A PID is live if its /proc entry still exists. Pure `/proc` probe — no signals,
+// no ownership requirement — so it works for processes we don't own.
+export function isPidAlive(pid) {
+  return Number.isSafeInteger(pid) && pid > 1 && existsSync(`/proc/${pid}`);
+}
+
+// Split persisted limits into the ones whose PID is still alive and the stale
+// ones whose process has exited. Pure and injectable so it can be unit-tested
+// without touching the real cgroup tree.
+export function selectStaleLimits(limits, isAlive = isPidAlive) {
+  const kept = [];
+  const stale = [];
+  for (const entry of Array.isArray(limits) ? limits : []) {
+    if (entry && Number.isSafeInteger(entry.pid) && isAlive(entry.pid)) kept.push(entry);
+    else stale.push(entry);
+  }
+  return { kept, stale };
 }
 
 export class CgroupLimitsService {
@@ -84,6 +103,54 @@ export class CgroupLimitsService {
     } catch (error) {
       return { success: false, error: error?.message || String(error) };
     }
+  }
+
+  // Tear down a single process's limit cgroup and drop it from persistence.
+  // A cgroup can only be rmdir'd once empty, so move any residents back to the
+  // delegation root first. Best-effort: the JSON is always pruned even if the
+  // process already exited and the kernel auto-removed the (empty) cgroup.
+  async removeProcessLimits(pid) {
+    const cgroupPath = limitCgroupPath(pid);
+    if (!cgroupPath) return { success: false, error: 'Invalid PID' };
+    const numericPid = Number.parseInt(String(pid), 10);
+    const errors = [];
+    try {
+      assertUserCgroupPath(cgroupPath);
+      const parentProcs = `${userCgroupBase()}/cgroup.procs`;
+      const residents = await fs.readFile(`${cgroupPath}/cgroup.procs`, 'utf8').catch(() => '');
+      for (const line of residents.split('\n').map(l => l.trim()).filter(Boolean)) {
+        await fs.writeFile(parentProcs, `${line}\n`, 'utf8').catch(e => errors.push(e));
+      }
+      await fs.rmdir(cgroupPath).catch(e => {
+        if (e?.code !== 'ENOENT') errors.push(e);
+      });
+    } catch (error) {
+      errors.push(error);
+    }
+    const remaining = loadPersistedLimits().filter(entry => entry.pid !== numericPid);
+    await savePersistedLimits(remaining);
+    return errors.length === 0
+      ? { success: true, pid: numericPid }
+      : { success: false, pid: numericPid, error: errors[0]?.message || String(errors[0]) };
+  }
+
+  // Reclaim limit cgroups whose process has exited and prune them from the
+  // persisted list, so `pmm-limit-*` cgroups and cgroup-limits.json do not grow
+  // without bound. Intended to run at startup and after applying a new limit.
+  async reclaimDeadLimits() {
+    const { kept, stale } = selectStaleLimits(loadPersistedLimits());
+    for (const entry of stale) {
+      const cgroupPath = limitCgroupPath(entry.pid);
+      if (!cgroupPath) continue;
+      try {
+        assertUserCgroupPath(cgroupPath);
+        await fs.rmdir(cgroupPath).catch(() => {});
+      } catch {
+        // path outside the delegation slice — skip
+      }
+    }
+    if (stale.length > 0) await savePersistedLimits(kept);
+    return { reclaimed: stale.length, remaining: kept.length };
   }
 
   async readProcessLimits(pid) {

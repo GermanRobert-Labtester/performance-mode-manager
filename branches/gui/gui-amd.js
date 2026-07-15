@@ -238,7 +238,7 @@ export class AmdView {
       ${section(t('amdGpuTitle'), this.renderGpu())}
       ${section(t('amdFirmwareTitle'), `
         <p class="monitor-hint">${fw.rebootRecommended ? escapeHtml(t('amdFirmwareReboot')) : escapeHtml(t('amdFirmwareOk'))}</p>
-        <p class="monitor-hint">${escapeHtml(t('amdFirmwareLoaded'))}: ${(fw.loaded ?? []).slice(0, 6).join(', ') || '—'}</p>`)}
+        <p class="monitor-hint">${escapeHtml(t('amdFirmwareLoaded'))}: ${(fw.loaded ?? []).slice(0, 6).map(name => escapeHtml(name)).join(', ') || '—'}</p>`)}
       ${section(t('amdRocmTitle'), `
         <p class="monitor-hint">${rocm.available
     ? `GPU ${rocm.parsed?.gpuUsePct ?? '—'}% · ${rocm.parsed?.powerW ?? '—'} W · VRAM ${rocm.parsed?.vramPct ?? '—'}%`

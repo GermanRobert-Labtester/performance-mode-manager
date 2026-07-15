@@ -14,6 +14,7 @@ export class GovernanceView {
   constructor({
     getGovernanceSnapshot,
     setCgroupLimits,
+    removeCgroupLimits,
     generateHealthReport,
     listConfigSnapshots,
     rollbackConfigSnapshot,
@@ -22,6 +23,7 @@ export class GovernanceView {
   }) {
     this.getGovernanceSnapshot = getGovernanceSnapshot;
     this.setCgroupLimits = setCgroupLimits;
+    this.removeCgroupLimits = removeCgroupLimits;
     this.generateHealthReport = generateHealthReport;
     this.listConfigSnapshots = listConfigSnapshots;
     this.rollbackConfigSnapshot = rollbackConfigSnapshot;
@@ -83,6 +85,10 @@ export class GovernanceView {
         const mem = Number(this.root.querySelector('[data-gov-slider="mem"]')?.value ?? 0);
         const result = await this.setCgroupLimits({ pid, cpuCores: cpu, memoryMb: mem });
         this.notify?.(result?.success ? t('govLimitApplied') : (result?.error || t('govActionFailed')), result?.success ? 'success' : 'error');
+        if (result?.success) await this.refresh();
+      } else if (action === 'clear-limits') {
+        const result = await this.removeCgroupLimits?.({ pid: this.selectedPid });
+        this.notify?.(result?.success ? t('govLimitCleared') : (result?.error || t('govActionFailed')), result?.success ? 'success' : 'error');
         if (result?.success) await this.refresh();
       } else if (action === 'health-report') {
         const report = await this.generateHealthReport();
@@ -149,6 +155,7 @@ export class GovernanceView {
           <span data-gov-slider-value="mem">4096</span> MB
         </label>
         ${actionButton(t('govApplyLimits'), 'apply-limits')}
+        ${actionButton(t('govClearLimit'), 'clear-limits')}
       </div>`;
   }
 

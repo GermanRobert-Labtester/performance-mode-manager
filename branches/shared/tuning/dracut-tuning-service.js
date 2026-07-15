@@ -1,5 +1,6 @@
 // Apply dracut optimized.conf and optional initramfs regeneration.
 import bootOptimization from '../monitoring/boot-optimization-service.js';
+import { writePrivilegedFile } from './privileged-file-write.js';
 
 const OPTIMIZED_PATH = '/etc/dracut.conf.d/pmm-optimized.conf';
 const UCODE_PATH = '/etc/dracut.conf.d/pmm-ucode.conf';
@@ -18,12 +19,19 @@ export class DracutTuningService {
   async applyOptimizedConf(authSession) {
     if (!authSession) return { success: false, error: 'Authentication required' };
     const preview = await this.previewOptimizedConf();
-    const script = [
-      `cat > '${OPTIMIZED_PATH}' <<'PMM_EOF'\n${preview.content}\nPMM_EOF`,
-      `cat > '${UCODE_PATH}' <<'PMM_EOF'\nearly_microcode=yes\nPMM_EOF`,
-    ].join(' && ');
-    const write = await authSession.runPrivileged('bash', ['-c', script]);
-    if (write.success === false) return { success: false, error: write.stderr || 'Failed to write dracut config' };
+    const optimized = typeof preview.content === 'string' ? preview.content : '';
+    const writeOptimized = await writePrivilegedFile(
+      authSession,
+      OPTIMIZED_PATH,
+      optimized.endsWith('\n') ? optimized : `${optimized}\n`
+    );
+    if (writeOptimized.success === false) {
+      return { success: false, error: writeOptimized.stderr || 'Failed to write dracut config' };
+    }
+    const writeUcode = await writePrivilegedFile(authSession, UCODE_PATH, 'early_microcode=yes\n');
+    if (writeUcode.success === false) {
+      return { success: false, error: writeUcode.stderr || 'Failed to write microcode conf' };
+    }
     return {
       success: true,
       path: OPTIMIZED_PATH,

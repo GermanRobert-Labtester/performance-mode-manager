@@ -63,7 +63,9 @@ export class SystemHealthTuningService {
       return { success: true, path: sysfsPath, control };
     } catch (error) {
       if (!authSession) return { success: false, error: error?.message || String(error) };
-      return authSession.runPrivileged('bash', ['-c', `echo ${control} > ${sysfsPath}`]);
+      // control ($1) and the validated path ($2) are passed as argv — never
+      // interpolated into the root shell string.
+      return authSession.runPrivileged('bash', ['-c', 'printf "%s" "$1" > "$2"', 'pmm-usb', control, sysfsPath]);
     }
   }
 

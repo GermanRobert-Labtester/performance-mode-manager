@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   parseSystemdSecurityAudit,
   parseCronLine,
+  cronScheduleToOnCalendar,
   buildCronMigrationUnits,
   analyzeTimerCollisions,
   buildHardeningOverride,
@@ -26,11 +27,26 @@ test('parseCronLine parses five-field cron', () => {
   assert.match(entry.command, /fstrim/);
 });
 
+test('parseCronLine keeps full command for user crontab spool (no user column)', () => {
+  const entry = parseCronLine('0 5 * * * /usr/bin/backup.sh --full', 'crontab:alice:0');
+  assert.ok(entry);
+  assert.equal(entry.user, 'alice');
+  assert.equal(entry.command, '/usr/bin/backup.sh --full');
+});
+
+test('cronScheduleToOnCalendar preserves weekday and monthly day', () => {
+  const weekly = parseCronLine('0 2 * * 1 root /bin/true', '/etc/crontab:2');
+  assert.equal(cronScheduleToOnCalendar(weekly), 'OnCalendar=Mon *-*-* 02:00:00');
+  const monthly = parseCronLine('0 2 1 * * root /bin/true', '/etc/crontab:3');
+  assert.equal(cronScheduleToOnCalendar(monthly), 'OnCalendar=*-*-01 02:00:00');
+});
+
 test('buildCronMigrationUnits emits service and timer units', () => {
-  const entry = parseCronLine('*/15 * * * * root /usr/local/bin/backup.sh', 'test');
+  const entry = parseCronLine('*/15 * * * * root /usr/local/bin/backup.sh', '/etc/crontab:0');
   const units = buildCronMigrationUnits(entry, 0);
   assert.match(units.service, /\[Service\]/);
   assert.match(units.timer, /RandomizedDelaySec=90/);
+  assert.ok(units.timer.includes('OnCalendar=*-*-* *:0/15:00'));
 });
 
 test('analyzeTimerCollisions finds simultaneous timers', () => {

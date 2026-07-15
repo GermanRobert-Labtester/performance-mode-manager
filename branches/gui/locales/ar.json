@@ -293,6 +293,8 @@
   "govCpuCores": "أنوية المعالج",
   "govMemoryMb": "حد الذاكرة",
   "govApplyLimits": "تطبيق الحدود",
+  "govClearLimit": "إزالة الحد",
+  "govLimitCleared": "تمت إزالة حد الموارد",
   "govFlatpakTitle": "صناديق Flatpak",
   "govNoFlatpak": "لا توجد مثيلات Flatpak قيد التشغيل.",
   "govSecurityTitle": "الأمان / الأداء",

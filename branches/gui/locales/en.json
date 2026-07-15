@@ -315,6 +315,8 @@
   "govCpuCores": "CPU cores",
   "govMemoryMb": "Memory limit",
   "govApplyLimits": "Apply limits",
+  "govClearLimit": "Clear limit",
+  "govLimitCleared": "Resource limit cleared",
   "govFlatpakTitle": "Flatpak sandboxes",
   "govNoFlatpak": "No running Flatpak instances.",
   "govSecurityTitle": "Security / performance",

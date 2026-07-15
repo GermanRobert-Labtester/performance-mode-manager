@@ -1,6 +1,5 @@
 // Laptop/tower platform reads: battery, PCIe topology, PSU estimate, fans, hybrid GPU.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import defaultMonitor from './monitor-service.js';
 import systemIntelligence from './system-intelligence-service.js';
@@ -16,7 +15,6 @@ import {
 } from './firmware-intelligence.js';
 import { buildThermalHeadroom } from './cpu-thermal-intelligence.js';
 
-const execFileAsync = promisify(execFile);
 
 async function readSysFile(filePath) {
   const safePath = assertSafeSystemPath(filePath, { forWrite: false });

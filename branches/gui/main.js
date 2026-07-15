@@ -54,7 +54,7 @@ import {
   asPackageCacheCategory, asDnsDotProvider, asCoredumpConfPatch, asMotdScript,
   asWatchdogSysctlKey, asPanicSysctlKey, asKernelSysctlValue, asSchedulerPresetId,
   asNiceValue, asIoniceClass, asIoniceLevel, asCpulimitPercent, asWatchdogDuration,
-  asPsiTriggers, asPsiRemediationAction,
+  asPsiTriggers, asPsiRemediationAction, asDependencyId,
   safeIpc, ipcError
 } from '../shared/ipc-validate.js';
 import { sanitizeErrorMessage } from '../shared/safe-path.js';
@@ -220,6 +220,12 @@ ipcMain.handle('setCgroupLimits', (_event, payload) => safeIpc(async () => {
   if (pid == null || !limits) return ipcError('Invalid cgroup limits');
   await configSnapshots.captureState(`pre-cgroup:${pid}`).catch(() => {});
   return cgroupLimits.applyProcessLimits(pid, limits);
+}));
+
+ipcMain.handle('removeCgroupLimits', (_event, payload) => safeIpc(async () => {
+  const pid = asPid(payload?.pid);
+  if (pid == null) return ipcError('Invalid pid');
+  return cgroupLimits.removeProcessLimits(pid);
 }));
 
 ipcMain.handle('listConfigSnapshots', () => safeIpc(() => configSnapshots.listSnapshots()));
@@ -412,41 +418,29 @@ ipcMain.handle('applyKernelParam', async (event, paramKey, value) => {
 
 ipcMain.handle('getKnownDependencies', () => KNOWN_DEPENDENCIES);
 
-ipcMain.handle('checkDependency', async (event, id) => {
-  try {
-    return await dependencyService.checkDependency(String(id ?? ''));
-  } catch (error) {
-    logWarn('IPC checkDependency failed:', sanitizeErrorMessage(error));
-    return { installed: false, supported: false };
-  }
-});
+ipcMain.handle('checkDependency', (_event, id) => safeIpc(async () => {
+  const valid = asDependencyId(id);
+  if (!valid) return { installed: false, supported: false };
+  return dependencyService.checkDependency(valid);
+}));
 
-ipcMain.handle('installDependency', async (event, id) => {
-  try {
-    return await dependencyService.installDependency(String(id ?? ''));
-  } catch (error) {
-    logWarn('IPC installDependency failed:', sanitizeErrorMessage(error));
-    return { success: false, stdout: '', stderr: 'Unexpected error.' };
-  }
-});
+ipcMain.handle('installDependency', (_event, id) => safeIpc(async () => {
+  const valid = asDependencyId(id);
+  if (!valid) return ipcError('Unknown dependency');
+  return dependencyService.installDependency(valid);
+}));
 
-ipcMain.handle('reinstallDependency', async (event, id) => {
-  try {
-    return await dependencyService.reinstallDependency(String(id ?? ''));
-  } catch (error) {
-    logWarn('IPC reinstallDependency failed:', sanitizeErrorMessage(error));
-    return { success: false, stdout: '', stderr: 'Unexpected error.' };
-  }
-});
+ipcMain.handle('reinstallDependency', (_event, id) => safeIpc(async () => {
+  const valid = asDependencyId(id);
+  if (!valid) return ipcError('Unknown dependency');
+  return dependencyService.reinstallDependency(valid);
+}));
 
-ipcMain.handle('removeDependency', async (event, id) => {
-  try {
-    return await dependencyService.removeDependency(String(id ?? ''));
-  } catch (error) {
-    logWarn('IPC removeDependency failed:', sanitizeErrorMessage(error));
-    return { success: false, stdout: '', stderr: 'Unexpected error.' };
-  }
-});
+ipcMain.handle('removeDependency', (_event, id) => safeIpc(async () => {
+  const valid = asDependencyId(id);
+  if (!valid) return ipcError('Unknown dependency');
+  return dependencyService.removeDependency(valid);
+}));
 
 ipcMain.handle('getAdvancedTuningSnapshot', (_event, workload) => safeIpc(async () => {
   const wl = asWorkload(workload) ?? unifiedConfig.getConfig().workload ?? 'desktop';
@@ -699,13 +693,20 @@ psiTrigger.on('trigger', (payload) => {
     });
   }
   if (trigger?.action && trigger.action !== 'notify' && trigger.action !== 'snapshot') {
-    psiTuning.applyRemediation(trigger.action).catch(err => logWarn('PSI auto-remediation failed:', err));
+    const action = asPsiRemediationAction(trigger.action);
+    if (!action) return;
+    const needsAuth = action === 'drop_caches' || action === 'zram_compact';
+    psiTuning.applyRemediation(action, needsAuth ? sensitiveAuth : null)
+      .catch(err => logWarn('PSI auto-remediation failed:', err));
   }
 });
 
 app.on('ready', () => {
   createWindow();
   psiTrigger.start();
+  // Reclaim limit cgroups and persistence entries left by processes that have
+  // since exited, so they don't accumulate across runs.
+  cgroupLimits.reclaimDeadLimits().catch(err => logWarn('cgroup reclaim failed:', err));
 });
 
 app.on('will-quit', () => {

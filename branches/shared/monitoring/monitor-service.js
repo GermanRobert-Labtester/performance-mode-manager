@@ -1,7 +1,6 @@
 // Monitoring layer: read-only system observation. Nothing in this file
 // mutates host state — see ../tuning/tuning-service.js for that.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import os from 'os';
 import { SAFE_SERVICES } from '../tuning/core-profiles.js';
@@ -14,7 +13,6 @@ import {
 import { computeGpuBusyPercents, estimateProcessPower } from './process-power-estimate.js';
 import { warn as logWarn } from '../log.js';
 
-const execFileAsync = promisify(execFile);
 const SAFE_SERVICE_NAMES = new Set(Object.keys(SAFE_SERVICES));
 // 2s TTL balances freshness against ps cost on busy systems; polls every 2s
 // share one sample instead of spawning concurrent process listings.

@@ -1,6 +1,5 @@
 // systemd security audit, timers, critical chain, MAC awareness orchestration.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import { warn as logWarn } from '../log.js';
 import {
   parseSystemdSecurityAudit,
@@ -16,7 +15,6 @@ import {
 } from './systemd-intelligence.js';
 import { parseSelinuxEnforce, countSelinuxDenials } from './security-performance-intelligence.js';
 
-const execFileAsync = promisify(execFile);
 
 async function commandAvailable(binary) {
   try {

@@ -42,7 +42,8 @@ export class PsiTuningService {
     for (const proc of processes ?? []) {
       if (!proc?.pid || !proc?.name) continue;
       if (isProtectedProcessName(proc.name)) continue;
-      if ((proc.nice ?? 0) < 5) continue;
+      // Skip processes already de-prioritized (nice ≥ 5); bump the rest.
+      if ((proc.nice ?? 0) >= 5) continue;
       if (!/index|tracker|baloo|updatedb|docker|flatpak|dnf|packagekit/i.test(proc.name)) continue;
       const result = await desktopStabilityTuning.applyProcessNice(proc.pid, Math.min(19, (proc.nice ?? 0) + 5), authSession);
       results.push({ pid: proc.pid, name: proc.name, ...result });
@@ -82,7 +83,15 @@ export class PsiTuningService {
       if (authSession) {
         return authSession.runPrivileged('bash', ['-c', 'for d in /sys/block/zram*/compact; do [ -w "$d" ] && echo 1 > "$d"; done']);
       }
-      return { success: true, action: 'zram_compact', note: 'zramctl present — compaction sysfs may require root' };
+      // Compaction sysfs (/sys/block/zram*/compact) is root-only, so without an
+      // auth session nothing was actually compacted. Report that honestly instead
+      // of a false success the UI would surface as "done".
+      return {
+        success: false,
+        needsAuth: true,
+        action: 'zram_compact',
+        error: 'zram compaction requires elevated privileges',
+      };
     } catch {
       return { success: false, error: 'zramctl not available' };
     }
@@ -94,7 +103,8 @@ export class PsiTuningService {
       pid: p.pid,
       name: p.name,
       cpu: p.cpu,
-      memoryMb: p.memory,
+      // monitor-service exposes rss in bytes (not `memory`).
+      memoryMb: Number.isFinite(p.rss) ? p.rss / (1024 * 1024) : 0,
     }));
     const candidate = pickOomdKillCandidate(enriched, PRIORITY_RULES);
     if (!candidate) return { success: false, error: 'No killable candidate found' };

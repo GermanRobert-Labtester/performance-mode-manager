@@ -2,6 +2,7 @@
 // when the UI is ours — every privileged invoke must be schema-checked here.
 
 import { PROFILES, SAFE_SERVICES } from './tuning/core-profiles.js';
+import { KNOWN_DEPENDENCIES } from './tuning/dependency-service.js';
 import { sanitizeErrorMessage } from './safe-path.js';
 import { warn as logWarn } from './log.js';
 
@@ -228,8 +229,17 @@ export function asSchedulerTunableKey(value) {
 
 export function asSchedulerTunableValue(value) {
   const n = Number(value);
-  if (!Number.isFinite(n)) return null;
+  // Per-key min/max (including allowing 0 for migration_cost / bool) is enforced
+  // in validateSchedulerValue; reject only non-finite and negative here.
+  if (!Number.isFinite(n) || n < 0) return null;
   return n;
+}
+
+const DEPENDENCY_IDS = new Set(KNOWN_DEPENDENCIES.map(d => d.id));
+
+export function asDependencyId(value) {
+  if (typeof value !== 'string' || !DEPENDENCY_IDS.has(value)) return null;
+  return value;
 }
 
 const THP_POLICIES = new Set(['always', 'madvise', 'never']);

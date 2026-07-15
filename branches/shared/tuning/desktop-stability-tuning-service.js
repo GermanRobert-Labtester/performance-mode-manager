@@ -25,13 +25,20 @@ export class DesktopStabilityTuningService {
     const n = Number(value);
     if (!Number.isFinite(n)) return { success: false, error: 'Invalid value' };
     if (row.type === 'bool' && n !== 0 && n !== 1) return { success: false, error: 'Bool sysctl must be 0 or 1' };
+    let safe;
     try {
-      const safe = assertSafeSystemPath(row.path, { forWrite: true });
+      safe = assertSafeSystemPath(row.path, { forWrite: true });
+    } catch (error) {
+      return { success: false, error: error?.message || String(error) };
+    }
+    try {
       await fs.writeFile(safe, `${n}\n`, 'utf8');
       return { success: true, key, value: n };
     } catch (error) {
       if (!authSession) return { success: false, error: error?.message || String(error) };
-      return authSession.runPrivileged('bash', ['-c', `echo ${n} > ${row.path}`]);
+      // Value ($1) and the validated path ($2) are passed as argv — never
+      // interpolated into the root shell string.
+      return authSession.runPrivileged('bash', ['-c', 'printf "%s\\n" "$1" > "$2"', 'pmm-sysctl', String(n), safe]);
     }
   }
 
@@ -79,7 +86,9 @@ export class DesktopStabilityTuningService {
     const cls = Number.parseInt(ioClass, 10);
     const lvl = Number.parseInt(level, 10);
     if (!Number.isSafeInteger(p) || p <= 1) return { success: false, error: 'Invalid pid' };
-    if (![1, 2, 3].includes(cls)) return { success: false, error: 'I/O class must be 1=idle, 2=best-effort, 3=real-time' };
+    if (![1, 2, 3].includes(cls)) {
+      return { success: false, error: 'I/O class must be 1=real-time, 2=best-effort, 3=idle' };
+    }
     if (!Number.isFinite(lvl) || lvl < 0 || lvl > 7) return { success: false, error: 'Level must be 0-7' };
     const args = ['-c', String(cls), '-n', String(lvl), '-p', String(p)];
     try {
@@ -120,8 +129,10 @@ export class DesktopStabilityTuningService {
       const tmp = path.join(CONFIG_DIR, 'systemd-watchdog.conf');
       await fs.mkdir(CONFIG_DIR, { recursive: true });
       await fs.writeFile(tmp, content, 'utf8');
+      // Paths are passed as argv ($1..$3) and quoted, never interpolated into
+      // the root shell string.
       return authSession.runPrivileged('bash', ['-c',
-        `mkdir -p ${dropInDir} && cp ${tmp} ${dropIn} && systemctl daemon-reload`]);
+        'mkdir -p "$1" && cp "$2" "$3" && systemctl daemon-reload', 'pmm-watchdog', dropInDir, tmp, dropIn]);
     }
   }
 }

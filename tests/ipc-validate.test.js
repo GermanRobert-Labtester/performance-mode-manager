@@ -6,6 +6,8 @@ import {
   asProfileKey,
   asFindingId,
   asCustomProfile,
+  asSchedulerTunableValue,
+  asDependencyId,
   ipcError
 } from '../branches/shared/ipc-validate.js';
 
@@ -45,4 +47,18 @@ test('ipcError sanitizes messages', () => {
   const result = ipcError(new Error('fail at /home/alice/secret'));
   assert.equal(result.success, false);
   assert.match(result.error, /home\/<user>/);
+});
+
+test('asSchedulerTunableValue rejects negatives and non-finite values', () => {
+  assert.equal(asSchedulerTunableValue(-1), null);
+  assert.equal(asSchedulerTunableValue(Number.NaN), null);
+  assert.equal(asSchedulerTunableValue('nope'), null);
+  assert.equal(asSchedulerTunableValue(0), 0);
+  assert.equal(asSchedulerTunableValue('24000000'), 24000000);
+});
+
+test('asDependencyId allowlists known packages only', () => {
+  assert.equal(asDependencyId('ksshaskpass'), 'ksshaskpass');
+  assert.equal(asDependencyId('evil'), null);
+  assert.equal(asDependencyId(''), null);
 });

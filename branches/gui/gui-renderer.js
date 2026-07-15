@@ -130,6 +130,7 @@ class GUIRenderer {
     this.governance = new GovernanceView({
       getGovernanceSnapshot: () => recovery.run('governance', () => window.api.getGovernanceSnapshot(), { retries: 1 }),
       setCgroupLimits: (payload) => window.api.setCgroupLimits(payload),
+      removeCgroupLimits: (payload) => window.api.removeCgroupLimits(payload),
       generateHealthReport: () => window.api.generateHealthReport(),
       listConfigSnapshots: () => window.api.listConfigSnapshots(),
       rollbackConfigSnapshot: (id) => window.api.rollbackConfigSnapshot(id),
