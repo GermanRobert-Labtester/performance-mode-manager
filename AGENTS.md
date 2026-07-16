@@ -6,10 +6,60 @@ without shared memory of each other's work. **This file is the single source of 
 "what's already done" — check it and the actual source before re-implementing anything.**
 If you finish notable work, update this file so the next agent doesn't redo it.
 
-Last updated: 2026-07-15. HEAD is `8e7a6d7` (release 0.10.7). Working-tree bugfix
-pass (heredoc injection, cron parse/OnCalendar, PSI remediation, XSS escapes, IPC
-validation) may be present as uncommitted changes — check `git status` before assuming
-those fixes are in HEAD.
+Last updated: 2026-07-16. HEAD is `7cc87ae` — the **command & discoverability layer**
+(Part 1 of a three-part UI/UX programme). Suite is now **403 `node:test` cases**, green.
+
+### The action registry is the key thing to know before touching TUI/GUI keys
+
+`branches/shared/ui/action-registry.js` is now the **single source of truth for every
+user-invokable action** in both frontends. The command palette, help overlay, hotkey
+hints and keybinding config are all projections of it.
+
+**Do not add a menu key or screen by editing a key handler.** Previously the TUI's key
+map was maintained by hand in three places at once (`printMenu`, `showHelp`, the
+`handleMenuChoice` switch), and a miss showed up as a menu entry that silently did
+nothing. All three now derive from the registry. To add a screen: add one registry entry,
+then add its handler to `actionHandlers()` (TUI) / the `runAction` dispatch (GUI).
+
+Tests enforce this — they will fail if you skip a step:
+- every registered TUI action has a handler behind it (`ui-audit-regressions.test.js`)
+- every GUI `guiTab` resolves to a real button AND panel
+- every non-navigation GUI action has a handler
+- the palette CSS block contains no literal colours (must use `var(--token)`)
+
+Other Part 1 notes:
+- Actions are **data, not closures** — same boundary as `diagnosis/finding.js` +
+  `apply-fix.js`. Each frontend owns its own `id -> handler` map.
+- `branches/shared/ui/clipboard.js` encodes base64 via `TextEncoder`/`btoa` when `Buffer`
+  is absent, because the renderer is sandboxed and has no `Buffer`. Do not "simplify" it
+  back to `Buffer.from` — `gui-import-graph.test.js` guards the import graph, but a bare
+  `Buffer` reference would only fail at runtime.
+- `monitor-input.js` now emits `ctrl-*` chords, `backspace` and `tab`. Enter/Tab/Backspace
+  deliberately keep their own names rather than decoding as ctrl-m/i/h.
+- Keybinding overrides: `~/.config/performance-mode-manager/keybindings.json` (TUI) and
+  the `keybindings` localStorage key (GUI, which is sandboxed and has no fs). Validation
+  is **non-fatal by design**: a typo warns and falls back to the default.
+- **Much of the theming the specs ask for already exists** — 32 GUI themes, 23 TUI
+  themes, semantic tokens, reduced motion, colour intensity, font scale. Audit before
+  building; see the spec below.
+
+Design + remaining plan (Parts 2 and 3 are **written but not built**):
+- `docs/superpowers/specs/2026-07-16-command-discoverability-design.md`
+- `docs/superpowers/plans/2026-07-16-part2-theming-completion-and-qol-state.md`
+- `docs/superpowers/plans/2026-07-16-part3-layout-a11y-and-test-synthesis.md`
+
+---
+
+Previously (2026-07-15), `9e2fba1` (release 0.10.8) plus review fixes:
+- Fixed a Debian kernel command-line parameter duplication bug in buildDebianGrubScript.
+- Migrated all remaining privileged write services (amd-gpu-tuning, desktop-stability-tuning, psi-tuning, system-health-tuning) onto the non-shell `writePrivilegedFile` helper.
+- Added unit testing for Debian GRUB config updates; the current working tree has 308
+  `node:test` cases. The in-progress GUI/TUI split still has lint warnings (no errors).
+- Fixed UI/UX stale data issue: tabs for processes and services now trigger backend refresh/reloads on subsequent navigations.
+- Cleaned up dead slider listener code in `gui-amd.js`.
+- Fixed UI/UX cgroup selected process exit bug: resets focus to the top active process if the previously selected PID exits.
+
+
 
 ## 1. What's live vs. dead code
 
@@ -291,8 +341,8 @@ add one of these from scratch, **stop and read the existing file first**:
   scope):** SQLite history, kernel poll() epoll FD loop (uses avg10 sampling), full cgroup
   tree UI editor, PSI-aware automatic profile switching daemon, live statistical correlation
   engine.
-- ✅ Full test suite: `tests/*.test.js` (267 tests, `npm test`), `.eslintrc.cjs` (`npm run
-  lint`).
+- ✅ Full test suite: `tests/*.test.js` (308 named `node:test` cases in the current working
+  tree, `npm test`), `.eslintrc.cjs` (`npm run lint`).
 - ✅ Three-layer backend split (monitoring/tuning/diagnosis) and `apply-fix.js` bridge —
   completed 2026-07-14, predates the above but still commonly rediscovered as "missing"
   by agents reading the legacy docs. `system-controller.js` (the old god-class) **no
@@ -305,6 +355,13 @@ add one of these from scratch, **stop and read the existing file first**:
   remediation now threads `sensitiveAuth`; Stability nice/ionice/cpulimit auth; GUI XSS
   escapes in firmware/AMD tabs; `asDependencyId` + snapshot-before-validate in apply-fix;
   ionice class error-string correction.
+- ✅ Audit regression hardening (uncommitted as of this writing):
+  `privileged-file-write.js` now rejects traversal/non-canonical/non-system paths;
+  desktop sysctl, USB autosuspend, and THP fallbacks use it instead of `bash -c`; cgroup,
+  nice/ionice/cpulimit, and realtime operations reject partial PIDs and cgroup persistence
+  stores canonical numeric PIDs. Health parsing now honors logrotate `nocompress`, keeps
+  locale and byte labels accurate, and emits POSIX-quoted MOTD text. Regression coverage:
+  `tests/audit-regressions.test.js` (19 cases). See `CHANGELOG.md`.
 
 ## 4. Known, tracked, deliberately-not-fixed issues
 
@@ -321,6 +378,7 @@ purpose:
 | Doc | Status |
 |---|---|
 | `AGENTS.md` (this file) | **Current** — check first |
+| `CHANGELOG.md` | **Current** — unreleased bug-fix and regression-test record |
 | `ARCHITECTURE.md` | **Current** — rewritten 2026-07-15 to match `branches/` |
 | `BRANCHED_FEATURES.md` | Current-ish, has a "Recently Added" addendum at the bottom for anything not yet folded into the main tables |
 | `BRANCHED_VERSION_README.md`, `SUPERUSER_MODE.md` | Mostly current; still describe the pre-2026-07-14 single `system-controller.js` class in places — the file-location pointers were corrected, but treat AGENTS.md/ARCHITECTURE.md as authoritative over these for architecture |
