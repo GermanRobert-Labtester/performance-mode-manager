@@ -1,7 +1,7 @@
 export function register(ipcMain, deps) {
   const {
     diagnosis, applyDiagnosisFix, asFindingId, safeIpc, ipcError, logWarn,
-    sanitizeErrorMessage
+    sanitizeErrorMessage, sensitiveAuth,
   } = deps;
 
   ipcMain.handle('getDiagnosticFindings', async () => {
@@ -9,13 +9,19 @@ export function register(ipcMain, deps) {
       return await diagnosis.getFindings();
     } catch (error) {
       logWarn('IPC getDiagnosticFindings failed:', sanitizeErrorMessage(error));
-      return [];
+      return [{
+        id: 'diagnosis-unavailable',
+        severity: 'critical',
+        category: 'monitoring',
+        title: 'Diagnostics engine failed',
+        detail: sanitizeErrorMessage(error),
+      }];
     }
   });
 
   ipcMain.handle('applyDiagnosisFix', (event, findingId) => safeIpc(async () => {
     const id = asFindingId(findingId);
     if (!id) return ipcError('Invalid finding id');
-    return applyDiagnosisFix(id);
+    return applyDiagnosisFix(id, { authSession: sensitiveAuth });
   }));
 }

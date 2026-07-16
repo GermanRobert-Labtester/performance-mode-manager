@@ -65,6 +65,15 @@ export class NotificationManager {
     if (!prefsOk || !historyOk) {
       logWarn('Notification preferences/history could not be fully persisted (storage quota or unavailable).');
     }
+    // Desktop notifications are posted from main, which cannot read this
+    // preference out of localStorage. Pushed from save() rather than from the
+    // checkbox handler so every path that changes it stays in step — main holds
+    // a cache of this value, not a second copy of the decision.
+    // globalThis.window, not window: optional chaining guards the property, not
+    // the identifier, so a bare `window.api?.` still throws where there is no
+    // window at all — which is how this module is unit-tested.
+    globalThis.window?.api?.setDoNotDisturb?.(this.preferences.doNotDisturb)
+      ?.catch(error => logWarn('Could not sync do-not-disturb to desktop notifications:', error));
   }
 
   notify(message, type = 'info', options = {}) {

@@ -15,6 +15,7 @@ import { clipboardPayload } from '../../shared/ui/clipboard.js';
 
 export const showSystemMonitorMixin = {
   async showSystemMonitor() {
+    this.onMonitorScreen = true;
     this.monitorScrollOffset = 0;
     this.monitorMaxScroll = 0;
 
@@ -200,6 +201,7 @@ export const showSystemMonitorMixin = {
         await this.delay(60);
       }
     } finally {
+      this.onMonitorScreen = false;
       // Mouse tracking is a mode the terminal stays in, so it has to be turned off
       // on the way out or the user's shell fills with escape sequences.
       keepRunning = false;

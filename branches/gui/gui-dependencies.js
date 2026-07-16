@@ -1,7 +1,14 @@
-// The GUI's Dependency Manager: install/reinstall/remove the optional
-// ksshaskpass helper the SensitiveActionFlow prefers. Uses a single native
-// confirm dialog (not the three-gate flow) — this is the lighter tier,
-// reversible, no boot/hardware risk.
+// The GUI's Dependency Manager.
+//
+// The old version managed exactly one tool (ksshaskpass) because that was the
+// whole catalogue. It now renders all of them, grouped by category, and defaults
+// to showing what is MISSING — a wall of 50 green ticks buries the handful of
+// things the user could actually act on.
+//
+// Install stays a single native confirm rather than the three-gate
+// SensitiveActionFlow: this is the lighter tier — reversible, no boot or
+// hardware risk — but the confirm now shows the exact command, because the set
+// of things being installed is no longer one hardcoded package.
 import { escapeHtml, loadingState } from './gui-dom.js';
 import { warn as logWarn } from './log.js';
 import { t } from './i18n.js';
@@ -12,15 +19,27 @@ const CONFIRM_KEYS = {
   remove: 'dependenciesConfirmRemove'
 };
 
+// Mirrors dependency-service's manager commands so the confirm shows what will
+// actually run. A preview only — main builds the real argv.
+function previewCommand(action, manager, packageName) {
+  const tool = manager === 'apt' ? 'apt-get' : 'dnf';
+  if (manager === 'apt' && action === 'reinstall') {
+    return `pkexec apt-get install --reinstall -y ${packageName}`;
+  }
+  return `pkexec ${tool} ${action} -y ${packageName}`;
+}
+
 export class DependenciesView {
-  constructor({ checkDependency, installDependency, reinstallDependency, removeDependency, notify }) {
-    this.checkDependency = checkDependency;
+  constructor({ checkAllDependencies, installDependency, reinstallDependency, removeDependency, notify }) {
+    this.checkAllDependencies = checkAllDependencies;
     this.installDependency = installDependency;
     this.reinstallDependency = reinstallDependency;
     this.removeDependency = removeDependency;
     this.notify = notify;
     this.root = null;
-    this.status = { installed: false, supported: false };
+    this.entries = [];
+    this.manager = null;
+    this.showAll = false;
     this.listeners = null;
   }
 
@@ -30,8 +49,14 @@ export class DependenciesView {
     this.root.setAttribute('aria-busy', 'false');
     this.listeners = new AbortController();
     this.root.addEventListener('click', (e) => {
+      const toggle = e.target.closest('[data-dependency-toggle]');
+      if (toggle) {
+        this.showAll = !this.showAll;
+        this.render();
+        return;
+      }
       const btn = e.target.closest('[data-dependency-action]');
-      if (btn) this.runAction(btn.dataset.dependencyAction);
+      if (btn) this.runAction(btn.dataset.dependencyAction, btn.dataset.dependencyId);
     }, { signal: this.listeners.signal });
   }
 
@@ -46,45 +71,114 @@ export class DependenciesView {
     this.root.setAttribute('aria-busy', 'true');
     this.root.innerHTML = loadingState(t('dependenciesLoading'), { skeleton: true });
     try {
-      this.status = await this.checkDependency('ksshaskpass');
+      const result = await this.checkAllDependencies();
+      // Hide the other distro's tools: a Fedora user is not "missing" apt-get.
+      this.entries = (result?.entries ?? []).filter(entry => entry.relevant);
+      this.manager = result?.manager ?? null;
     } catch (e) {
       logWarn('Dependency check failed:', e);
-      this.status = { installed: false, supported: false };
+      this.entries = [];
+      this.manager = null;
     }
     this.render();
   }
 
-  async runAction(action) {
-    if (!window.confirm(t(CONFIRM_KEYS[action]))) return;
-    const method = { install: this.installDependency, reinstall: this.reinstallDependency, remove: this.removeDependency }[action];
-    const result = await method('ksshaskpass');
-    this.notify(result.success ? t('dependenciesSuccess') : t('dependenciesFailure', { error: result.stderr || 'unknown error' }), result.success ? 'success' : 'error');
+  async runAction(action, id) {
+    const entry = this.entries.find(e => e.id === id);
+    if (!entry) return;
+
+    const command = previewCommand(action, this.manager, entry.packageName);
+    const message = action === 'remove'
+      ? t(CONFIRM_KEYS[action], { command, impact: entry.impact })
+      : t(CONFIRM_KEYS[action], { command });
+    if (!window.confirm(message)) return;
+
+    const method = {
+      install: this.installDependency,
+      reinstall: this.reinstallDependency,
+      remove: this.removeDependency
+    }[action];
+    const result = await method(id);
+    this.notify(
+      result.success
+        ? t('dependenciesSuccess')
+        : t('dependenciesFailure', { error: result.stderr || 'unknown error' }),
+      result.success ? 'success' : 'error'
+    );
     await this.refresh();
+  }
+
+  statusPill(entry) {
+    if (entry.installed) {
+      return `<span class="pill pill-on">${escapeHtml(t('dependenciesInstalled'))}</span>`;
+    }
+    if (entry.supported) {
+      return `<span class="pill pill-off">${escapeHtml(t('dependenciesNotInstalled'))}</span>`;
+    }
+    return `<span class="pill pill-off">${escapeHtml(t('dependenciesAbsent'))}</span>`;
+  }
+
+  actionsFor(entry) {
+    // A third-party tool gets its setup hint instead of a button: an install we
+    // know will fail is worse than no button at all.
+    if (entry.availability === 'thirdparty') {
+      return `<p class="empty-state-hint">${escapeHtml(entry.setupHint ?? t('dependenciesThirdParty'))}</p>`;
+    }
+    if (entry.availability === 'base' || !entry.supported) return '';
+    if (entry.installed) {
+      return `<button type="button" class="action-btn" data-dependency-action="reinstall" data-dependency-id="${escapeHtml(entry.id)}">${escapeHtml(t('dependenciesReinstall'))}</button>
+              <button type="button" class="action-btn" data-dependency-action="remove" data-dependency-id="${escapeHtml(entry.id)}">${escapeHtml(t('dependenciesRemove'))}</button>`;
+    }
+    return `<button type="button" class="action-btn" data-dependency-action="install" data-dependency-id="${escapeHtml(entry.id)}">${escapeHtml(t('dependenciesInstall'))}</button>`;
   }
 
   render() {
     if (!this.root) return;
-    const { installed, supported } = this.status;
-    const statusPill = installed
-      ? `<span class="pill pill-on">${escapeHtml(t('dependenciesInstalled'))}</span>`
-      : `<span class="pill pill-off">${escapeHtml(t('dependenciesNotInstalled'))}</span>`;
-    const actions = !supported
-      ? `<p class="empty-state-hint">${escapeHtml(t('dependenciesUnsupported'))}</p>`
-      : installed
-        ? `<button type="button" class="action-btn" data-dependency-action="reinstall">${escapeHtml(t('dependenciesReinstall'))}</button>
-           <button type="button" class="action-btn" data-dependency-action="remove">${escapeHtml(t('dependenciesRemove'))}</button>`
-        : `<button type="button" class="action-btn" data-dependency-action="install">${escapeHtml(t('dependenciesInstall'))}</button>`;
+
+    const missing = this.entries.filter(e => !e.installed);
+    const installed = this.entries.length - missing.length;
+    const shown = this.showAll ? this.entries : missing;
+
+    const summary = t('dependenciesSummary', {
+      installed,
+      missing: missing.length,
+      manager: this.manager ?? t('dependenciesNoManager')
+    });
+
+    const groups = [];
+    let lastCategory = null;
+    for (const entry of shown) {
+      if (entry.category !== lastCategory) {
+        groups.push(`<h4 class="theme-group-label">${escapeHtml(entry.category)}</h4>`);
+        lastCategory = entry.category;
+      }
+      groups.push(`
+        <div class="service-item" role="listitem">
+          <div class="service-item-header">
+            <div class="item-info">
+              <span class="item-name">${escapeHtml(entry.label)} ${this.statusPill(entry)}</span>
+              <span class="item-description">${escapeHtml(entry.impact)}</span>
+            </div>
+            <div class="service-item-actions">${this.actionsFor(entry)}</div>
+          </div>
+        </div>`);
+    }
+
+    const body = shown.length === 0
+      ? `<p class="empty-state-hint">${escapeHtml(t('dependenciesAllPresent'))}</p>`
+      : groups.join('');
+
+    const unsupportedNote = this.manager
+      ? ''
+      : `<p class="empty-state-hint">${escapeHtml(t('dependenciesUnsupported'))}</p>`;
 
     this.root.innerHTML = `
-      <div class="service-item" role="listitem">
-        <div class="service-item-header">
-          <div class="item-info">
-            <span class="item-name">ksshaskpass ${statusPill}</span>
-            <span class="item-description">${escapeHtml(t('dependenciesHint'))}</span>
-          </div>
-          <div class="service-item-actions">${actions}</div>
-        </div>
-      </div>`;
+      <p class="item-description">${escapeHtml(summary)}</p>
+      ${unsupportedNote}
+      <button type="button" class="action-btn" data-dependency-toggle="1">
+        ${escapeHtml(this.showAll ? t('dependenciesShowMissing') : t('dependenciesShowAll'))}
+      </button>
+      ${body}`;
     this.root.setAttribute('aria-busy', 'false');
   }
 }

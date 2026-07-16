@@ -196,6 +196,15 @@ export const DEPENDENCY_CATALOG = define([
     packages: { dnf: 'flatpak', apt: 'flatpak' },
     impact: 'Enumerates Flatpak apps and runtimes for the governance audit. Without it, Flatpak findings are skipped.'
   },
+  {
+    id: 'docker',
+    binary: 'docker',
+    label: 'Docker',
+    category: 'System',
+    availability: 'repo',
+    packages: { dnf: 'docker-cli', apt: 'docker.io' },
+    impact: 'Lists running containers and resource usage for Docker-aware governance. Without it, container pause suggestions are skipped.'
+  },
 
   // --- Thermal & sensors -----------------------------------------------------
   {

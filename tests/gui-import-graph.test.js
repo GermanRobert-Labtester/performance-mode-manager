@@ -28,3 +28,22 @@ test('sandboxed GUI renderer import graph contains no Node built-ins', () => {
   const graph = collectImportGraph(entry);
   assert.ok(graph.size >= 10, 'expected to inspect the full renderer module graph');
 });
+
+test('sandboxed GUI renderer does not dynamically import main-process QOL modules', () => {
+  const source = readFileSync(entry, 'utf8');
+  assert.doesNotMatch(
+    source,
+    /import\s*\(\s*['"][^'"]*shared\/qol\//,
+    'session export and undo must cross via IPC, not dynamic import'
+  );
+  assert.match(
+    source,
+    /window\.api\.exportSession/,
+    'export.session must call the preload bridge'
+  );
+  assert.match(
+    source,
+    /window\.api\.undoLastAction/,
+    'undo.last must call the preload bridge'
+  );
+});

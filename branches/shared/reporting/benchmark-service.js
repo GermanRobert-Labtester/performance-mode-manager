@@ -3,7 +3,8 @@ import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { warn as logWarn } from '../log.js';
+
+import { BenchmarkSuiteService } from '../benchmarking/benchmark-suite-service.js';
 
 const HISTORY_FILE = path.join(os.homedir(), '.config', 'performance-mode-manager', 'benchmark-history.json');
 
@@ -33,7 +34,13 @@ export function compareBenchmarkRuns(before, after) {
 }
 
 export class BenchmarkService {
+  constructor({ suite = new BenchmarkSuiteService() } = {}) {
+    this.suite = suite;
+  }
+
   async loadHistory() {
+    const suiteHistory = await this.suite.loadHistory().catch(() => []);
+    if (suiteHistory.length) return suiteHistory;
     try {
       const raw = await fs.readFile(HISTORY_FILE, 'utf8');
       const parsed = JSON.parse(raw);
@@ -44,6 +51,7 @@ export class BenchmarkService {
   }
 
   async saveRun(run) {
+    if (this.suite?.saveRun) return this.suite.saveRun(run);
     const runs = await this.loadHistory();
     runs.push(run);
     await fs.mkdir(path.dirname(HISTORY_FILE), { recursive: true });
@@ -52,42 +60,39 @@ export class BenchmarkService {
   }
 
   async runQuickSuite(label = 'quick') {
-    const timestamp = Date.now();
+    const run = await this.suite.runQuickSuite(label);
     const tools = {
       stressNg: await commandAvailable('stress-ng'),
       phoronix: await commandAvailable('phoronix-test-suite'),
       geekbench: await commandAvailable('geekbench6') || await commandAvailable('geekbench'),
     };
-    let stress = null;
-    if (tools.stressNg) {
-      try {
-        const { stdout } = await execFileAsync('stress-ng', [
-          '--cpu', '1', '--timeout', '4s', '--metrics-brief', '--no-rand-seed',
-        ], { timeout: 12_000, maxBuffer: 512 * 1024 });
-        stress = parseStressNgMetrics(stdout);
-      } catch (error) {
-        logWarn('stress-ng run failed:', error?.message || error);
-      }
-    }
-    const run = {
-      id: `${timestamp}`,
-      label,
-      timestamp,
-      tools,
-      stressNg: stress,
-      score: stress?.opsPerSec ?? null,
-      available: !!stress,
-    };
-    await this.saveRun(run);
-    const history = await this.loadHistory();
-    const previous = history.length > 1 ? history[history.length - 2] : null;
     return {
       ...run,
-      comparison: compareBenchmarkRuns(previous, run),
-      note: !tools.stressNg
-        ? 'stress-ng not installed — install with: sudo dnf install stress-ng'
-        : (!tools.phoronix ? 'phoronix-test-suite not installed (optional).' : null),
+      tools,
+      comparison: run.comparison ?? compareBenchmarkRuns(
+        { opsPerSec: run.suite?.stressNg?.opsPerSec ?? run.opsPerSec },
+        { opsPerSec: run.opsPerSec },
+      ),
+      note: run.note ?? (!tools.stressNg
+        ? 'Built-in CPU microbenchmark used; install stress-ng for external cross-check.'
+        : null),
     };
+  }
+
+  async runFullSuite(label = 'full', opts = {}) {
+    return this.suite.runSuite({ label, ...opts });
+  }
+
+  async runVerificationSuite(label = 'verify') {
+    return this.suite.runVerificationSuite(label);
+  }
+
+  async runProfileAb(opts = {}) {
+    return this.suite.runProfileAb(opts);
+  }
+
+  async runThermalSoak(opts = {}) {
+    return this.suite.runners.thermalSoak(opts);
   }
 }
 

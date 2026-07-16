@@ -7,7 +7,11 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { buildThemes, THEME_KEYS as TUI_THEME_KEYS } from '../branches/tui/themes.js';
-import { THEME_KEYS as GUI_THEME_KEYS, THEME_META } from '../branches/gui/appearance.js';
+import {
+  THEME_KEYS as GUI_THEME_KEYS, THEME_META, KDE_TOKEN_TO_CSS_VAR,
+  USER_TOKEN_TO_CSS_VAR, AppearanceManager
+} from '../branches/gui/appearance.js';
+import { KDE_TOKEN_KEYS } from '../branches/shared/ipc-validators/theme.js';
 import { themeGalleryGroups, TERMINAL_THEME_KEYS } from '../branches/tui/screens/themesettings.js';
 import { createTerminalInput } from '../branches/tui/monitor-input.js';
 import { ACTIONS } from '../branches/shared/ui/action-registry.js';
@@ -57,13 +61,62 @@ test('every GUI theme key has a CSS palette block, metadata, and a card host', (
   }
 });
 
+// kde-sync is GUI-only by design, and is the sole exemption below. Only the
+// Electron main process reads ~/.config/kdeglobals; a TUI has no business
+// taking its colours from a desktop config it may not be running under, and
+// gets its light/dark cue from the terminal background instead. A second
+// entry here should be argued for, not assumed.
+const GUI_ONLY_THEMES = new Set(['kde-sync']);
+
 test('GUI and TUI theme rosters stay in lockstep', () => {
   // The TUI adds terminal-only aliases (amber/mono ↔ amber-crt/monochrome);
   // everything else must exist in both front-ends under the same key.
   const aliasMap = new Map([['amber-crt', 'amber'], ['monochrome', 'mono']]);
   for (const key of GUI_THEME_KEYS) {
+    if (GUI_ONLY_THEMES.has(key)) continue;
     const tuiKey = aliasMap.get(key) ?? key;
     assert.ok(TUI_THEME_KEYS.includes(tuiKey), `GUI theme "${key}" has no TUI palette "${tuiKey}"`);
+  }
+});
+
+test('every KDE token maps to a CSS custom property the stylesheet defines', () => {
+  // kde-colors.js speaks the TUI's vocabulary ("text"), the stylesheet
+  // speaks its own ("--text-primary"). Nothing at runtime complains when a
+  // custom property nobody reads is set — the colour just silently never
+  // appears — so the bridge is checked here instead.
+  const css = read('branches/gui/gui-themes.css');
+  const kdeBlock = /\[data-theme="kde-sync"\]\s*\{([^}]+)\}/.exec(css);
+  assert.ok(kdeBlock, 'kde-sync needs a fallback palette block for when kdeglobals is unreadable');
+
+  for (const token of KDE_TOKEN_KEYS) {
+    const cssVar = KDE_TOKEN_TO_CSS_VAR[token];
+    assert.ok(cssVar, `KDE token "${token}" has no CSS custom property mapping`);
+    assert.ok(
+      kdeBlock[1].includes(`${cssVar}:`),
+      `${cssVar} (from KDE token "${token}") is not defined in the kde-sync block`
+    );
+  }
+});
+
+test('the kde-sync fallback block is a complete palette, not just the KDE tokens', () => {
+  // Only four tokens arrive from KDE. The rest of the palette has to come
+  // from the fallback, or a machine with no readable kdeglobals renders a
+  // half-styled window.
+  const css = read('branches/gui/gui-themes.css');
+  const kdeBlock = /\[data-theme="kde-sync"\]\s*\{([^}]+)\}/.exec(css)[1];
+  const reference = /\[data-theme="dark"\]\s*\{([^}]+)\}/.exec(css)[1];
+  const varsIn = block => new Set([...block.matchAll(/(--[a-z-]+):/g)].map(m => m[1]));
+  const missing = [...varsIn(reference)].filter(v => !varsIn(kdeBlock).has(v));
+  assert.deepEqual(missing, [], `kde-sync is missing palette tokens: ${missing.join(', ')}`);
+});
+
+test('every GUI-only theme is genuinely absent from the TUI', () => {
+  // Guards the exemption itself: if a TUI palette ever appears under one of
+  // these keys, the entry above is stale and the parity check should be
+  // doing its job again.
+  for (const key of GUI_ONLY_THEMES) {
+    assert.ok(GUI_THEME_KEYS.includes(key), `stale exemption: GUI has no theme "${key}"`);
+    assert.ok(!TUI_THEME_KEYS.includes(key), `"${key}" now exists in the TUI — drop the exemption`);
   }
 });
 
@@ -160,6 +213,12 @@ test('every non-navigation GUI action has a handler in the renderer', () => {
     assert.ok(handlers.has(action.id),
       `${action.id} is offered in the GUI palette but nothing runs it`);
   }
+});
+
+test('gui-monitor respects reduced motion for JS-driven animation deferral', () => {
+  const source = read('branches/gui/gui-monitor.js');
+  assert.match(source, /shouldAnimateMonitor/);
+  assert.match(source, /data-effects|reduced/);
 });
 
 test('the command palette styles itself from theme tokens, never literal colors', () => {
@@ -276,6 +335,62 @@ test('TUI screens never clear a feedback message before the user can read it', (
 });
 
 // --- GUI teardown -----------------------------------------------------------------
+
+// A user theme's name and key come from a hand-edited file in
+// ~/.config/performance-mode-manager/themes. userThemeCardsHtml is the only
+// place that text reaches innerHTML, so it is also the only place an
+// unescaped quote would turn a theme file into a script tag.
+function userCardsFor(userThemes) {
+  // Object.create skips the constructor, which reads localStorage and the DOM.
+  const manager = Object.create(AppearanceManager.prototype);
+  manager.userThemes = userThemes;
+  return manager.userThemeCardsHtml();
+}
+
+test('user theme cards escape the name and key from the theme file', () => {
+  const html = userCardsFor({
+    evil: { name: '"><script>alert(1)</script>', dark: true, tokens: { primary: '#ff0000' } }
+  });
+  assert.ok(!html.includes('<script>'), 'a theme file must not be able to inject a tag');
+  assert.ok(html.includes('&lt;script&gt;'), 'the name should still be shown, escaped');
+});
+
+test('user theme cards paint their preview from the theme tokens inline', () => {
+  const html = userCardsFor({
+    ocean: { name: 'Ocean', dark: true, tokens: { primary: '#3aa0d8', 'bg-primary': '#0b1f2a' } }
+  });
+  assert.ok(html.includes('--primary:#3aa0d8'), 'primary should reach the card inline');
+  assert.ok(html.includes('--bg-primary:#0b1f2a'), 'bg-primary should reach the card inline');
+  assert.ok(html.includes('data-theme-option="ocean"'), 'the card must be selectable by key');
+  // A user theme has no [data-theme="ocean"] CSS block to fall back on, so the
+  // card borrows the built-in block matching its dark flag.
+  assert.ok(html.includes('data-theme="dark"'), 'a dark user theme should back onto the dark block');
+});
+
+test('a light user theme card backs onto the light block, not the dark one', () => {
+  const html = userCardsFor({
+    dawn: { name: 'Dawn', dark: false, tokens: { primary: '#3aa0d8' } }
+  });
+  assert.ok(html.includes('data-theme="light"'), 'a light user theme should back onto the light block');
+});
+
+test('user theme cards drop tokens that map to no CSS custom property', () => {
+  // `secondary` and `info` are in the TUI vocabulary but drive nothing in the
+  // GUI stylesheet. Writing `--secondary` would set a property nothing reads.
+  const html = userCardsFor({
+    ocean: { name: 'Ocean', dark: true, tokens: { secondary: '#1f6f96', info: '#5bc0eb', primary: '#3aa0d8' } }
+  });
+  assert.ok(!html.includes('--secondary'), 'secondary maps to no CSS variable');
+  assert.ok(!html.includes('--info'), 'info maps to no CSS variable');
+  assert.ok(html.includes('--primary:#3aa0d8'), 'the mapped token still lands');
+  for (const token of Object.keys({ secondary: 1, info: 1 })) {
+    assert.ok(!(token in USER_TOKEN_TO_CSS_VAR), `${token} should have no GUI mapping`);
+  }
+});
+
+test('no user themes renders no group heading at all', () => {
+  assert.equal(userCardsFor({}), '', 'an empty roster must not leave a stray "Your themes" heading');
+});
 
 test('every GUI view constructed by the renderer is also destroyed', () => {
   const source = read('branches/gui/gui-renderer.js');

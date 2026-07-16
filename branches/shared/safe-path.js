@@ -26,8 +26,12 @@ const WRITE_ROOTS = Object.freeze([
   '/sys/fs/cgroup/user.slice/',
 ]);
 
-// /proc escape hatches that can re-root into the real filesystem.
-const PROC_ESCAPE = /\/(root|cwd|fd|map_files|ns|exe|attr|mem)(\/|$)/i;
+// /proc escape hatches that can re-root into the real filesystem or expose
+// other processes' address spaces. Intentionally does NOT block:
+//   - attr/  (SELinux/AppArmor context strings — plain text, not a re-root)
+//   - ns/    (namespace symlinks — readlink-safe identity tokens)
+// Those are needed for sandbox-depth / LSM diagnostics.
+const PROC_ESCAPE = /\/(root|cwd|fd|map_files|exe|mem)(\/|$)/i;
 
 function isUnder(root, resolved) {
   if (root.endsWith('/')) {

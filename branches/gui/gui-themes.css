@@ -566,6 +566,33 @@ body,
   --primary-tint: rgba(155, 127, 232, 0.15);
 }
 
+/* ========== KDE SYNC THEME (follows the desktop colour scheme) ==========
+   The four tokens KDE actually supplies (--bg-primary, --bg-secondary,
+   --primary, --text-primary) are set inline on <body> by appearance.js and
+   override this block. What is here is the fallback: the palette shown when
+   kdeglobals is missing or unparseable, plus the derived tokens KDE has no
+   equivalent for. Breeze Dark values, so the fallback is a coherent theme in
+   its own right rather than a half-styled window. */
+[data-theme="kde-sync"] {
+  --primary: #3daee9;
+  --primary-dark: #2980b9;
+  --primary-light: #93cee9;
+  --accent: #1abc9c;
+  --success: #27ae60;
+  --warning: #f67400;
+  --danger: #da4453;
+  --bg-primary: #1b1d1e;
+  --bg-secondary: #232627;
+  --bg-tertiary: #31363b;
+  --text-primary: #eff0f1;
+  --text-secondary: #bdc3c7;
+  --border: #3b4045;
+  --shadow: rgba(0, 0, 0, 0.5);
+  --success-tint: rgba(39, 174, 96, 0.15);
+  --danger-tint: rgba(218, 68, 83, 0.15);
+  --primary-tint: rgba(61, 174, 233, 0.15);
+}
+
 /* ========== THERMAL THEME (ember heat-map) ========== */
 [data-theme="thermal"] {
   --primary: #ff7a45;
@@ -1153,6 +1180,18 @@ h1, h2, h3, h4, p, ul {
   gap: 4px;
   border-bottom: 1px solid var(--border);
   margin-bottom: var(--space-lg);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-behavior: smooth;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  flex-wrap: nowrap;
+}
+
+.tabs .tab-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .tab-btn {
@@ -1183,6 +1222,160 @@ h1, h2, h3, h4, p, ul {
 
 .tab-content.active {
   display: block;
+}
+
+.content {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.settings-sections {
+  overflow-y: auto;
+  max-height: calc(100vh - 220px);
+  padding-inline-end: 4px;
+}
+
+.settings-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: var(--space-md);
+}
+
+.settings-subtab {
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.settings-subtab.active,
+.settings-subtab:hover {
+  border-color: var(--primary);
+  color: var(--text-primary);
+}
+
+.settings-panel[hidden] {
+  display: none !important;
+}
+
+.safety-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-md);
+  margin-bottom: var(--space-md);
+}
+
+.safety-card {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-md);
+}
+
+.safety-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.safety-timed-btns,
+.safety-sim-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.automation-panel,
+.automation-builder {
+  overflow-y: auto;
+  max-height: min(70vh, 720px);
+  scroll-behavior: smooth;
+}
+
+.automation-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-md);
+  margin-bottom: var(--space-md);
+}
+
+.automation-card {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-md);
+}
+
+.automation-card-wide {
+  grid-column: 1 / -1;
+}
+
+.automation-list,
+.automation-kv {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.automation-list {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.automation-rule-item {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.automation-rule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.automation-builder {
+  margin-top: var(--space-lg);
+  padding: var(--space-md);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.automation-builder-form label {
+  display: block;
+  margin-bottom: 10px;
+}
+
+.automation-builder-form input,
+.automation-builder-form select {
+  margin-inline-start: 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.automation-clause-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.automation-builder-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .search-box {
@@ -1651,10 +1844,39 @@ h1, h2, h3, h4, p, ul {
   white-space: nowrap;
 }
 
+/* Risk level on a confirmation dialog. The colour comes inline from
+   risk-levels.js so the two frontends cannot disagree about which level is
+   which; everything here is the part that does not depend on the level. It is
+   bold uppercase text on purpose — the meaning has to survive the monochrome,
+   no-color and colour-blind-safe themes, where the colour above is either
+   absent or indistinguishable from its neighbour. */
+.confirm-risk-badge {
+  margin: 0 0 var(--space-xs);
+  font-size: 0.75em;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
 .command-palette-empty {
   padding: var(--space-lg);
   color: var(--text-secondary);
   text-align: center;
+}
+
+/* Group heading for global search results. Tokens only, so it styles itself
+   across all 32 themes — and it is sticky because a category can run to forty
+   journal lines, at which point a heading that has scrolled away is no help. */
+.command-palette-group {
+  position: sticky;
+  top: 0;
+  padding: var(--space-xs) var(--control-pad-x);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 0.7em;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .command-palette-footer {
@@ -1717,4 +1939,84 @@ h1, h2, h3, h4, p, ul {
 .help-overlay-close:hover {
   background: var(--primary);
   color: var(--bg-primary);
+}
+
+/* ========== RESPONSIVE DASHBOARD GRID ========== */
+.dashboard-grid {
+  container-type: inline-size;
+}
+
+.stats-panel.dashboard-grid {
+  display: grid;
+  gap: var(--space-md);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+#monitor-content.dashboard-grid {
+  display: grid;
+  gap: var(--space-md);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@container (max-width: 900px) {
+  .stats-panel.dashboard-grid,
+  #monitor-content.dashboard-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 560px) {
+  .stats-panel.dashboard-grid,
+  #monitor-content.dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.comparison-panel {
+  margin-top: var(--space-md);
+  padding: var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.comparison-panel .change-point {
+  border-inline-start: 3px solid var(--primary);
+  padding-inline-start: var(--space-sm);
+  margin: var(--space-sm) 0;
+  color: var(--text-secondary);
+}
+
+.live-preview-slider {
+  display: grid;
+  gap: var(--space-xs);
+  margin-top: var(--space-sm);
+}
+
+.live-preview-slider input[type="range"] {
+  width: 100%;
+  accent-color: var(--primary);
+}
+
+.live-preview-slider.is-preview input[type="range"] {
+  outline: 2px dashed var(--warning);
+}
+
+.progress-banner {
+  margin: var(--space-sm) 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.monitor-correlation-tip {
+  margin-top: var(--space-xs);
+  font-size: 0.85em;
+  color: var(--text-secondary);
+}
+
+body[data-effects="reduced"] .progress-banner .progress-spinner {
+  display: none;
 }

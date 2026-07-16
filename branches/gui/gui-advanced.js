@@ -25,6 +25,7 @@ export class AdvancedView {
     applyThpPolicy,
     applyTcpCongestion,
     applyRealtimeSched,
+    applyBlockReadahead,
     applyIntelligenceFix,
     setWorkload,
     notify,
@@ -33,6 +34,7 @@ export class AdvancedView {
     this.applyThpPolicy = applyThpPolicy;
     this.applyTcpCongestion = applyTcpCongestion;
     this.applyRealtimeSched = applyRealtimeSched;
+    this.applyBlockReadahead = applyBlockReadahead;
     this.applyIntelligenceFix = applyIntelligenceFix;
     this.setWorkload = setWorkload;
     this.notify = notify;
@@ -100,6 +102,8 @@ export class AdvancedView {
           type: 'applyIoScheduler',
           params: { device: btn.dataset.device, scheduler: btn.dataset.scheduler },
         });
+      } else if (type === 'applyReadahead') {
+        result = await this.applyBlockReadahead(btn.dataset.device, Number(btn.dataset.kb));
       } else {
         return;
       }
@@ -204,7 +208,9 @@ export class AdvancedView {
         : '';
       return `<li><code>${escapeHtml(dev.name)}</code> (${escapeHtml(dev.class)}) scheduler <code>${escapeHtml(dev.scheduler ?? '—')}</code>
         · nr_requests ${dev.nrRequests ?? '—'} · io_poll ${dev.ioPoll ? 'on' : 'off'}
-        ${rec ? `<br>${escapeHtml(rec.reason)} ${apply}` : ''}</li>`;
+        ${rec ? `<br>${escapeHtml(rec.reason)} ${apply}` : ''}
+        <br>read-ahead <code>${dev.readAheadKb ?? '—'} KiB</code> → ${dev.readaheadRecommendation?.kb ?? '—'} KiB
+        ${actionButton('Apply read-ahead', 'applyReadahead', `data-device="${escapeHtml(dev.name)}" data-kb="${dev.readaheadRecommendation?.kb ?? ''}"`)}</li>`;
     }).join('');
     return section(t('advIoTitle'), `<ul class="adv-list">${rows}</ul>`);
   }
@@ -255,6 +261,17 @@ export class AdvancedView {
     `);
   }
 
+  renderCpuCores(cpuCores, autogroup) {
+    const rows = (cpuCores?.cores ?? []).map(core => `<li>CPU ${core.cpu}: <code>${core.currentMhz?.toFixed?.(0) ?? '—'} MHz</code> / ${core.maxMhz?.toFixed?.(0) ?? '—'} MHz</li>`).join('');
+    return section('Per-core frequency & autogroup', `<ul class="adv-list">${rows || '<li>cpufreq unavailable</li>'}</ul><p class="monitor-hint">${escapeHtml(autogroup?.explanation ?? '')}</p>`);
+  }
+
+  renderIrq(irq) {
+    const groups = Object.entries(irq?.groups ?? {}).filter(([, rows]) => rows?.length);
+    if (!groups.length) return '';
+    return section('IRQ affinity', `<p class="monitor-hint">${irq.cpus ?? 0} CPUs visible. Never assign an IRQ an empty CPU mask.</p><ul class="adv-list">${groups.map(([kind, rows]) => `<li><code>${escapeHtml(kind)}</code>: ${rows.length} IRQs</li>`).join('')}</ul>`);
+  }
+
   render() {
     if (!this.root || !this.data) return;
     const d = this.data;
@@ -272,6 +289,8 @@ export class AdvancedView {
       ${this.renderRps(d.rps)}
       ${this.renderTiered(d.tiered)}
       ${this.renderKernelHz(d.kernelHz)}
+      ${this.renderCpuCores(d.cpuCores, d.autogroup)}
+      ${this.renderIrq(d.irq)}
     `;
   }
 }

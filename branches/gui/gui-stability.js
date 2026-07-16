@@ -245,9 +245,13 @@ export class StabilityView {
 
   renderCompositor() {
     const c = this.data?.compositor;
+    const warnings = (c?.recentWarnings ?? []).slice(0, 5).map(w =>
+      `<li>${escapeHtml(w.message ?? '')}</li>`).join('');
     return section(t('stCompositorTitle'), `
-      <p>Wayland: ${c?.wayland ? 'yes' : 'no'} · KWIN_LOG: ${c?.kwinLogEnabled ? 'on' : 'off'}</p>
+      <p>Wayland: ${c?.wayland ? 'yes' : 'no'} · KWIN_LOG: ${c?.kwinLogEnabled ? 'on' : 'off'} · Health: ${escapeHtml(c?.compositorHealth ?? 'unknown')}</p>
+      <p>Lag warnings: ${c?.lagCount ?? 0} · Dropped frames: ${c?.dropCount ?? 0}</p>
       <p class="monitor-hint">${escapeHtml(c?.compositorNote ?? '')}</p>
+      ${warnings ? `<ul>${warnings}</ul>` : ''}
       <p class="monitor-hint">${escapeHtml(c?.inputLatencyNote ?? '')}</p>
     `);
   }

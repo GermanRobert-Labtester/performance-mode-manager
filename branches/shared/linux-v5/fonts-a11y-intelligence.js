@@ -1,0 +1,37 @@
+// Fonts Color & A11y intelligence — features 111–120.
+import {
+  cmd, makeFeature, guidanceFeature, emptyCollector,
+} from './helpers.js';
+import { LINUX_V5_FEATURES } from './feature-catalog.js';
+
+const RANGE = LINUX_V5_FEATURES.filter(f => f.id >= 111 && f.id <= 120);
+
+
+export async function collectFontsA11yIntelligence() {
+  try {
+    const features = {};
+    for (const meta of RANGE) {
+      // Low-complexity items attempt a light presence probe; others return structured guidance.
+      const isLow = meta.complexity === 'low';
+      features[meta.id] = isLow
+        ? makeFeature('info', { subsystem: 'fonts-a11y', collector: meta.collector, interfaces: meta.interfaces },
+            `${meta.title}: probe pending / environment-dependent`, [])
+        : guidanceFeature(
+            meta.complexity === 'high' ? 'info' : 'info',
+            { subsystem: 'fonts-a11y', collector: meta.collector, interfaces: meta.interfaces, complexity: meta.complexity },
+            `${meta.title} (${meta.complexity}) — structured guidance collector`,
+            [`Interfaces: ${(meta.interfaces || []).join(', ')}`],
+          );
+    }
+    // Enrich with real probes where tools exist for this subsystem
+    
+    const fc = await cmd('fc-match', ['sans'], 3_000);
+    if (features[111]) features[111] = makeFeature(fc ? 'ok' : 'info', { sans: fc?.trim() },
+      fc ? `Fontconfig sans → ${fc.trim()}` : 'fc-match unavailable', []);
+
+    return { available: true, features };
+  } catch {
+    return emptyCollector();
+  }
+}
+

@@ -2,6 +2,7 @@
 import { escapeHtml, loadingState } from './gui-dom.js';
 import { warn as logWarn } from './log.js';
 import { t } from './i18n.js';
+import { buildProgressView, formatProgressBar } from '../shared/ui/progress.js';
 
 function actionButton(label, action, attrs = '') {
   return `<button type="button" class="action-btn" data-fw-action="${escapeHtml(action)}" ${attrs}>
@@ -40,6 +41,9 @@ export class FirmwareView {
     this.data = null;
     this.listeners = null;
     this.busy = false;
+    this.progress = null;
+    this.progressStartedAt = 0;
+    this.progressTimer = null;
   }
 
   mount() {
@@ -51,11 +55,72 @@ export class FirmwareView {
   }
 
   destroy() {
+    this.clearProgressTimer();
     this.listeners?.abort();
     this.listeners = null;
     this.root = null;
     this.data = null;
     this.busy = false;
+    this.progress = null;
+  }
+
+  clearProgressTimer() {
+    if (this.progressTimer) {
+      clearInterval(this.progressTimer);
+      this.progressTimer = null;
+    }
+  }
+
+  startProgress(description) {
+    this.clearProgressTimer();
+    this.progressStartedAt = Date.now();
+    this.progress = buildProgressView({
+      description,
+      step: 1,
+      totalSteps: 3,
+      startedAt: this.progressStartedAt,
+    });
+    this.progressTimer = setInterval(() => {
+      if (!this.progress) return;
+      const elapsed = Date.now() - this.progressStartedAt;
+      const step = elapsed < 400 ? 1 : elapsed < 1200 ? 2 : 3;
+      this.progress = buildProgressView({
+        description: this.progress.description,
+        step,
+        totalSteps: 3,
+        startedAt: this.progressStartedAt,
+      });
+      this.renderProgressBanner();
+    }, 200);
+    this.renderProgressBanner();
+  }
+
+  renderProgressBanner() {
+    const el = this.root?.querySelector('[data-fw-progress]');
+    if (!el) return;
+    if (!this.progress) {
+      el.innerHTML = '';
+      el.hidden = true;
+      return;
+    }
+    const p = this.progress;
+    const bar = formatProgressBar(p.fraction, 24);
+    const eta = p.etaMs != null ? `${Math.ceil(p.etaMs / 1000)}s` : '—';
+    const reduced = document.body?.getAttribute('data-effects') === 'reduced';
+    const spinner = p.indeterminate && !reduced
+      ? '<span class="progress-spinner" aria-hidden="true">⟳</span>'
+      : '';
+    el.hidden = false;
+    el.innerHTML = `
+      <div class="progress-banner-row">
+        <span class="progress-description" style="color: var(${p.token})">${escapeHtml(p.description)}</span>
+        ${p.stepLabel ? `<span class="progress-step">${escapeHtml(p.stepLabel)}</span>` : ''}
+      </div>
+      <pre class="progress-bar-line" aria-label="Progress">${bar}</pre>
+      <div class="progress-banner-meta">
+        <span>ETA ${escapeHtml(eta)}</span>
+        ${spinner}
+      </div>`;
   }
 
   async onClick(e) {
@@ -124,14 +189,24 @@ export class FirmwareView {
     }
   }
 
+  progressHtml() {
+    return `<div class="progress-banner" data-fw-progress role="status" aria-live="polite"></div>`;
+  }
+
   async refresh() {
     if (!this.root) return;
     this.root.setAttribute('aria-busy', 'true');
-    this.root.innerHTML = loadingState(t('fwSampling'), { skeleton: true });
+    this.startProgress(t('fwSampling'));
+    this.root.innerHTML = `${this.progressHtml()}${loadingState(t('fwSampling'), { skeleton: true })}`;
     try {
       this.data = await this.getFirmwareSnapshot();
+      this.clearProgressTimer();
+      this.progress = null;
+      this.renderProgressBanner();
     } catch (error) {
       logWarn('Firmware fetch failed:', error);
+      this.clearProgressTimer();
+      this.progress = null;
       this.root.innerHTML = `${loadingState(t('fwFailed'), { error: true })}
         <button type="button" class="action-btn" data-fw-refresh>${escapeHtml(t('retry'))}</button>`;
       this.root.setAttribute('aria-busy', 'false');
@@ -191,6 +266,7 @@ export class FirmwareView {
     const fans = platform.fans?.fans ?? [];
 
     this.root.innerHTML = `
+      ${this.progressHtml()}
       <div class="monitor-controls">
         <button type="button" class="action-btn" data-fw-refresh>${escapeHtml(t('fwRefresh'))}</button>
         ${actionButton(t('fwEnableRefreshTimer'), 'enable-refresh')}

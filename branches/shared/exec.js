@@ -10,10 +10,10 @@
 // (`pkexec`, sensitive-auth) must keep their own exec — an 8 s timeout would
 // kill a password prompt the user is still answering.
 
-import { execFile } from 'child_process';
+import { execFile as nodeExecFile } from 'child_process';
 import { promisify } from 'util';
 
-const execFileRaw = promisify(execFile);
+const execFileRaw = promisify(nodeExecFile);
 
 export const DEFAULT_TIMEOUT_MS = 8000;
 export const DEFAULT_MAX_BUFFER = 8 * 1024 * 1024;
@@ -32,3 +32,6 @@ export function execFileAsync(command, args = [], options = {}) {
     ...options,
   });
 }
+
+/** Alias for modules that import `execFile` from this wrapper. */
+export const execFile = execFileAsync;

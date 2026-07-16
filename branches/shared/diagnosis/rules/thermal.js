@@ -1,7 +1,7 @@
 // Matches the color thresholds the TUI's formatTemp() already uses
 // (branches/tui/themes.js) so "warning" here means the same temperature the
 // UI already shows orange, and "critical" means the same one it shows red.
-const THERMAL_WARNING_C = 60;
+export const THERMAL_WARNING_C = 60;
 const THERMAL_CRITICAL_C = 80;
 
 export function thermalRule(context) {

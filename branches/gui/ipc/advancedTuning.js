@@ -1,7 +1,7 @@
 export function register(ipcMain, deps) {
   const {
     sensitiveAuth, advancedTuning, unifiedConfig, asPid, asThpPolicy,
-    asWorkload, asTcpCongestionAlgo, asRealtimePriority, safeIpc, ipcError
+    asWorkload, asTcpCongestionAlgo, asRealtimePriority, asReadaheadKb, safeIpc, ipcError
   } = deps;
 
   ipcMain.handle('getAdvancedTuningSnapshot', (_event, workload) => safeIpc(async () => {
@@ -26,6 +26,11 @@ export function register(ipcMain, deps) {
     const pri = asRealtimePriority(priority ?? 80);
     if (safePid == null || pri == null) return ipcError('Invalid pid or priority');
     return advancedTuning.applyRealtimeSched(safePid, pri, sensitiveAuth);
+  }));
+
+  ipcMain.handle('applyBlockReadahead', (_event, device, kb) => safeIpc(async () => {
+    const amount = asReadaheadKb(kb);
+    return amount != null ? advancedTuning.applyBlockReadahead(device, amount, sensitiveAuth) : ipcError('Invalid read-ahead value');
   }));
 
   ipcMain.handle('setWorkload', (_event, workload) => safeIpc(async () => {

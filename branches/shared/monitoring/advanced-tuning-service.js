@@ -21,6 +21,7 @@ import {
 import { classifyBlockDevice, parseSchedulerFile, computeIoLatencySnapshot } from './storage-intelligence.js';
 import { assertSafeSystemPath } from '../safe-path.js';
 import { writePrivilegedFile } from '../tuning/privileged-file-write.js';
+import { parseInterrupts } from './irq-affinity-intelligence.js';
 
 
 async function commandAvailable(binary) {
@@ -152,13 +153,14 @@ export class AdvancedTuningService {
       for (const name of names) {
         if (/^(loop|ram|zram|dm-)/.test(name)) continue;
         const base = `/sys/block/${name}`;
-        const [schedulerRaw, rotational, nrRequests, poll, pollDelay, model] = await Promise.all([
+        const [schedulerRaw, rotational, nrRequests, poll, pollDelay, model, readAheadKb] = await Promise.all([
           readSys(`${base}/queue/scheduler`),
           readSys(`${base}/queue/rotational`),
           readSys(`${base}/queue/nr_requests`),
           readSys(`${base}/queue/io_poll`),
           readSys(`${base}/queue/io_poll_delay`),
           readSys(`${base}/device/model`).catch(() => null),
+          readSys(`${base}/queue/read_ahead_kb`),
         ]);
         const sched = parseSchedulerFile(schedulerRaw ?? '');
         const deviceClass = classifyBlockDevice({ name, rotational, model: model ?? '' });
@@ -172,6 +174,10 @@ export class AdvancedTuningService {
           name,
           class: deviceClass,
           ...queue,
+          readAheadKb: Number.parseInt(readAheadKb, 10) || null,
+          readaheadRecommendation: deviceClass === 'hdd'
+            ? { kb: 2048, reason: 'Large sequential reads benefit from deeper HDD read-ahead.' }
+            : { kb: 128, reason: 'Conservative read-ahead avoids wasting SSD/NVMe bandwidth on random access.' },
           recommendation: recommendIoScheduler(deviceClass, 'mixed'),
         });
       }
@@ -186,6 +192,53 @@ export class AdvancedTuningService {
       latency = null;
     }
     return { timestamp, devices, latency };
+  }
+
+  async getCpuCoreSnapshot() {
+    const [stat, entries] = await Promise.all([
+      fs.readFile('/proc/stat', 'utf8').catch(() => ''),
+      fs.readdir('/sys/devices/system/cpu').catch(() => []),
+    ]);
+    const utilisation = Object.fromEntries([...stat.matchAll(/^cpu(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/gm)]
+      .map(match => [match[1], { total: match.slice(2).reduce((sum, v) => sum + Number(v), 0), idle: Number(match[5]) }]));
+    const cores = await Promise.all(entries.filter(name => /^cpu\d+$/.test(name)).map(async name => {
+      const id = name.slice(3);
+      const base = `/sys/devices/system/cpu/${name}/cpufreq`;
+      const [currentKhz, maxKhz] = await Promise.all([readSys(`${base}/scaling_cur_freq`), readSys(`${base}/cpuinfo_max_freq`)]);
+      return { cpu: Number(id), currentMhz: Number(currentKhz) / 1000 || null, maxMhz: Number(maxKhz) / 1000 || null, stat: utilisation[id] ?? null };
+    }));
+    return { timestamp: Date.now(), cores: cores.filter(core => core.currentMhz != null), note: 'Utilisation counters are cumulative; refresh to compare load deltas.' };
+  }
+
+  async getAutogroupAdvisor() {
+    const enabled = await readSys('/proc/sys/kernel/sched_autogroup_enabled');
+    return {
+      enabled: enabled === '1',
+      explanation: enabled === '1'
+        ? 'Autogroups share CPU time between sessions; a nice value inside a busy build group may have less effect than expected.'
+        : 'Autogroups are disabled; nice values apply through the normal CFS task weights.',
+      path: '/proc/sys/kernel/sched_autogroup_enabled',
+    };
+  }
+
+  async getIrqAffinitySnapshot() {
+    const parsed = parseInterrupts(await fs.readFile('/proc/interrupts', 'utf8').catch(() => ''));
+    return { timestamp: Date.now(), ...parsed, groups: Object.groupBy(parsed.irqs, irq => irq.kind) };
+  }
+
+  async applyBlockReadahead(device, kb, authSession = null) {
+    if (typeof device !== 'string' || !/^(nvme\d+n\d+|sd[a-z]+|vd[a-z]+|xvd[a-z]+)$/.test(device)) return { success: false, error: 'Invalid block device' };
+    const value = Number(kb);
+    if (!Number.isInteger(value) || value < 16 || value > 4096 || (value & (value - 1)) !== 0) return { success: false, error: 'Read-ahead must be a 16–4096 KiB power of two' };
+    const file = `/sys/block/${device}/queue/read_ahead_kb`;
+    try {
+      await fs.writeFile(assertSafeSystemPath(file, { forWrite: true }), String(value));
+      return { success: true, device, kb: value };
+    } catch (error) {
+      if (!authSession) return { success: false, error: error?.message || String(error) };
+      const result = await writePrivilegedFile(authSession, file, `${value}\n`);
+      return result.success === false ? result : { success: true, device, kb: value };
+    }
   }
 
   async getTcpCongestionAdvisor() {
@@ -309,7 +362,7 @@ export class AdvancedTuningService {
 
   async getAdvancedTuningSnapshot(options = {}) {
     const workload = options.workload ?? 'desktop';
-    const [modules, thp, numa, realtime, blockIo, tcp, rps, tiered, kernel] = await Promise.all([
+    const [modules, thp, numa, realtime, blockIo, tcp, rps, tiered, kernel, cpuCores, autogroup, irq] = await Promise.all([
       this.getModuleOptimizer(),
       this.getThpManager(workload),
       this.getNumaTopology(),
@@ -319,6 +372,9 @@ export class AdvancedTuningService {
       this.getNetworkRpsHints(),
       this.getTieredStorageHints(),
       kernelTuning.getKernelTuningSnapshot(),
+      this.getCpuCoreSnapshot(),
+      this.getAutogroupAdvisor(),
+      this.getIrqAffinitySnapshot(),
     ]);
     const hz = kernel.config?.available
       ? parseKernelHzConfig((await kernelTuning.readKernelConfig()).options)
@@ -334,6 +390,9 @@ export class AdvancedTuningService {
       rps,
       tiered,
       kernelHz: hz,
+      cpuCores,
+      autogroup,
+      irq,
       workload,
     };
   }

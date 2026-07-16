@@ -41,11 +41,20 @@ export class CommandPalette {
    * @param {Map<string, object>} options.bindings actionId -> key spec
    * @param {(actionId: string) => void} options.onRun
    */
-  constructor({ bindings, onRun }) {
+  constructor({ bindings, onRun, search = null }) {
     this.bindings = bindings;
     this.onRun = onRun;
+    // Injected rather than imported: the search sources live in main (they read
+    // /proc and shell out to journalctl), so this reaches them over IPC or not
+    // at all. Absent, the palette is exactly the action list it always was.
+    this.search = search;
     this.actions = actionsForSurface('gui');
+    this.actionResults = [];
+    this.searchGroups = [];
     this.results = [];
+    // Only the newest query's results may land: providers answer at different
+    // speeds, so a slow reply to "i2" must not overwrite a fast reply to "i2c".
+    this.generation = 0;
     this.index = 0;
     this.open = false;
     this.root = null;
@@ -116,9 +125,55 @@ export class CommandPalette {
   }
 
   filter(query) {
-    this.results = fuzzyFilter(query ?? '', this.actions, searchText).slice(0, MAX_RESULTS);
+    // Actions render immediately off the synchronous registry; the live rows
+    // fold in underneath whenever they arrive. Waiting for journalctl before
+    // showing anything would make every keystroke feel broken.
+    this.actionResults = fuzzyFilter(query ?? '', this.actions, searchText).slice(0, MAX_RESULTS);
+    this.results = this.merge();
     this.index = 0;
     this.render();
+    this.requestSearch(query ?? '');
+  }
+
+  /**
+   * Actions first, whatever the live rows scored.
+   *
+   * The palette is a keyboard tool before it is a search box: Enter on the top
+   * row has always meant "run the obvious action", and a journal line
+   * outscoring it must not take that position out from under someone's fingers.
+   */
+  merge() {
+    const merged = [...this.actionResults];
+    for (const group of this.searchGroups) {
+      for (const result of group.results) merged.push({ ...result, group: group.category });
+    }
+    return merged;
+  }
+
+  requestSearch(query) {
+    if (!this.search || !query.trim()) {
+      this.searchGroups = [];
+      return;
+    }
+    const mine = ++this.generation;
+    Promise.resolve(this.search(query)).then(payload => {
+      if (mine !== this.generation || !this.open) return;
+      if (!payload?.success) return;
+      // Actions are dropped: they are already on screen, rendered from the
+      // registry, and with their key bindings attached.
+      this.searchGroups = payload.groups.filter(group => group.category !== 'Actions');
+      this.results = this.merge();
+      // The cursor stays where it is. The rows above it have not moved, and
+      // yanking the selection back to the top because a background load
+      // finished would be maddening.
+      this.index = Math.min(this.index, Math.max(0, this.results.length - 1));
+      this.render();
+    }).catch(error => {
+      // The index degrades per-provider and warns on its own; a failure that
+      // reaches here means every source is gone, and the action list already on
+      // screen is the honest answer.
+      logWarn('Global search failed:', error);
+    });
   }
 
   render() {
@@ -131,11 +186,28 @@ export class CommandPalette {
       return;
     }
 
+    let heading = null;
     this.results.forEach((result, i) => {
       const action = result.item;
+
+      // Live rows arrive already grouped. The heading is emitted when the
+      // category changes rather than per row, and is presentational only —
+      // it is not an option, so it must not appear in the listbox's count.
+      if (result.group && result.group !== heading) {
+        heading = result.group;
+        const label = document.createElement('li');
+        label.className = 'command-palette-group';
+        label.setAttribute('role', 'presentation');
+        label.textContent = result.group;
+        this.list.appendChild(label);
+      }
+
       const item = document.createElement('li');
       item.className = 'command-palette-item';
-      item.dataset.actionId = action.id;
+      // A live row is not an action, so it runs the action that opens the
+      // screen owning it — which is the point of the feature: the search says
+      // where the answer lives instead of expecting you to already know.
+      item.dataset.actionId = action.actionId ?? action.id;
       item.setAttribute('role', 'option');
       item.setAttribute('aria-selected', String(i === this.index));
       item.classList.toggle('selected', i === this.index);
@@ -148,11 +220,12 @@ export class CommandPalette {
 
       const description = document.createElement('span');
       description.className = 'command-palette-description';
-      description.textContent = action.description;
+      // Registry actions carry a description; live rows carry a subtitle.
+      description.textContent = action.description ?? action.subtitle ?? '';
 
       const key = document.createElement('kbd');
       key.className = 'command-palette-key';
-      key.textContent = formatKeySpec(this.bindings?.get(action.id)) || action.defaultKey || '';
+      key.textContent = result.group ? '' : (formatKeySpec(this.bindings?.get(action.id)) || action.defaultKey || '');
 
       item.append(title, description, key);
       this.list.appendChild(item);
@@ -163,7 +236,10 @@ export class CommandPalette {
     if (this.results.length === 0) return;
     this.index = Math.max(0, Math.min(this.results.length - 1, this.index + step));
     this.render();
-    this.list.children[this.index]?.scrollIntoView({ block: 'nearest' });
+    // Queried, not indexed by position: the list also holds group headings, so
+    // children[index] stopped lining up with results[index] the moment live
+    // rows could appear.
+    this.list.querySelector('.command-palette-item.selected')?.scrollIntoView({ block: 'nearest' });
   }
 
   onKeydown(event) {
@@ -179,7 +255,10 @@ export class CommandPalette {
     } else if (event.key === 'Enter') {
       event.preventDefault();
       const action = this.results[this.index]?.item;
-      if (action) this.run(action.id);
+      // Live rows run the action that opens the screen they live on; registry
+      // rows are the action.
+      const actionId = action?.actionId ?? action?.id;
+      if (actionId) this.run(actionId);
     }
   }
 

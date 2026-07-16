@@ -9,7 +9,8 @@
 // caller run it, so this module never needs to know what any action does.
 
 import { fuzzyFilter } from '../shared/ui/fuzzy.js';
-import { actionsForScope, hintsForScope } from '../shared/ui/action-registry.js';
+import { actionsForScope, hintsForScope, actionById } from '../shared/ui/action-registry.js';
+import { parseNaturalLanguage } from '../shared/qol/nl-command-parser.js';
 import { formatKeySpec } from '../shared/ui/keybindings.js';
 import { runKeySession } from './raw-session.js';
 
@@ -30,9 +31,12 @@ function renderRow(action, keyLabel, selected, theme, width) {
   const key = keyLabel ? `${accent}${keyLabel.padEnd(7)}${reset}` : ' '.repeat(7);
   const title = selected ? `${bold}${action.title}${reset}` : action.title;
   const room = Math.max(10, width - 12 - action.title.length);
-  const description = action.description.length > room
-    ? `${action.description.slice(0, Math.max(0, room - 1))}…`
-    : action.description;
+  // Registry actions carry a description; search rows carry a subtitle. Both
+  // are the same thing to this function: the dim text after the title.
+  const detail = action.description ?? action.subtitle ?? '';
+  const description = detail.length > room
+    ? `${detail.slice(0, Math.max(0, room - 1))}…`
+    : detail;
   return `${marker}${key} ${title} ${dim}${description}${reset}`;
 }
 
@@ -104,9 +108,17 @@ function renderPalette(tui, state, bindings) {
     // Scroll the window with the cursor so the selection is always on screen.
     const start = Math.max(0, Math.min(state.index - MAX_VISIBLE + 1, state.results.length - MAX_VISIBLE));
     const visible = state.results.slice(Math.max(0, start), Math.max(0, start) + MAX_VISIBLE);
+    let heading = null;
     visible.forEach((result, offset) => {
       const action = result.item;
-      const key = formatKeySpec(bindings?.get(action.id)) || action.defaultKey || '';
+      // Live rows arrive already grouped; the heading is printed when the
+      // category changes rather than per row, so scrolling through 40 journal
+      // lines does not repeat "Journal" forty times.
+      if (result.category && result.category !== heading) {
+        heading = result.category;
+        lines.push(`${primary}│${reset} ${dim}── ${heading} ──${reset}`);
+      }
+      const key = result.category ? '' : (formatKeySpec(bindings?.get(action.id)) || action.defaultKey || '');
       lines.push(`${primary}│${reset} ${renderRow(action, key, Math.max(0, start) + offset === state.index, theme, width)}`);
     });
     if (state.results.length > MAX_VISIBLE) {
@@ -124,7 +136,42 @@ function renderPalette(tui, state, bindings) {
  * testing without a TTY.
  */
 export function paletteResults(scope, query) {
-  return fuzzyFilter(query, actionsForScope(scope, 'tui'), searchText);
+  const actions = actionsForScope(scope, 'tui');
+  const fuzzy = fuzzyFilter(query, actions, searchText);
+  if (!query?.trim()) return fuzzy;
+  const nl = parseNaturalLanguage(query);
+  const seen = new Set(fuzzy.map(r => r.item.id));
+  const nlResults = [];
+  for (const m of nl.matches) {
+    const action = actionById(m.actionId);
+    if (!action || seen.has(action.id)) continue;
+    seen.add(action.id);
+    nlResults.push({ item: action, score: m.score * 100, positions: [], nl: true });
+  }
+  const merged = [...fuzzy, ...nlResults].sort((a, b) => b.score - a.score);
+  return merged.length ? merged : fuzzy;
+}
+
+/**
+ * Fold global-search groups in underneath the action results.
+ *
+ * Actions always lead, whatever the live rows scored. The palette is a keyboard
+ * tool before it is a search box, and Enter on the first row has always meant
+ * "run the obvious action" — a journal line outscoring it must not take that
+ * position out from under someone's fingers. Within the live rows the order
+ * search() chose is kept as-is; it already ranked the categories.
+ *
+ * Exported for testing: the raw-mode overlay cannot be driven from a test, but
+ * this merge can, and it is where the ordering bugs live.
+ */
+export function mergeSearchGroups(actionResults, groups) {
+  const merged = [...actionResults];
+  for (const group of groups ?? []) {
+    for (const result of group.results) {
+      merged.push({ ...result, category: group.category });
+    }
+  }
+  return merged;
 }
 
 /**
@@ -136,19 +183,67 @@ export function paletteResults(scope, query) {
  *
  * @returns {Promise<string | null>}
  */
-export async function openCommandPalette(tui, scope, bindings) {
+export async function openCommandPalette(tui, scope, bindings, { searchIndex } = {}) {
   if (!process.stdin.isTTY || tui.screenReaderMode) return null;
 
-  const state = { query: '', index: 0, results: paletteResults(scope, '') };
+  const state = { query: '', index: 0, actions: paletteResults(scope, ''), groups: [] };
+  state.results = state.actions;
   let chosen = null;
+  let open = true;
+
+  // Only the newest query's results may land. Providers answer at different
+  // speeds, so without this a slow reply to "i2" could overwrite the fast reply
+  // to "i2c" and show the user results for a query they have already finished
+  // typing.
+  let generation = 0;
+
+  function requestSearch() {
+    if (!searchIndex || !state.query.trim()) {
+      state.groups = [];
+      return;
+    }
+    const mine = ++generation;
+    searchIndex.search(state.query).then(({ groups }) => {
+      if (mine !== generation || !open) return;
+      state.groups = groups.filter(group => group.category !== 'Actions');
+      state.results = mergeSearchGroups(state.actions, state.groups);
+      // The cursor is left where it is rather than reset: the rows above it
+      // have not moved, and yanking the selection back to the top because a
+      // background load finished would be maddening.
+      state.index = Math.min(state.index, state.results.length - 1);
+      renderPalette(tui, state, bindings);
+    }).catch(() => {
+      // The index already degrades per-provider and warns; a failure that
+      // reaches here means every source is gone, and the action list — which
+      // is already on screen — is the honest answer.
+    });
+  }
+
+  function setQuery(query) {
+    state.query = query;
+    state.actions = paletteResults(scope, query);
+    // Rendered from the synchronous registry immediately; the live rows fold in
+    // underneath whenever they arrive.
+    state.results = mergeSearchGroups(state.actions, state.groups);
+    state.index = 0;
+    requestSearch();
+  }
 
   renderPalette(tui, state, bindings);
 
   await runKeySession(tui, (key) => {
-    if (key.name === 'escape' || key.name === 'ctrl-c') return false;
+    if (key.name === 'escape' || key.name === 'ctrl-c') {
+      open = false;
+      return false;
+    }
 
     if (key.name === 'return') {
-      chosen = state.results[state.index]?.item?.id ?? null;
+      const selected = state.results[state.index]?.item;
+      open = false;
+      // A live row is not an action, so it resolves to the screen that owns it
+      // — which is the point of the feature: the search tells you where the
+      // answer lives instead of making you already know.
+      chosen = selected?.data?.navActionId ?? selected?.id ?? null;
       return false;
     }
 
@@ -157,13 +252,9 @@ export async function openCommandPalette(tui, scope, bindings) {
     } else if (key.name === 'down' || key.name === 'ctrl-n') {
       state.index = Math.min(state.results.length - 1, state.index + 1);
     } else if (key.name === 'backspace') {
-      state.query = state.query.slice(0, -1);
-      state.results = paletteResults(scope, state.query);
-      state.index = 0;
+      setQuery(state.query.slice(0, -1));
     } else if (key.name?.length === 1 && !key.ctrl) {
-      state.query += key.name;
-      state.results = paletteResults(scope, state.query);
-      state.index = 0;
+      setQuery(state.query + key.name);
     } else {
       return true; // ignore keys the palette has no meaning for
     }

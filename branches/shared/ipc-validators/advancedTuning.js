@@ -24,3 +24,7 @@ export function asRealtimePriority(value) {
   return Math.trunc(pri);
 }
 
+export function asReadaheadKb(value) {
+  const kb = Number(value);
+  return Number.isInteger(kb) && kb >= 16 && kb <= 4096 && (kb & (kb - 1)) === 0 ? kb : null;
+}

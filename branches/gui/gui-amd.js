@@ -3,6 +3,7 @@ import { escapeHtml, loadingState } from './gui-dom.js';
 import { formatBytes } from '../shared/format.js';
 import { warn as logWarn } from './log.js';
 import { t } from './i18n.js';
+import { getSliderMetadata, isDangerousValue, clampSliderValue } from '../shared/tuning/slider-metadata.js';
 
 function actionButton(label, action, attrs = '') {
   return `<button type="button" class="action-btn" data-amd-action="${escapeHtml(action)}" ${attrs}>
@@ -37,6 +38,7 @@ export class AmdView {
     this.data = null;
     this.listeners = null;
     this.busy = false;
+    this.previewPower = null;
   }
 
   mount() {
@@ -45,6 +47,20 @@ export class AmdView {
     this.root.setAttribute('aria-live', 'polite');
     this.listeners = new AbortController();
     this.root.addEventListener('click', (e) => this.onClick(e), { signal: this.listeners.signal });
+    this.root.addEventListener('input', (e) => this.onSliderInput(e), { signal: this.listeners.signal });
+  }
+
+  onSliderInput(e) {
+    const slider = e.target.closest('[data-slider-preview]');
+    if (!slider) return;
+    const value = Number(slider.value);
+    const meta = getSliderMetadata('gpuPowerPercent');
+    slider.closest('.live-preview-slider')?.classList.toggle('is-preview', true);
+    const hint = slider.parentElement?.querySelector('[data-slider-hint]');
+    if (hint && meta) {
+      hint.textContent = isDangerousValue(meta, value) ? t('sliderDangerous') : t('sliderSafe');
+    }
+    this.previewPower = value;
   }
 
   destroy() {
@@ -110,6 +126,12 @@ export class AmdView {
         const result = await this.applyKernelParam('amd_pstate', mode);
         this.notify?.(result?.success ? t('amdPstateQueued') : (result?.error || t('amdActionFailed')),
           result?.success ? 'success' : 'error');
+      } else if (action === 'preview-power-revert') {
+        this.previewPower = null;
+        this.render();
+        this.notify?.(t('sliderReverted'), 'info');
+      } else if (action === 'preview-power-apply') {
+        this.notify?.(t('sliderPreviewApplied', { value: this.previewPower ?? '—' }), 'success');
       } else if (action === 'apply-dpm') {
         const card = btn.dataset.card;
         const level = btn.dataset.level;
@@ -194,7 +216,26 @@ export class AmdView {
         </span>
         <span class="item-description">${escapeHtml(t('amdDpmLevel'))}: ${escapeHtml(dev.dpmLevel ?? '—')}</span>
         ${['auto', 'low', 'high'].map(level => actionButton(level, 'apply-dpm', `data-card="${escapeHtml(dev.card)}" data-level="${level}"`)).join(' ')}
+        ${this.renderGpuPowerSlider(dev)}
       </div>`).join('');
+  }
+
+  renderGpuPowerSlider(dev) {
+    const meta = getSliderMetadata('gpuPowerPercent');
+    if (!meta) return '';
+    const current = clampSliderValue(meta, this.previewPower ?? dev.powerLimitPercent ?? meta.default);
+    return `
+      <div class="live-preview-slider" data-live-preview>
+        <label>${escapeHtml(t('amdGpuPowerPreview'))}
+          <input type="range" data-slider-preview min="${meta.min}" max="${meta.max}" value="${current}" />
+          <span>${current}%</span>
+        </label>
+        <span data-slider-hint>${escapeHtml(t('sliderSafe'))}</span>
+        <div class="action-row">
+          <button type="button" class="action-btn" data-amd-action="preview-power-apply">${escapeHtml(t('sliderApply'))}</button>
+          <button type="button" class="action-btn" data-amd-action="preview-power-revert">${escapeHtml(t('sliderRevert'))}</button>
+        </div>
+      </div>`;
   }
 
   render() {

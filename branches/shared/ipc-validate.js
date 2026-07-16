@@ -27,7 +27,7 @@ export {
   asDependencyId, DEPENDENCY_IDS
 } from './ipc-validators/dependencies.js';
 export {
-  asThpPolicy, asWorkload, asTcpCongestionAlgo, asRealtimePriority, THP_POLICIES, WORKLOADS
+  asThpPolicy, asWorkload, asTcpCongestionAlgo, asRealtimePriority, asReadaheadKb, THP_POLICIES, WORKLOADS
 } from './ipc-validators/advancedTuning.js';
 export {
   asJournalVacuumSize, asJournalMaxUse, asUsbSysfsPath, asUsbDeviceId, asPackageCacheCategory, asDnsDotProvider, asCoredumpConfPatch, asMotdScript
@@ -38,6 +38,30 @@ export {
 export {
   asPsiTrigger, asPsiTriggers, asPsiRemediationAction, PSI_RESOURCE_SET, PSI_METRIC_SET, PSI_TRIGGER_ACTIONS
 } from './ipc-validators/psi.js';
+export {
+  asExportFormat, asExportConfig
+} from './ipc-validators/config.js';
+export {
+  asKdeTheme, asUserThemes, KDE_TOKEN_KEYS
+} from './ipc-validators/theme.js';
+export {
+  asBpftraceScriptId, asPluginId, asPluginInstallPayload
+} from './ipc-validators/codex.js';
+export {
+  asWindowMs, asDockerContainerId, asCleanupActionId
+} from './ipc-validators/monitoring.js';
+export {
+  asSessionExportFormat, SESSION_EXPORT_FORMATS
+} from './ipc-validators/qol.js';
+export {
+  asAppOptimisationRule, asAppOptimisationRuleId, asSystemdServiceUnit
+} from './ipc-validators/appOptimization.js';
+export {
+  asOptimizationPhase, asOptimizationFix, asBisectWindow, asBisectVerdict
+} from './ipc-validators/optimizationLoop.js';
+export {
+  asAutomationRuleId, asAutomationRule, asAutomationConditions, asAutomationEnabled
+} from './ipc-validators/automation.js';
 export {
   asBlockDevice, ipcError, safeIpc
 } from './ipc-validators/core.js';

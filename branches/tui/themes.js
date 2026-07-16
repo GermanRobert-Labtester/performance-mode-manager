@@ -271,7 +271,10 @@ const PALETTES = {
   }
 };
 
-const SEMANTIC_KEYS = [
+// Exported because user theme files are written against exactly this
+// vocabulary; theme-loader.js validates against it and a test pins the two
+// together so they cannot drift apart.
+export const SEMANTIC_KEYS = [
   'primary', 'secondary', 'accent', 'success',
   'warning', 'error', 'info', 'text', 'muted'
 ];
@@ -306,8 +309,62 @@ export function buildThemes(mode = detectColorSupport()) {
   );
 }
 
+// The built-in roster. Deliberately does not grow when user themes are
+// loaded: the theme gallery's coverage test pins this list, and a file in
+// someone's config directory should not be able to change what "built-in"
+// means. Use allThemeKeys() for the full picker roster.
 export const THEME_KEYS = Object.keys(PALETTES);
 export const THEMES = buildThemes();
+
+const userThemeKeys = [];
+
+/**
+ * Merge validated user palettes (see shared/ui/theme-loader.js) into the
+ * live roster. A built-in key is never shadowed — the loader rejects those
+ * already, and this is the second lock on the same door.
+ *
+ * @param {Record<string, object>} palettes - key -> validated palette
+ * @param {string} [mode] - colour support mode
+ * @returns {string[]} the keys actually registered
+ */
+export function registerUserThemes(palettes, mode = detectColorSupport()) {
+  const added = [];
+  for (const [key, palette] of Object.entries(palettes ?? {})) {
+    if (Object.hasOwn(PALETTES, key)) continue;
+    THEMES[key] = buildTheme(key, palette, mode);
+    if (!userThemeKeys.includes(key)) userThemeKeys.push(key);
+    added.push(key);
+  }
+  return added;
+}
+
+/** Built-in themes plus any registered user themes, in picker order. */
+export function allThemeKeys() {
+  return [...THEME_KEYS, ...userThemeKeys];
+}
+
+/**
+ * A theme repainted with a different `primary` — the distro accent.
+ *
+ * Only `primary` moves. An accent is a highlight colour, not a palette: a
+ * distro's brand red has no opinion about what "success" or "muted" should
+ * look like, and letting it near those would wreck contrast for a bit of
+ * branding.
+ *
+ * @param {string} key
+ * @param {string} accentHex - #rrggbb
+ * @param {string} [mode]
+ * @returns {object | null} null when the key or accent is unusable, so the
+ *   caller keeps the unaccented theme rather than losing its palette.
+ */
+export function withAccent(key, accentHex, mode = detectColorSupport()) {
+  if (typeof accentHex !== 'string' || !/^#[0-9a-f]{6}$/i.test(accentHex)) return null;
+  const palette = PALETTES[key];
+  if (!palette) return null;
+  // no-color exists to emit no colour at all; an accent would defeat it.
+  if (palette.noColor) return null;
+  return buildTheme(key, { ...palette, primary: accentHex }, mode);
+}
 
 export class ProgressBar {
   constructor(width = 30, theme = THEMES.dark) {

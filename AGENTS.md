@@ -6,8 +6,205 @@ without shared memory of each other's work. **This file is the single source of 
 "what's already done" — check it and the actual source before re-implementing anything.**
 If you finish notable work, update this file so the next agent doesn't redo it.
 
-Last updated: 2026-07-16. HEAD is `7cc87ae` — the **command & discoverability layer**
-(Part 1 of a three-part UI/UX programme). Suite is now **403 `node:test` cases**, green.
+Last updated: 2026-07-16. Suite is **2117 `node:test` cases** (includes deep matrix suites), green (`npm test`).
+
+**Deep matrix test architecture (2026-07-16):** ~900 named invariant tests under
+`tests/*-matrix.test.js` + `tests/silent-failure-shape-guards.test.js` +
+`tests/helpers/feature-shape.js`. Layers: (1) per-feature catalog shape for V5×240 and
+V4×110, (2) per-subsystem collector envelopes for all 24 V5 modules, (3) snapshot status
+string contracts (blocks boolean-status bugs), (4) pure parser edge tables, (5) IPC
+validator matrices, (6) wiring/dead-code guards (GUI tabs, TUI handlers, preload, i18n
+parity), (7) security allowlists (MOTD, plugins, privileged cmds, safe-path), (8) per-action
+registry surface checks. Goal: low-severity drift is hard to miss in CI.
+
+**Linux V5 — 240 Net-New Features (2026-07-16):** `branches/shared/linux-v5/` orchestrates
+**240 features across 24 subsystems** with zero overlap vs V1–V4: LVM/DM (1–10), netfs (11–20),
+D-Bus/polkit (21–30), keyrings (31–40), smartcard/FIDO2 (41–50), Bluetooth (51–60), USB (61–70),
+HID (71–80), camera/V4L2 (81–90), graphics (91–100), desktop XDG (101–110), fonts/a11y (111–120),
+gaming/Proton (121–130), remote desktop (131–140), PCIe/CXL (141–150), RAS/EDAC (151–160),
+crypto policy (161–170), supply chain (171–180), kernel lifecycle (181–190), process IPC (191–200),
+firewall/overlay (201–210), removable media (211–220), FUSE/mounts (221–230), Android/mobile
+(231–240). **Do not re-implement.**
+
+- **Catalog:** `feature-catalog.js` — 240 entries.
+- **Collectors:** 24 `*-intelligence.js` modules + `cross-subsystem-v5-intelligence.js`.
+- **Orchestrator:** `index.js` → `getLinuxV5Snapshot` / `LinuxV5Service`.
+- **UI:** GUI **Linux V5** tab (`gui-linux-v5.js`, `nav.linuxV5`, key `Y`), TUI screen,
+  IPC `getLinuxV5Snapshot`/`explainLinuxV5`, search category `Linux V5`, diagnosis
+  `linux-v5-risk.js`, headless `/linux-v5`, Codex section `linuxV5`.
+- **Tests:** `tests/linux-v5.test.js`.
+- High-complexity mutators return structured guidance only.
+
+**Five-sweep deep audit + hardening pass (2026-07-16):** Confirmed fixes include:
+safe-path allows `/proc/*/attr`+`ns` (still blocks fd/mem/root/cwd); root mutability
+classifies root line only; apply-fix requires explicit `success===true` + surfaces
+snapshot/audit flags; diagnosis never returns empty list on total failure; plugin remote
+install **requires SHA-256**; headless socket bounds pending buffer + umask; diagnosis
+optional collectors timeout; Linux V4 GUI a11y; V4 parser fixes.
+**Hardening (follow-up):** `SensitiveAuthSession.runPrivileged` is basename-allowlisted
+(+ constrained `bash/sh -c`); MOTD IPC only accepts PMM-generated printf scripts;
+system-health + app-optimization privileged IPC use `authenticateFresh` (`withAuth`);
+systemd drop-in unit validator blocks sshd/gdm/systemd-*/dbus/etc.; OOM adj privileged
+path uses `writePrivilegedFile` not shell redirect. Residual: plugins still `import()`
+in-process after hash verify (integrity ≠ sandbox); other IPC surfaces may still pass
+shared `sensitiveAuth` without fresh gate. Tests: `tests/audit-five-sweep-regressions.test.js`,
+`tests/sensitive-auth.test.js`.
+
+**Linux V4 — Emerging Subsystems, Security Depth & Advanced Infrastructure (2026-07-16):**
+`branches/shared/linux-v4/` orchestrates **110 net-new V4 features** (zero overlap with
+V1/V2 linux-deep or V3): Landlock/island sandboxing (1–12), seccomp-BPF (13–22), immutable
+OS/composefs/sysext (23–32), PTP/linuxptp (33–42), TLS certificate lifecycle (43–52),
+systemd-networkd topology (53–64), NVMe-oF/iSCSI/multipath fabrics (65–74), NIC hardware
+offloads (75–82), LSM stacking/Yama/IMA/lockdown (83–90), advanced eBPF platform (91–100),
+application behaviour profiling (101–110). **Do not re-implement.**
+
+- **Catalog:** `feature-catalog.js` — all 110 features with subsystem + complexity.
+- **Collectors:** `landlock-intelligence.js`, `seccomp-intelligence.js`,
+  `immutable-os-intelligence.js`, `ptp-intelligence.js`, `tls-lifecycle-intelligence.js`,
+  `networkd-intelligence.js`, `storage-fabrics-intelligence.js`, `nic-offload-intelligence.js`,
+  `lsm-stacking-intelligence.js`, `ebpf-platform-intelligence.js`,
+  `app-behaviour-intelligence.js`, plus `cross-subsystem-v4-intelligence.js` (sandbox/TLS/PTP
+  posture + health score).
+- **Orchestrator:** `index.js` → `getLinuxV4Snapshot({ query })` / `LinuxV4Service`.
+- **UI:** GUI **Linux V4** tab (`gui-linux-v4.js`, `nav.linuxV4`, TUI `4`), IPC
+  `getLinuxV4Snapshot` / `explainLinuxV4`, global search category `Linux V4`, Codex snapshot
+  section `linuxV4`, diagnosis rule `linux-v4-risk.js`, headless API `/linux-v4` +
+  `/linux-v4/feature/:id`.
+- **Tests:** `tests/linux-v4.test.js`.
+- High-complexity mutating items (policy recorder, live multipath failover, seccomp notify
+  supervisor, IMA policy load) return structured guidance rather than mutating the system
+  outside the existing sensitive-auth pipeline.
+
+**Linux V7 — Developer Tools Diagnostics (2026-07-16):** `branches/shared/linux-v7/`
+orchestrates **200 Linux-native developer tools** across 20 subsystems (process/syscall, perf,
+eBPF/BCC, ftrace/tracefs, systemd unit dev, journald/coredump, debuggers, memory/alloc, cgroups,
+namespaces, security controls, sandboxing, networking, advanced net/XDP, storage/block, LVM/crypto/DM,
+filesystems, boot/kernel, hardware/device, containers/packaging). **Do not re-implement.**
+
+- **Catalog / collectors / orchestrator:** `feature-catalog.js`, 20 `*-intelligence.js` modules,
+  `cross-subsystem-v7-intelligence.js`, `getLinuxV7Snapshot` / `LinuxV7Service`.
+- **UI / IPC:** GUI tab `linux-v7` (`gui-linux-v7.js`, `nav.linuxV7` key **D**), TUI screen,
+  IPC `getLinuxV7Snapshot`/`explainLinuxV7`, search category `Linux V7`, Codex `linuxV7`,
+  diagnosis `linux-v7-risk.js`, headless `/linux-v7`.
+- **Tests:** `tests/linux-v7.test.js`, `tests/linux-v7-catalog-matrix.test.js`,
+  `tests/linux-v7-collectors-matrix.test.js`.
+- Mutating items (probes, unit writers, cgroup editors, XDP attach, cryptsetup) are **guidance-only**.
+
+**Linux V6 — Desktop & Peripheral Diagnostics (2026-07-16):** `branches/shared/linux-v6/`
+orchestrates **200 features across 20 subsystems** matching the product surface brainstorm
+(USB device management, Thunderbolt/USB4, Bluetooth, libinput input, graphics tablets, webcam,
+sensors/IIO, udev rules, removable media, logind/seats, XDG portals, clipboard, MIME/defaults,
+notifications, accessibility, FIDO2/tokens, secret services, game controllers, desktop search,
+kiosk/classroom). **Do not re-implement.**
+
+- **Catalog:** `feature-catalog.js` — 200 features, 10 per subsystem, complexity + interfaces.
+- **Collectors:** 20 modules (`usb-mgmt-intelligence.js`, `thunderbolt-intelligence.js`,
+  `bluetooth-desktop-intelligence.js`, `libinput-intelligence.js`, `tablet-intelligence.js`,
+  `webcam-intelligence.js`, `sensors-env-intelligence.js`, `udev-rules-intelligence.js`,
+  `media-automount-intelligence.js`, `logind-seats-intelligence.js`, `xdg-portals-intelligence.js`,
+  `clipboard-intelligence.js`, `mime-defaults-intelligence.js`, `notifications-intelligence.js`,
+  `a11y-desktop-intelligence.js`, `tokens-fido-intelligence.js`, `secret-services-intelligence.js`,
+  `game-controllers-intelligence.js`, `desktop-search-intelligence.js`,
+  `kiosk-classroom-intelligence.js`) + `cross-subsystem-v6-intelligence.js`.
+- **Orchestrator:** `index.js` → `getLinuxV6Snapshot` / `LinuxV6Service`.
+- **UI:** GUI **Linux V6** tab (`gui-linux-v6.js`, `nav.linuxV6`, TUI `O`), IPC
+  `getLinuxV6Snapshot` / `explainLinuxV6`, global search category `Linux V6`, Codex section
+  `linuxV6`, diagnosis rule `linux-v6-risk.js`, headless `/linux-v6` + `/linux-v6/feature/:id`.
+- **Tests:** `tests/linux-v6.test.js`, `tests/linux-v6-catalog-matrix.test.js`,
+  `tests/linux-v6-collectors-matrix.test.js`.
+
+High-complexity mutators (driver rebind, udev write, kiosk lockdown, keyring migration, portal
+permission reset, etc.) return **guidance-only** feature rows; live probes use lsusb, boltctl,
+bluetoothctl, libinput, v4l2-ctl, udevadm, loginctl, busctl, xdg-mime, baloo/tracker, etc.
+
+**Correlated Event Timeline + Platform Health (2026-07-16):** journalctl→dmesg kernel log
+ingestion (`kernel-events-service.js`), metric ring buffer + spike/event correlation
+(`metric-history.js`, `timeline-correlation.js`), GUI **Timeline** tab (`gui-timeline.js`,
+`nav.timeline`), TUI screen via palette (`screens/timeline.js`). Platform health stack:
+I2C bus monitor (`i2c-health-*`), KWin compositor journal parsing (`kwin-compositor-intelligence.js`
+wired into Stability), pattern-based log analyzer with confidence-ranked remediation
+(`log-pattern-analyzer.js`), storage bloat scanner (`storage-cleanup-*`), RPM integrity
+(`rpm-health-*`), Docker container stats/pause (`docker-*`), Electron/Wayland telemetry
+(`electron-telemetry-intelligence.js`), unified `platform-health-service.js`. Diagnosis
+rules: `i2c-timeout.js`, `kernel-log-patterns.js`; `applyKernelParam` fix type in
+`apply-fix.js`. IPC: `getKernelEvents`, `getPlatformHealthSnapshot`, `getStorageCleanupPlan`,
+`executeStorageCleanup`, `getDockerSnapshot`, `pauseDockerContainer`, `getRpmHealthSnapshot`.
+Tests: `tests/correlated-timeline.test.js`, `tests/platform-health.test.js`.
+
+**Linux Surface / Codex subsystem expansion (2026-07-16):** `linux-surface-service.js`
+orchestrates cross-subsystem diagnostics — SELinux repair suite (`selinux-repair-intelligence.js`:
+denial timeline, context mismatch, safe-fix ranking preferring restorecon/setsebool before
+audit2allow), AppArmor operations (`apparmor-intelligence.js`), MAC abstraction
+(`mac-framework-intelligence.js`), nftables + WireGuard MTU/MSS (`nftables-intelligence.js`,
+`wireguard-intelligence.js`), KVM/libvirt VM grading (`kvm-libvirt-intelligence.js`),
+PipeWire latency/xruns (`pipewire-intelligence.js`), storage integrity risk score
+(`storage-health-intelligence.js`), boot/Secure Boot (`boot-security-intelligence.js`),
+USB autosuspend policies (`usb-autosuspend-intelligence.js`), systemd resilience
+(`systemd-resilience-intelligence.js`), fan/thermal anomaly (`fan-thermal-intelligence.js`),
+sleep/hibernate validator (`sleep-state-intelligence.js`), fwupd readiness
+(`firmware-readiness-intelligence.js`), Bluetooth codec explainer (`bluetooth-audio-intelligence.js`),
+printing/ipp-usb conflicts (`printing-intelligence.js`), battery governance
+(`battery-governance-intelligence.js`), scheduled jobs audit (`scheduled-jobs-intelligence.js`),
+multipath health (`multipath-intelligence.js`), hardware policy engine
+(`hardware-policy-intelligence.js`). Wired into Codex snapshot (`linuxSurface` section in
+`getCodexSnapshot`), GUI Codex tab sections, TUI Codex screen, diagnosis rules
+(`sleep-state`, `storage-health-risk`, `selinux-repair`, `pipewire-audio`,
+`systemd-resilience`, `firmware-readiness`). IPC: `getLinuxSurfaceSnapshot`. Tests:
+`tests/linux-surface.test.js` (20 cases).
+
+**Four-layer QOL + Verification + Recovery + Agent Audit stack (2026-07-16):** fully
+implemented under `branches/shared/` — persistence via JSON tables in
+`~/.config/performance-mode-manager/codex-db/` (`storage/json-db.js`, SQLite-shaped schema
+without a native SQLite dep). **Do not re-implement these modules.**
+
+| Layer | Path | Highlights |
+| ----- | ---- | ----------- |
+| QOL | `qol/`, `snapshots/` | TF-IDF NL parser (`nl-command-parser.js`); forensic snapshot diff (`snapshot-diff-service.js` + `system-snapshot-service.js`); persistent action history + undo (`audit/action-log-service.js`, `qol/undo-service.js`); named profiles Battery/Gaming/Audio/Compile/Presentation (`named-profiles.js`, Ctrl+P / `profile.quickSwitch`); first-run wizard (`first-run-wizard.js`); session export MD/JSON/HTML (`session-export.js`); kernel glossary 12+ entries (`glossary.js`); hardware similarity (`hardware-similarity.js` + `codex/impact-database.js`) |
+| Verification | `verification/` | `VerificationSpec` contracts (`verification-contracts.js`); pre-action snapshots (`pre-action-snapshot.js`); post-runner (`verification-runner.js`); side-effect watchdog (`side-effect-watchdog.js`); deferred post-reboot queue (`deferred-verification.js`, optional `startup-deferred.js`); trust badges (`verification-badges.js`); full pipeline (`action-pipeline.js`) |
+| Recovery | `recovery/` | Failure classifier (`failure-classifier.js`); guided rollback (`guided-rollback.js`); 15+ playbooks (`playbook-library.js`); safe-mode stress harness (`safe-mode-harness.js`); emergency console (`emergency-recover.js`, `npm run recover`); Snapper wrapper (`snapper-service.js`) |
+| Agent audit | `audit/`, `testing/` (also legacy `agent-audit/` if present) | Session boundaries (`agent-session-tracker.js`); static analysis gate; property-test harness; golden snapshots; invariant monitor; privilege audit trail; bug report generator; `KernelInterface` + `MockKernelInterface` (`testing/kernel-interface.js`) |
+
+**Pipeline opt-in:** `applyFixDescriptor(fix, { usePipeline: true })` or `CODEX_VERIFY=1`
+runs pre-snapshot → execute → verify → log → watchdog. Default remains plain apply +
+lightweight action-log breadcrumb so existing callers/tests stay stable.
+
+**Registry actions added:** `history.open`, `undo.last`, `diff.open`, `wizard.open`,
+`export.session`, `profile.quickSwitch`, `glossary.open`, `similarity.open`,
+`playbooks.open` — handlers in TUI `actionHandlers()` and GUI `runAction`.
+
+**Tests (44 new):** `tests/action-verification.test.js`, `tests/qol-features.test.js`,
+`tests/recovery-helpers.test.js`, `tests/audit-framework.test.js`. Suite **883/883** green.
+`npm run test:verification` runs just this stack.
+
+**Codex Deep Diagnostics (2026-07-16):** `branches/shared/codex/` orchestrator + 16
+intelligence modules. **Session 2 wiring (5 hardest + 5 easiest):** service graph now
+uses `systemd-analyze blame/critical-chain`, `buildServiceTree` + ASCII render,
+socket activation + stalled jobs; crash aggregator uses `oops-pattern-database.js` +
+ABRT/`/var/crash`/journal/dmesg via `collectCrashSources`; thermal correlation runs
+12×100ms freq sampling + hwmon fan/temp + journal correlation; impact predictions use
+`impact-database.js` (community seed + hardware fingerprint); plugin repo via
+`plugin-service.js` with IPC `getPluginCatalog`/`installPlugin`/`removePlugin`.
+Easiest five: chrony `makestepHint`, bond failover journal timeline, TCP inode→PID
+listeners, multi-resolver + DoT comparison. **Session 3 (next five):** etckeeper
+uncommitted detection, GUI PMU/THP + thermal narrative, plugin install/remove UI,
+impact/Ansible export, short-iso thermal journal correlation. TUI `e` / GUI **Codex**
+tab via `nav.codex`. Tests: `tests/codex-diagnostics.test.js` (50 cases), suite **560/560** green.
+See `docs/engineering/codex-diagnostics-implementation.md`.
+
+**Per-application optimisation foundation (2026-07-16):** `branches/shared/app-optimization/
+app-optimization-service.js` provides persisted, declarative executable profiles (allocator
+selection, CPU affinity, NUMA intent, OOM adjustment, and bounded tmpfs configuration), safe
+live affinity/OOM application, `/proc/<pid>/maps` verification of preload allocators, managed
+systemd drop-in generation, and an opt-in `/proc` launch watcher. GUI IPC is registered in
+`branches/gui/ipc/appOptimization.js`; all payloads are constrained by
+`ipc-validators/appOptimization.js`. The service intentionally does not accept arbitrary
+commands or unit-file content from the renderer. Coverage: `tests/app-optimization.test.js`.
+
+**Vol. 3 foundations (2026-07-16):** Headless local NDJSON API (`headless-api-service.js`,
+`npm run start:headless`), safe declarative `.codexscript` parser/executor, action-log
+regression-bisect planner, thermal-budget modelling, ccache stat advisor, THP/fadvise
+educational profiler, and IRQ grouping are present with focused tests. Advanced tuning now
+includes per-core frequency, autogroup guidance, readahead telemetry/apply, and IRQ groups.
 
 ### The action registry is the key thing to know before touching TUI/GUI keys
 
@@ -43,10 +240,169 @@ Other Part 1 notes:
   themes, semantic tokens, reduced motion, colour intensity, font scale. Audit before
   building; see the spec below.
 
-Design + remaining plan (Parts 2 and 3 are **written but not built**):
+Design + remaining plan (**Parts 2 and 3 are built** — see below):
 - `docs/superpowers/specs/2026-07-16-command-discoverability-design.md`
 - `docs/superpowers/plans/2026-07-16-part2-theming-completion-and-qol-state.md`
 - `docs/superpowers/plans/2026-07-16-part3-layout-a11y-and-test-synthesis.md`
+
+### Part 2 (2026-07-16): theming completion, undo/redo, global search
+
+Built to the plan above; suite is at **984 `node:test` cases, lint clean**. What is worth
+knowing before touching any of it:
+
+- **`branches/shared/ui/search-index.js` + `search-providers.js` — global search.** The
+  index does **no I/O**; every source is an injected provider. That is deliberate and load-
+  bearing: it keeps `/proc`-reading code out of a module the sandboxed renderer could
+  import. `search-providers.js` is the privileged half and must never reach the renderer —
+  the GUI goes through the `globalSearch` IPC channel instead.
+  - **Providers have a 250ms deadline.** `getFwupdDevices()` runs `fwupdmgr refresh` with a
+    45-second timeout, and `getSecurityAudit()` shells out to `systemd-analyze security`.
+    Without the deadline a keystroke blocks on them. A slow provider costs that one
+    category, exactly like one that throws.
+  - **A row's `keywords` field replaces what is matched, and processes must set it.** The
+    matcher is a plain subsequence matcher, so a long string matches almost anything: a
+    process title is its full command line, and `i-2-c` is a subsequence of nearly any
+    firefox invocation. Running it for real turned up `grok`, `konsole` and three firefox
+    tabs as "i2c" hits, ranked level with a genuine `i2c i2c-3: SMBus Timeout!`. Do not
+    "simplify" `searchText()` back to title+subtitle.
+  - Non-action rows carry `data.navActionId` — the screen that owns the answer. That is the
+    feature: search says where a thing lives instead of expecting you to know.
+
+- **`branches/shared/qol/undo-service.js` — undo/redo.** Extends the existing service rather
+  than adding a second snapshot mechanism; it wraps the action log + pre-action snapshots.
+  - `postSnapshot` was declared on every log entry and populated by nothing, which is why
+    redo was impossible. Undo now captures the live values before restoring.
+  - **Undo refuses when the value drifted underneath it** rather than clobbering it
+    (`restoreFromPreSnapshot` swallows write errors as best-effort, so a silent discard was
+    the old behaviour). Overridable with `{ force: true }`.
+  - **Redo is cleared by a newer action, decided by log position, not timestamps.** An
+    earlier attempt compared `entry.timestamp` against a `Date.now()` taken at undo time;
+    that only agrees by convention and breaks the moment a caller backdates an entry.
+  - The TUI's "Undo Last Action" previously opened the history screen and undid nothing —
+    `undo.last` dispatches `this.undoLastAction?.() ?? this.showActionHistory()` and the
+    mixin defined no such method. Both `undoLastAction`/`redoLastAction` now exist in
+    `screens/qol-stack.js`; a test asserts they do.
+
+- **`branches/shared/ui/risk-levels.js` — one risk vocabulary.** Both confirmations read the
+  level and label from here so they cannot drift. **The label is text (`[HIGH RISK]`), not
+  a colour** — the app ships monochrome/no-color/colour-blind-safe themes. Note the two
+  token vocabularies really do differ: GUI `--danger` vs TUI `error` (`theme.danger` exists
+  only as an alias of `theme.error`), so each level names the real key on each side.
+
+- **`branches/shared/monitoring/notify-service.js` — desktop notifications.** Routing is
+  decided up front from the environment, because posting to `org.freedesktop.Notifications`
+  with no session bus **fails silently** rather than throwing. Transports are injected;
+  `branches/gui/desktop-notify.js` is the Electron half. Two things to know:
+  - Electron's notification `actions` are **macOS-only**, so the spec's "View Details"
+    button is not achievable on Linux without raw D-Bus. The whole toast is clickable.
+  - `systemd-cat` reads stdin, and `execFile` cannot write stdin — so the journald
+    transport runs `systemd-cat … echo <message>`. The message is an argv element, never a
+    shell word.
+  - DND lives in the renderer's `notifications.js` (localStorage, which main cannot read).
+    It is **pushed to main over `setDoNotDisturb`** from `save()`, so main holds a cache of
+    the one preference rather than a second copy of the decision. DND suppresses the toast
+    but never the journald record; `critical` pierces it.
+
+**Not yet verified:** Task 6 Step 4 (undo reverting a *live* sysctl, confirmed with
+`sysctl <key>` rather than the UI) needs root and has not been run. Script is written and
+self-restoring; the drift refusal *was* driven against the real live `vm.swappiness`.
+
+### Part 3 (2026-07-16): layout, charts, accessibility, test synthesis
+
+Built to `docs/superpowers/plans/2026-07-16-part3-layout-a11y-and-test-synthesis.md`;
+suite **1148/1148** green, lint clean. Do not re-implement:
+
+- **`branches/tui/responsive.js` — TUI breakpoint reflow.** `pickLayout({ columns, rows })`
+  is pure arithmetic (80/120 width, 24/40 height boundaries). Wired in `tui-app.js` with
+  debounced `stdout` resize redraw. Tests: `tests/responsive.test.js`.
+
+- **`branches/shared/ui/progress.js` — long-operation progress.** ETA never returns
+  `Infinity`; indeterminate mode drops ETA. GUI firmware tab (`gui-firmware.js` progress
+  banner) and TUI firmware screen consume it. Tests: `tests/progress.test.js`.
+
+- **`branches/shared/monitoring/correlate.js` — hover correlation.** Monitor tab fetches
+  kernel events over IPC on refresh and ranks journal/dmesg events near metric spikes.
+  `gui-monitor.js` checks `shouldAnimateMonitor()` before `requestAnimationFrame` tweens.
+  Tests: `tests/correlate.test.js`, reduced-motion guard in `ui-audit-regressions.test.js`.
+
+- **`branches/shared/reporting/comparison-service.js` — before/after split.** Profile apply
+  in `gui-renderer.js` renders `comparison-panel` with honest regression markers. Tests:
+  `tests/comparison-service.test.js`.
+
+- **`branches/shared/tuning/slider-metadata.js` + `gui-amd.js` — live-preview sliders.**
+  Bounds come from `TUNABLE_SETTINGS.validate()`, not hardcoded UI limits. GPU power limit
+  slider has Apply/Revert + `is-preview` styling. `gui-power.js` is read-only attribution
+  (no tunables there by design). Tests: `tests/slider-ranges.test.js`.
+
+- **`branches/gui/tray.js` + `main.js` — system tray.** `aggregateTrayHealth()` is pure;
+  critical beats warning; empty → neutral (not green). Left-click pops a menu with top-3
+  alert lines + profile quick-switch; right-click uses the same context menu. Tests:
+  `tests/tray.test.js`.
+
+- **Responsive GUI grid + a11y:** `dashboard-grid` container queries in `gui-themes.css`;
+  `chartAccessibleSummary()` in `a11y.js` for monitor cards. Tests extended in
+  `tests/accessibility.test.js`, `tests/part3-synthesis.test.js`,
+  `tests/command-palette-synthesis.test.js`.
+
+**Not yet verified (manual):** real terminal resize through all TUI breakpoints; GUI window
+resize 1600→600px; Orca screen-reader pass; KDE reduced-motion live toggle without restart;
+live `fwupdmgr`/benchmark progress smoke.
+
+### Linux Deep — Second 150+ feature brainstorm (2026-07-16)
+
+`branches/shared/linux-deep/` orchestrates **160 cross-subsystem diagnostics** from the
+Grok Composer brainstorm (scheduling, tracing, PAM/SSH, quotas, coredumps, QoS, logging,
+NUMA, virt, io_uring, locale, inotify, network diag, packages, hardening, wireless, shell
+env, plus cross-subsystem synthesis 151–160). **Do not re-implement.**
+
+- **Catalog:** `feature-catalog.js` — all 160 features with subsystem, complexity, collector key.
+- **Collectors:** eight module files (`scheduling-intelligence.js`, `pam-ssh-intelligence.js`,
+  `quota-coredump-intelligence.js`, `qos-logging-intelligence.js`, `numa-io-intelligence.js`,
+  `network-package-intelligence.js`, `hardening-shell-intelligence.js`, `tracing-intelligence.js`)
+  plus `cross-subsystem-intelligence.js` (risk dashboard, NL explainer, workload classifier).
+- **Orchestrator:** `index.js` → `getLinuxDeepSnapshot({ query, regressionWindow, change })`.
+- **bpftrace library expanded to 54 scripts** in `branches/shared/codex/bpftrace-library.js`.
+- **UI:** GUI **Linux Deep** tab (`gui-linux-deep.js`, `nav.linuxDeep`, TUI `L`), IPC
+  `getLinuxDeepSnapshot` / `explainLinuxDeep`, global search category `Linux Deep`, Codex
+  snapshot section `linuxDeep`, diagnosis rule `linux-deep-risk.js`.
+- **Tests:** `tests/linux-deep.test.js`.
+
+High-complexity items (live kprobe installer, fanotify permission gate, CIS full scanner,
+realtime profile applier) return structured guidance + recommendations rather than mutating
+the system without the existing sensitive-auth pipeline.
+
+### Linux V3 — 204-feature brainstorm (2026-07-16)
+
+`branches/shared/linux-v3/` orchestrates **204 net-new V3 features** (zero overlap with V1/V2
+linux-deep): Part 1 architecture engine (1–20), container/OCI (21–38), DNS (39–48), kernel
+modules (49–58), memory compression (59–68), cgroup governance (69–78), power deep (79–90),
+LUKS/TPM (91–98), homed/users (99–106), XDP/eBPF (107–116), filesystem deep (117–126),
+hardware/drivers (127–136), backup/recovery (137–144), developer toolchain (145–158), QOL
+enhancements (159–174), emerging forward (175–194), cross-subsystem synthesis (195–204).
+**Do not re-implement.**
+
+- **Foundation:** `feature-manifest.js`, `poll-manager.js`, `data-bus.js`, `distro-abstraction.js`,
+  `health-score-aggregator.js` — declarative manifests, coalesced polling, pub/sub, DAL, health API.
+- **Collectors:** 16 intelligence modules under `linux-v3/*-intelligence.js` plus
+  `cross-subsystem-v3-intelligence.js`.
+- **Orchestrator:** `index.js` → `getLinuxV3Snapshot({ query, etcQuery })`.
+- **UI:** GUI **Linux V3** tab (`gui-linux-v3.js`, `nav.linuxV3`, TUI `V`), IPC
+  `getLinuxV3Snapshot` / `explainLinuxV3`, global search category `Linux V3`, Codex snapshot
+  section `linuxV3`, diagnosis rule `linux-v3-risk.js`, headless API `/linux-v3` +
+  `/linux-v3/feature/:id`.
+- **Tests:** `tests/linux-v3.test.js` (14 cases).
+
+High-complexity mutating items (TPM enroll, module signing, kdump setup, Landlock designer)
+return structured guidance; existing QOL/undo/headless/plugin-host stacks are audited by
+Part 1 collectors rather than duplicated.
+
+### Linux-wide Memory + Security panels (2026-07-16)
+
+`linux-wide-service.js` / `linux-wide-tuning-service.js` orchestrate OOM scoring, min-free
+kbytes, SELinux/MAC repair hints, and related apply-fix types. GUI **Memory** / **Security**
+tabs (`gui-memory.js`, `gui-security.js`), TUI `W`/`X` screens (`screens/memory.js`,
+`screens/security.js`), IPC `branches/gui/ipc/linuxWide.js`, global search categories
+`Memory`/`Security`/`Linux-wide`. Tests: `tests/linux-wide.test.js`.
 
 ---
 
@@ -97,8 +453,16 @@ branches/
 │   │   ├── finding.js                   # Finding shape (suggestedFix is plain data, not a closure)
 │   │   └── rules/*.js                   # One rule file per check (thermal, swap-pressure, ...)
 │   ├── apply-fix.js                  # The ONE place that turns a Finding.suggestedFix
-│   │                                  # descriptor into a real tuning call. Diagnosis must
-│   │                                  # never import Tuning directly — this is the boundary.
+│   │                                  # descriptor into a real tuning call. Runs the
+│   │                                  # verification pipeline when a contract exists.
+│   ├── qol/                          # NL palette, profiles, wizard, export, glossary
+│   ├── verification/                 # Contracts, runner, watchdog, deferred verify
+│   ├── recovery/                     # Classifier, playbooks, safe-mode, emergency recover
+│   ├── agent-audit/                  # Session boundaries, property/fuzz/golden/invariants
+│   ├── audit/action-log-service.js   # Persistent action_log (undo + trust ledger)
+│   ├── snapshots/                    # Full system snapshots + forensic diff
+│   ├── storage/json-db.js            # JSON-backed tables (action_log, pending_verifications, …)
+│   ├── testing/kernel-interface.js   # Real + mock kernel for integration tests
 │   ├── safe-path.js                  # Path traversal/symlink guards for proc/sys reads+writes
 │   ├── safe-json.js / safe-iter.js   # Safe JSON parsing / iteration helpers
 │   ├── ipc-validate.js               # IPC-boundary input validation (allowlists, arity, shape)

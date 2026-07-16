@@ -22,6 +22,7 @@ import {
   parseSystemConfWatchdog,
   recommendSystemdWatchdog,
 } from './desktop-stability-intelligence.js';
+import { analyzeCompositorHealth } from './kwin-compositor-intelligence.js';
 import { assertSafeSystemPath } from '../safe-path.js';
 import { parseMemoryPsi, classifyMemoryPressure } from './memory-intelligence.js';
 
@@ -243,12 +244,29 @@ export class DesktopStabilityService {
     const timestamp = Date.now();
     const wayland = Boolean(process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland');
     const kwinLog = process.env.KWIN_LOG_ENABLED === '1';
+    let journalWarnings = [];
+    try {
+      const text = await runCmd('journalctl', ['--user', '-u', 'plasma-kwin_wayland', '--no-pager', '-n', '50', '--since', '1 hour ago'], 15_000)
+        .catch(() => runCmd('journalctl', ['-g', 'kwin|compositor|lagging behind', '--no-pager', '-n', '30', '--since', '1 hour ago'], 15_000));
+      const events = text.split('\n').filter(l => l.trim()).map(message => ({ message }));
+      const health = analyzeCompositorHealth({ events, wayland });
+      journalWarnings = health.recentWarnings ?? [];
+    } catch {
+      // journal unreadable
+    }
+    const lagCount = journalWarnings.filter(w => w.kind === 'lag').length;
     return {
       timestamp,
       wayland,
       kwinLogEnabled: kwinLog,
+      lagCount,
+      dropCount: journalWarnings.filter(w => w.kind === 'dropped').length,
+      recentWarnings: journalWarnings,
+      compositorHealth: lagCount === 0 ? 'good' : lagCount >= 3 ? 'degraded' : 'watch',
       compositorNote: wayland
-        ? 'Enable KWIN_LOG_ENABLED=1 and watch journal for frame drops / "event processing lagging behind".'
+        ? (lagCount > 0
+          ? `KWin lag warnings detected (${lagCount}) — correlate with Timeline for I2C/GPU kernel events.`
+          : 'No recent KWin lag warnings. Enable KWIN_LOG_ENABLED=1 for deeper frame timing.')
         : 'X11 session — compositor metrics require Wayland/KWin.',
       inputLatencyNote: 'Relative input latency needs libinput + KWin presentation timestamps — advisory metric only in this build.',
       dbusAvailable: await commandAvailable('dbus-send'),

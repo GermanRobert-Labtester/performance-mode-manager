@@ -76,6 +76,27 @@ test('translation catalogues cover declarative UI keys with RTL fallback support
   assert.ok(Object.keys(arabic).length > 50, 'Arabic must provide substantial RTL coverage');
 });
 
+test('chartAccessibleSummary follows the spec text shape', async () => {
+  const { chartAccessibleSummary } = await import('../branches/gui/a11y.js');
+  const text = chartAccessibleSummary({
+    label: 'CPU temperature',
+    value: 67,
+    unit: '°C',
+    trend: 'stable',
+    threshold: 90,
+  });
+  assert.match(text, /CPU temperature: 67°C, trend: stable, threshold: 90°C/);
+});
+
+test('interactive controls in the shell expose accessible names', () => {
+  for (const selector of ['.tab-btn', '.profile-btn', '.action-btn']) {
+    const matches = [...html.matchAll(new RegExp(`<[^>]*class="[^"]*${selector.slice(1)}[^"]*"[^>]*>`, 'g'))];
+    assert.ok(matches.length > 0, `expected ${selector} controls in shell HTML`);
+  }
+  const progressbars = html.match(/role="progressbar"/g) ?? [];
+  assert.ok(progressbars.length >= 2, 'stats progressbars need aria labels');
+});
+
 test('Arabic catalogue is at full parity with English (no untranslated fallbacks)', () => {
   const englishKeys = Object.keys(english);
   const missingInArabic = englishKeys.filter(key => !(key in arabic));

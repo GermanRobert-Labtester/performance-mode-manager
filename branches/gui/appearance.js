@@ -9,7 +9,9 @@
 //   zoom     -> webFrame zoom factor (everything scales, via preload)
 
 import { LIGHT_THEMES } from '../shared/monitor-styles.js';
+import { KDE_TOKEN_KEYS } from '../shared/ipc-validators/theme.js';
 import { storageGet, storageSet } from './storage.js';
+import { escapeHtml } from './gui-dom.js';
 import { t } from './i18n.js';
 
 // Single source of truth for the theme roster. The picker cards, the key
@@ -47,8 +49,15 @@ export const THEME_META = Object.freeze([
   { key: 'monochrome', label: 'Monochrome', group: 'terminal' },
   { key: 'high-contrast', label: 'High Contrast', group: 'terminal' },
   { key: 'color-blind-safe', label: 'Color Blind Safe', group: 'terminal' },
-  { key: 'no-color', label: 'No Color', group: 'terminal' }
+  { key: 'no-color', label: 'No Color', group: 'terminal' },
+  // Grouped under 'dark' only because the picker needs a home for its card;
+  // unlike every other entry, this one's actual lightness is not fixed. It
+  // comes from the luminance of the user's KDE background at runtime — see
+  // isLightTheme(). GUI-only: the TUI reads the terminal background instead.
+  { key: 'kde-sync', label: 'KDE (follow system)', group: 'dark' }
 ]);
+
+export const KDE_SYNC_THEME = 'kde-sync';
 
 export const THEME_KEYS = THEME_META.map(meta => meta.key);
 
@@ -83,9 +92,62 @@ function syncPressed(buttons, isActive) {
   }
 }
 
+// kde-colors.js emits tokens in the TUI's semantic vocabulary, where the
+// foreground is "text". The stylesheet's matching custom property is
+// --text-primary, so the two names have to be bridged explicitly here: a
+// blind --${token} would quietly set a --text property that nothing reads,
+// and the KDE foreground colour would just never appear.
+export const KDE_TOKEN_TO_CSS_VAR = Object.freeze({
+  'bg-primary': '--bg-primary',
+  'bg-secondary': '--bg-secondary',
+  'primary': '--primary',
+  'text': '--text-primary'
+});
+
+// User theme files are written in the TUI's palette vocabulary (see
+// shared/ui/theme-loader.js), which this bridges to the stylesheet's names.
+// Two of them are not one-to-one and are the reason this table exists rather
+// than a naming convention: "error" is the TUI's name for what the
+// stylesheet calls --danger, and "muted" is --text-secondary.
+//
+// `secondary` and `info` have no GUI equivalent and are deliberately absent:
+// a user theme paints over a built-in base theme, so anything unmapped keeps
+// the base theme's value instead of going undefined.
+export const USER_TOKEN_TO_CSS_VAR = Object.freeze({
+  'primary': '--primary',
+  'accent': '--accent',
+  'success': '--success',
+  'warning': '--warning',
+  'error': '--danger',
+  'text': '--text-primary',
+  'muted': '--text-secondary',
+  'bg-primary': '--bg-primary',
+  'bg-secondary': '--bg-secondary'
+});
+
+// Every theme but kde-sync has its lightness baked into its palette, so a
+// static set answers for them. kde-sync is whatever the user's KDE
+// background happens to be right now, so it has to be asked at apply time —
+// otherwise a Breeze Light desktop gets the dark-background contrast rules
+// painted onto white.
+function isLightTheme(theme, kdeTheme, userThemes = {}) {
+  if (theme === KDE_SYNC_THEME) return kdeTheme ? !kdeTheme.dark : false;
+  // A user theme carries its own dark flag; it is not in LIGHT_THEMES and
+  // never can be, since that set is fixed at build time.
+  if (userThemes[theme]) return !userThemes[theme].dark;
+  return LIGHT_THEMES.has(theme);
+}
+
 export class AppearanceManager {
   constructor() {
     this.theme = loadChoice('theme', THEME_KEYS, 'dark');
+    // Populated from main: the initial getKdeTheme() read, then every
+    // onKdeThemeChanged push. Null means "no KDE palette available", which
+    // is the normal case away from Plasma.
+    this.kdeTheme = null;
+    this.unsubscribeKdeTheme = null;
+    // key -> { name, dark, tokens }, loaded from main. Empty is the norm.
+    this.userThemes = {};
     this.density = loadChoice('density', DENSITIES, 'cozy');
     this.effects = loadChoice('effects', EFFECTS, 'auto');
     this.fontScale = loadNumber('fontScale', FONT_SCALE);
@@ -107,6 +169,103 @@ export class AppearanceManager {
     this.applyZoom();
     this.bindControls();
     this.bindShortcuts();
+    this.initKdeSync();
+    this.initUserThemes();
+  }
+
+  // Pull the current KDE palette once, then follow it. Both halves are
+  // no-ops away from Plasma: getKdeTheme resolves to a null theme and the
+  // watcher never fires.
+  initKdeSync() {
+    const api = globalThis.api;
+    if (!api?.getKdeTheme) return;
+
+    api.getKdeTheme()
+      .then(result => {
+        if (result?.success && result.theme) this.setKdeTheme(result.theme);
+      })
+      .catch(() => { /* sync is cosmetic; failing to read it changes nothing */ });
+
+    this.unsubscribeKdeTheme = api.onKdeThemeChanged?.(theme => this.setKdeTheme(theme)) ?? null;
+  }
+
+  setKdeTheme(theme) {
+    this.kdeTheme = theme;
+    // Only restyle if the user is actually on kde-sync. Tracking the palette
+    // regardless means switching to kde-sync later is instant rather than
+    // waiting for the next colour-scheme change.
+    if (this.theme === KDE_SYNC_THEME) this.applyTheme();
+  }
+
+  // kde-sync's palette cannot live in the stylesheet — it is whatever the
+  // user's colour scheme says today — so it is set as inline custom
+  // properties, which override the [data-theme="kde-sync"] fallback block.
+  // Values are validated as literal #rrggbb in main before they get here.
+  // Which [data-theme="…"] block actually backs a theme key. Built-ins back
+  // themselves; a user theme borrows the built-in matching its dark flag.
+  domThemeFor(theme) {
+    const user = this.userThemes[theme];
+    if (!user) return theme;
+    return user.dark ? 'dark' : 'light';
+  }
+
+  // Pull user theme files via main (the renderer has no fs). Re-applies the
+  // saved theme afterwards: a user theme could not be validated at
+  // construction time, because the roster had not been loaded yet.
+  async initUserThemes() {
+    const api = globalThis.api;
+    if (!api?.getUserThemes) return;
+    let result;
+    try {
+      result = await api.getUserThemes();
+    } catch {
+      return; // themes are cosmetic; failing to list them changes nothing
+    }
+    if (!result?.success || !result.themes) return;
+
+    // A user file must never redefine a built-in. main deliberately does not
+    // know the built-in roster, so the refusal happens here, where THEME_META
+    // is the source of truth.
+    this.userThemes = Object.fromEntries(
+      Object.entries(result.themes).filter(([key]) => !THEME_KEYS.includes(key))
+    );
+    if (Object.keys(this.userThemes).length === 0) return;
+
+    this.renderThemeCards();
+    const saved = storageGet('theme', null);
+    if (saved && this.userThemes[saved]) this.setTheme(saved);
+    else this.applyTheme();
+  }
+
+  // Layer a user theme's palette over its base as inline custom properties.
+  applyUserThemeTokens() {
+    const style = document.body.style;
+    // Cleared unconditionally so switching back to a built-in does not leave
+    // the previous user theme's colours painted over it.
+    for (const cssVar of Object.values(USER_TOKEN_TO_CSS_VAR)) style.removeProperty(cssVar);
+    const user = this.userThemes[this.theme];
+    if (!user) return;
+    for (const [token, value] of Object.entries(user.tokens)) {
+      const cssVar = USER_TOKEN_TO_CSS_VAR[token];
+      if (cssVar) style.setProperty(cssVar, value);
+    }
+  }
+
+  applyKdeTokens() {
+    const style = document.body.style;
+    // Always clear first: switching away from kde-sync must not leave the
+    // desktop's colours inline, overriding the theme the user just picked.
+    for (const cssVar of Object.values(KDE_TOKEN_TO_CSS_VAR)) style.removeProperty(cssVar);
+    if (this.theme !== KDE_SYNC_THEME || !this.kdeTheme) return;
+    for (const key of KDE_TOKEN_KEYS) {
+      const value = this.kdeTheme.tokens[key];
+      if (value) style.setProperty(KDE_TOKEN_TO_CSS_VAR[key], value);
+    }
+  }
+
+  destroy() {
+    this.unsubscribeKdeTheme?.();
+    this.unsubscribeKdeTheme = null;
   }
 
   // Theme cards paint themselves with their own palette: each card carries the
@@ -128,8 +287,34 @@ export class AppearanceManager {
         .join('');
       return `<h4 class="theme-group-label">${t(group.labelKey)}</h4><div class="theme-card-grid">${cards}</div>`;
     }).join('');
+    container.insertAdjacentHTML('beforeend', this.userThemeCardsHtml());
     this.cacheOptionButtons();
     syncPressed(this.themeButtons, btn => btn.dataset.themeOption === this.theme);
+  }
+
+  // User theme cards cannot paint themselves from a CSS block the way the
+  // built-in cards do — there isn't one — so their preview colours are
+  // written inline from the same validated tokens the body would get.
+  userThemeCardsHtml() {
+    const keys = Object.keys(this.userThemes);
+    if (keys.length === 0) return '';
+    const cards = keys.map(key => {
+      const { name, dark, tokens } = this.userThemes[key];
+      const inline = Object.entries(tokens)
+        .map(([token, value]) => (USER_TOKEN_TO_CSS_VAR[token] ? `${USER_TOKEN_TO_CSS_VAR[token]}:${value}` : ''))
+        .filter(Boolean)
+        .join(';');
+      // escapeHtml on the name: it comes from a user-authored file, and this
+      // is the one place a theme file's text reaches innerHTML.
+      return `
+        <button type="button" class="theme-card" data-theme-option="${escapeHtml(key)}" data-theme="${dark ? 'dark' : 'light'}" style="${escapeHtml(inline)}" aria-pressed="false">
+          <span class="theme-card-dots" aria-hidden="true">
+            <i class="dot dot-primary"></i><i class="dot dot-accent"></i><i class="dot dot-success"></i><i class="dot dot-warning"></i><i class="dot dot-danger"></i>
+          </span>
+          <span class="theme-card-name">${escapeHtml(name)}</span>
+        </button>`;
+    }).join('');
+    return `<h4 class="theme-group-label">${t('themeGroupUser')}</h4><div class="theme-card-grid">${cards}</div>`;
   }
 
   // Group labels are translated, so a language switch re-renders the cards.
@@ -146,7 +331,10 @@ export class AppearanceManager {
   // --- Theme -----------------------------------------------------------------
 
   setTheme(theme) {
-    if (!THEME_KEYS.includes(theme) && theme !== 'auto') return;
+    // User theme keys are valid too, but only once their roster has loaded —
+    // before that a saved user theme simply does not resolve, and
+    // initUserThemes re-applies it when it does.
+    if (!THEME_KEYS.includes(theme) && !this.userThemes[theme]) return;
     this.theme = theme;
     storageSet('theme', theme);
     this.applyTheme();
@@ -166,11 +354,18 @@ export class AppearanceManager {
     const apply = () => {
       // Drop superseded frames so rapid theme clicks cannot apply out of order.
       if (generation !== this.themeApplyGeneration) return;
-      document.body.setAttribute('data-theme', theme);
+      // A user theme has no [data-theme="…"] block of its own, so the
+      // attribute names a built-in base (picked by its dark flag) and the
+      // file's colours are layered over it as inline custom properties.
+      // Setting data-theme to the user key directly would match no CSS block
+      // at all and leave the window with no palette whatsoever.
+      document.body.setAttribute('data-theme', this.domThemeFor(theme));
       // The monitor's fixed-accent styles need to know whether they are sitting on
       // a light background, so they can stand down and let the theme's own primary
       // through instead of painting neon green onto white paper.
-      document.body.setAttribute('data-theme-light', String(LIGHT_THEMES.has(theme)));
+      document.body.setAttribute('data-theme-light', String(isLightTheme(theme, this.kdeTheme, this.userThemes)));
+      this.applyKdeTokens();
+      this.applyUserThemeTokens();
       const buttons = this.themeButtons ?? document.querySelectorAll('[data-theme-option]');
       syncPressed(buttons, btn => btn.dataset.themeOption === theme);
     };

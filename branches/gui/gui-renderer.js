@@ -2,10 +2,12 @@
 // All visual preferences (theme/density/effects/font/zoom) live in appearance.js,
 // and the System Monitor lives in gui-monitor.js.
 import { PROFILES, SAFE_SERVICES, PROFILES_REQUIRING_CONFIRMATION } from '../shared/tuning/core-profiles.js';
+import { riskLevelFor, formatRiskLabel, riskCssVar } from '../shared/ui/risk-levels.js';
 import { DEFAULT_PROCESS_VIEW, PROCESS_VIEW_IDS } from '../shared/process-views.js';
 import { AppearanceManager } from './appearance.js';
 import { MonitorView } from './gui-monitor.js';
 import { DiagnosticsView } from './gui-diagnostics.js';
+import { TimelineView } from './gui-timeline.js';
 import { PowerView } from './gui-power.js';
 import { SensitiveActionFlow } from './gui-sensitive-action.js';
 import { KernelParamsView } from './gui-kernel-params.js';
@@ -16,8 +18,17 @@ import { AmdView } from './gui-amd.js';
 import { FirmwareView } from './gui-firmware.js';
 import { SystemdView } from './gui-systemd.js';
 import { AdvancedView } from './gui-advanced.js';
+import { CodexView } from './gui-codex.js';
+import { LinuxDeepView } from './gui-linux-deep.js';
+import { LinuxV3View } from './gui-linux-v3.js';
+import { LinuxV4View } from './gui-linux-v4.js';
+import { LinuxV5View } from './gui-linux-v5.js';
+import { LinuxV6View } from './gui-linux-v6.js';
+import { LinuxV7View } from './gui-linux-v7.js';
 import { HealthView } from './gui-health.js';
 import { StabilityView } from './gui-stability.js';
+import { MemoryView } from './gui-memory.js';
+import { SecurityView } from './gui-security.js';
 import { PsiView } from './gui-psi.js';
 import { escapeHtml, updateHtml } from './gui-dom.js';
 import { warn as logWarn, error as logError } from './log.js';
@@ -33,6 +44,7 @@ import { resolveBindings } from '../shared/ui/keybindings.js';
 import { forEachSafe, mapSafe } from '../shared/safe-iter.js';
 import { sanitizeErrorMessage } from '../shared/safe-error.js';
 import { debounce, throttle, getMemorySnapshot } from '../shared/perf/index.js';
+import { buildComparisonReport } from '../shared/reporting/comparison-service.js';
 
 const SEARCH_DEBOUNCE_MS = 150;
 const STATS_POLL_INTERVAL_MS = 2000;
@@ -60,6 +72,10 @@ function loadUserKeybindings() {
 import { servicesMixin } from './mixins/services.js';
 import { processesMixin } from './mixins/processes.js';
 import { customModeMixin } from './mixins/customMode.js';
+import { OptimizationLoopUI } from './gui-optimization-loop.js';
+import { BenchmarkLabUI } from './gui-benchmark-lab.js';
+import { SafetyView } from './gui-safety.js';
+import { AutomationView } from './gui-automation.js';
 
 class GUIRenderer {
   constructor() {
@@ -73,9 +89,30 @@ class GUIRenderer {
     const { bindings, warnings } = resolveBindings(loadUserKeybindings(), ACTIONS);
     this.bindings = bindings;
     this.keybindingWarnings = warnings;
+    this.optimizationUI = new OptimizationLoopUI({
+      api: window.api,
+      notify: (msg, type) => this.showNotification(msg, type),
+      reload: () => this.reloadData(),
+    });
+    this.benchmarkLabUI = new BenchmarkLabUI({
+      api: window.api,
+      notify: (msg, type) => this.showNotification(msg, type),
+    });
+    this.safety = new SafetyView({
+      api: window.api,
+      notify: (msg, type) => this.showNotification(msg, type),
+    });
+    this.automation = new AutomationView({
+      api: window.api,
+      notify: (msg, type) => this.showNotification(msg, type),
+    });
+
     this.palette = new CommandPalette({
       bindings,
-      onRun: actionId => this.runAction(actionId)
+      onRun: actionId => this.runAction(actionId),
+      // Over the bridge, because the sources (/proc, journalctl, fwupd) do not
+      // exist in the sandbox.
+      search: query => window.api.globalSearch(query)
     });
     this.help = new HelpOverlay({ bindings });
     this.store = new AppState({
@@ -110,12 +147,16 @@ class GUIRenderer {
     this.loadedTabs = new Set(['services']);
     this.monitor = new MonitorView({
       getStats: () => recovery.run('extended-stats', () => window.api.getExtendedStats(), { retries: 1 }),
+      getKernelEvents: (windowMs) => recovery.run('kernel-events-monitor', () => window.api.getKernelEvents(windowMs), { retries: 0 }),
       onKill: (pid) => this.killProcessById(pid),
       onProcessViewChange: (viewId) => this.syncProcessView(viewId, { skipMonitor: true })
     });
     this.diagnostics = new DiagnosticsView({
       getFindings: () => recovery.run('diagnostics', () => window.api.getDiagnosticFindings(), { retries: 1 }),
       onApplyFix: (findingId) => this.applyDiagnosisFix(findingId)
+    });
+    this.timeline = new TimelineView({
+      getKernelEvents: (windowMs) => recovery.run('kernel-events', () => window.api.getKernelEvents(windowMs), { retries: 1 })
     });
     this.power = new PowerView({
       getProcessPower: () => recovery.run('process-power', () => window.api.getProcessPower(), { retries: 1 }),
@@ -132,7 +173,7 @@ class GUIRenderer {
       notify: (message, type) => this.showNotification(message, type)
     });
     this.dependencies = new DependenciesView({
-      checkDependency: (id) => window.api.checkDependency(id),
+      checkAllDependencies: () => window.api.checkAllDependencies(),
       installDependency: (id) => window.api.installDependency(id),
       reinstallDependency: (id) => window.api.reinstallDependency(id),
       removeDependency: (id) => window.api.removeDependency(id),
@@ -184,6 +225,22 @@ class GUIRenderer {
       authenticateFresh: () => window.api.authenticateFresh(),
       notify: (message, type) => this.showNotification(message, type),
     });
+    this.memory = new MemoryView({
+      getMemoryManagementSnapshot: () => recovery.run('memory-mgmt', () => window.api.getMemoryManagementSnapshot(), { retries: 1 }),
+      applyProcessOomAdj: (pid, adj) => window.api.applyProcessOomAdj(pid, adj),
+      applyOomProtection: (svc, lvl) => window.api.applyOomProtection(svc, lvl),
+      applyRecommendedSwappiness: (v) => window.api.applyRecommendedSwappiness(v),
+      applyMinFreeKbytes: (v) => window.api.applyMinFreeKbytes(v),
+      authenticateFresh: () => window.api.authenticateFresh(),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.security = new SecurityView({
+      getSecuritySnapshot: () => recovery.run('security-mac', () => window.api.getSecuritySnapshot(), { retries: 1 }),
+      applyRestorecon: (path) => window.api.applyRestorecon(path),
+      applySetsebool: (name, val) => window.api.applySetsebool(name, val),
+      authenticateFresh: () => window.api.authenticateFresh(),
+      notify: (message, type) => this.showNotification(message, type),
+    });
     this.stability = new StabilityView({
       getDesktopStabilitySnapshot: (wl) => recovery.run('desktop-stability', () => window.api.getDesktopStabilitySnapshot(wl), { retries: 1 }),
       applyWatchdogSysctl: (key, value) => window.api.applyWatchdogSysctl(key, value),
@@ -209,11 +266,53 @@ class GUIRenderer {
       authenticateFresh: () => window.api.authenticateFresh(),
       notify: (message, type) => this.showNotification(message, type),
     });
+    this.codex = new CodexView({
+      getCodexSnapshot: () => recovery.run('codex', () => window.api.getCodexSnapshot(), { retries: 1 }),
+      saveSysctlBaseline: () => window.api.saveSysctlBaseline(),
+      runBpftraceScript: (id, sec) => window.api.runBpftraceScript(id, sec),
+      checkCodexUpdates: () => window.api.checkCodexUpdates(),
+      getPluginCatalog: (query) => window.api.getPluginCatalog(query),
+      installPlugin: (payload) => window.api.installPlugin(payload),
+      removePlugin: (id) => window.api.removePlugin(id),
+      exportCommunityImpact: (optIn) => window.api.exportCommunityImpact(optIn),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.linuxDeep = new LinuxDeepView({
+      getLinuxDeepSnapshot: (query) => recovery.run('linux-deep', () => window.api.getLinuxDeepSnapshot(query), { retries: 1 }),
+      explainLinuxDeep: (query) => window.api.explainLinuxDeep(query),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.linuxV3 = new LinuxV3View({
+      getLinuxV3Snapshot: (query) => recovery.run('linux-v3', () => window.api.getLinuxV3Snapshot(query), { retries: 1 }),
+      explainLinuxV3: (query) => window.api.explainLinuxV3(query),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.linuxV4 = new LinuxV4View({
+      getLinuxV4Snapshot: (query) => recovery.run('linux-v4', () => window.api.getLinuxV4Snapshot(query), { retries: 1 }),
+      explainLinuxV4: (query) => window.api.explainLinuxV4(query),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.linuxV5 = new LinuxV5View({
+      getLinuxV5Snapshot: (query) => recovery.run('linux-v5', () => window.api.getLinuxV5Snapshot(query), { retries: 1 }),
+      explainLinuxV5: (query) => window.api.explainLinuxV5(query),
+      notify: (message, type) => this.showNotification(message, type),
+    });
+    this.linuxV6 = new LinuxV6View({
+      getLinuxV6Snapshot: (query) => recovery.run('linux-v6', () => window.api.getLinuxV6Snapshot(query), { retries: 1 }),
+      explainLinuxV6: (query) => window.api.explainLinuxV6(query),
+      notify: (msg, level) => this.notify(msg, level),
+    });
+    this.linuxV7 = new LinuxV7View({
+      getLinuxV7Snapshot: (query) => recovery.run('linux-v7', () => window.api.getLinuxV7Snapshot(query), { retries: 1 }),
+      explainLinuxV7: (query) => window.api.explainLinuxV7(query),
+      notify: (msg, level) => this.notify(msg, level),
+    });
     this.advanced = new AdvancedView({
       getAdvancedTuningSnapshot: (workload) => recovery.run('advanced-tuning', () => window.api.getAdvancedTuningSnapshot(workload), { retries: 1 }),
       applyThpPolicy: (policy) => window.api.applyThpPolicy(policy),
       applyTcpCongestion: (algo) => window.api.applyTcpCongestion(algo),
       applyRealtimeSched: (pid, priority) => window.api.applyRealtimeSched(pid, priority),
+      applyBlockReadahead: (device, kb) => window.api.applyBlockReadahead(device, kb),
       applyIntelligenceFix: (fix) => window.api.applyIntelligenceFix(fix),
       setWorkload: (wl) => window.api.setWorkload(wl),
       notify: (message, type) => this.showNotification(message, type),
@@ -240,6 +339,7 @@ class GUIRenderer {
     this.setupGlobalErrorHandling();
     this.monitor.mount();
     this.diagnostics.mount();
+    this.timeline.mount();
     this.power.mount();
     this.kernelParams.mount();
     this.dependencies.mount();
@@ -249,17 +349,101 @@ class GUIRenderer {
     this.firmware.mount();
     this.systemd.mount();
     this.advanced.mount();
+    this.codex.mount();
+    this.linuxDeep.mount();
+    this.linuxV3.mount();
+    this.linuxV4.mount();
+    this.linuxV5.mount();
+    this.linuxV6.mount();
+    this.linuxV7.mount();
     this.health.mount();
     this.stability.mount();
+    this.memory.mount();
+    this.security.mount();
     this.psi.mount();
+    this.safety.bind();
+    this.automation.bind();
     this.setupEventListeners();
+    this.setupScrollPolish();
+    this.setupSettingsSubTabs();
+    this.startSafetyHeartbeat();
     this.subscribePsiTriggers();
+    this.subscribeSafetyRecovery();
     this.setActiveProfile(null);
     this.runInitialLoad();
   }
 
   // Surface main-process PSI trigger events in the notification center so the
   // user learns why an automatic remediation (renice, cache drop, …) happened.
+  subscribeSafetyRecovery() {
+    this.unsubscribeSafetyRecovery = window.api.onSafetyRecoveryComplete?.((recovery) => {
+      const count = recovery?.recovered ?? 0;
+      if (count > 0) {
+        this.showNotification(t('safetyRecoveryNotice', { count }), 'warning', { persistent: true });
+      }
+    });
+  }
+
+  startSafetyHeartbeat() {
+    const tick = () => {
+      window.api.safetyHeartbeat?.().catch(() => {});
+    };
+    tick();
+    this._safetyHeartbeatTimer = setInterval(tick, 15_000);
+  }
+
+  setupScrollPolish() {
+    const { signal } = this.listeners;
+    const tabs = document.querySelector('.tabs');
+    tabs?.addEventListener('wheel', (event) => {
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      event.preventDefault();
+      tabs.scrollLeft += event.deltaY;
+    }, { passive: false, signal });
+
+    for (const selector of ['.content', '.sidebar', '.tab-content.active', '.settings-sections']) {
+      const el = selector.startsWith('.') ? document.querySelector(selector) : document.getElementById(selector);
+      el?.addEventListener('wheel', (event) => {
+        const node = event.currentTarget;
+        if (!(node instanceof HTMLElement)) return;
+        const maxScroll = node.scrollHeight - node.clientHeight;
+        if (maxScroll <= 0) return;
+        const atTop = node.scrollTop <= 0;
+        const atBottom = node.scrollTop >= maxScroll - 1;
+        if ((event.deltaY < 0 && atTop) || (event.deltaY > 0 && atBottom)) return;
+      }, { passive: true, signal });
+    }
+  }
+
+  setupSettingsSubTabs() {
+    const { signal } = this.listeners;
+    const nav = document.getElementById('settings-subnav');
+    if (!nav) return;
+    document.getElementById('settings-open-safety-tab')?.addEventListener('click', () => {
+      this.switchTab('safety', document.querySelector('.tab-btn[data-tab="safety"]'));
+    }, { signal });
+
+    nav.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-settings-tab]');
+      if (!btn) return;
+      const panelId = btn.dataset.settingsTab;
+      if (panelId === 'safety-link') {
+        this.switchTab('safety', document.querySelector('.tab-btn[data-tab="safety"]'));
+        return;
+      }
+      forEachSafe(nav.querySelectorAll('[data-settings-tab]'), b => {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', String(active));
+      }, { label: 'settings-subnav' });
+      forEachSafe(document.querySelectorAll('[data-settings-panel]'), panel => {
+        const active = panel.id === `settings-panel-${panelId}`;
+        panel.hidden = !active;
+        panel.classList.toggle('active', active);
+      }, { label: 'settings-panels' });
+    }, { signal });
+  }
+
   subscribePsiTriggers() {
     this.unsubscribePsiTriggers = window.api.onPsiTriggerFired?.((payload) => {
       const resource = payload?.resource ?? '?';
@@ -461,6 +645,7 @@ class GUIRenderer {
     this.store?.destroy?.();
     this.monitor.destroy?.();
     this.diagnostics.destroy?.();
+    this.timeline?.destroy?.();
     this.power?.destroy?.();
     this.kernelParams?.destroy?.();
     this.dependencies?.destroy?.();
@@ -470,12 +655,29 @@ class GUIRenderer {
     this.firmware?.destroy?.();
     this.systemd?.destroy?.();
     this.advanced?.destroy?.();
+    this.codex?.destroy?.();
+    this.linuxDeep?.destroy?.();
+    this.linuxV3?.destroy?.();
+    this.linuxV4?.destroy?.();
+    this.linuxV5?.destroy?.();
+    this.linuxV6?.destroy?.();
+    this.linuxV7?.destroy?.();
     this.health?.destroy?.();
     this.stability?.destroy?.();
+    this.memory?.destroy?.();
+    this.security?.destroy?.();
     this.psi?.destroy?.();
+    this.safety?.destroy?.();
+    this.automation?.destroy?.();
     this.notifications.destroy?.();
+    if (this._safetyHeartbeatTimer) {
+      clearInterval(this._safetyHeartbeatTimer);
+      this._safetyHeartbeatTimer = null;
+    }
     this.unsubscribePsiTriggers?.();
     this.unsubscribePsiTriggers = null;
+    this.unsubscribeSafetyRecovery?.();
+    this.unsubscribeSafetyRecovery = null;
     this.releaseServiceDetailFocus?.();
     this.releaseServiceDetailFocus = null;
   }
@@ -496,6 +698,14 @@ class GUIRenderer {
     // from any view — the palette is a global action in the registry, and this
     // is what makes that claim true rather than aspirational.
     window.addEventListener('keydown', (e) => this.onGlobalKeydown(e), { signal });
+
+    // Configuration export / import
+    document.getElementById('config-export-btn')?.addEventListener('click', () => {
+      this.exportConfiguration();
+    }, { signal });
+    document.getElementById('config-import-btn')?.addEventListener('click', () => {
+      this.importConfiguration();
+    }, { signal });
 
     // Tabs
     forEachSafe(document.querySelectorAll('.tab-btn'), btn => {
@@ -607,6 +817,89 @@ class GUIRenderer {
     }
   }
 
+  // --- Configuration export / import -----------------------------------------
+
+  // The renderer's own preferences, in the shape config-portability-service
+  // expects. Main adds the hardware profile — the renderer is sandboxed and
+  // cannot read /sys or /etc itself.
+  configSnapshot() {
+    return {
+      theme: this.appearance.theme,
+      density: this.appearance.density,
+      effects: this.appearance.effects,
+      fontScale: this.appearance.fontScale,
+      zoomFactor: this.appearance.zoom,
+      processView: this.processView,
+      activeProfile: this.store.get('activeProfileKey'),
+      keybindings: storageParse(KEYBINDINGS_KEY, null) ?? {}
+    };
+  }
+
+  async exportConfiguration() {
+    const format = document.getElementById('config-export-format')?.value ?? 'json';
+    try {
+      const result = await window.api.exportConfig(format, this.configSnapshot());
+      if (result?.canceled) return;
+      if (!result?.success) {
+        this.showNotification(result?.error ?? 'Export failed', 'error');
+        return;
+      }
+      this.showNotification(t('configExported', { path: result.filePath }), 'success');
+    } catch (error) {
+      logWarn('Config export failed:', error);
+      this.showNotification('Export failed', 'error');
+    }
+  }
+
+  async importConfiguration() {
+    let result;
+    try {
+      result = await window.api.importConfig();
+    } catch (error) {
+      logWarn('Config import failed:', error);
+      this.showNotification('Import failed', 'error');
+      return;
+    }
+    if (result?.canceled) return;
+    if (!result?.success) {
+      this.showNotification(result?.error ?? 'Import failed', 'error');
+      return;
+    }
+
+    // Hardware warnings go in front of the confirm, not after it: their whole
+    // purpose is to inform the decision the user is about to make.
+    const lines = [];
+    if (result.warnings?.length) lines.push(...result.warnings, '');
+    if (result.ignored?.length) lines.push(t('configImportIgnored', { keys: result.ignored.join(', ') }), '');
+    lines.push('Apply these settings?');
+    if (!window.confirm(lines.join('\n'))) return;
+
+    const applied = this.applyImportedConfig(result.config ?? {});
+    this.showNotification(t('configImported', { count: applied }), 'success');
+  }
+
+  // Each value goes through the same setter the UI uses, so an imported file
+  // cannot reach a state the UI could not. activeProfile and keybindings travel
+  // in an export for reference but are not applied: importing preferences must
+  // not silently re-tune the machine or remap keys underneath the user.
+  applyImportedConfig(config) {
+    let applied = 0;
+    const set = (condition, apply) => {
+      if (!condition) return;
+      apply();
+      applied += 1;
+    };
+
+    set(typeof config.theme === 'string', () => this.appearance.setTheme(config.theme));
+    set(typeof config.density === 'string', () => this.appearance.setDensity(config.density));
+    set(typeof config.effects === 'string', () => this.appearance.setEffects(config.effects));
+    set(Number.isFinite(config.fontScale), () => this.appearance.setFontScale(config.fontScale));
+    set(Number.isFinite(config.zoomFactor), () => this.appearance.setZoom(config.zoomFactor));
+    set(PROCESS_VIEW_IDS.includes(config.processView), () => { this.processView = config.processView; });
+
+    return applied;
+  }
+
   // The registry says an action exists; this turns it into behaviour. Navigation
   // actions carry their target tab as data (guiTab), so adding a screen means
   // adding one registry entry — not a new branch here.
@@ -624,7 +917,40 @@ class GUIRenderer {
     const handlers = {
       'palette.open': () => this.palette.toggle(),
       'help.open': () => this.help.toggle('menu'),
-      'data.refresh': () => this.reloadData()
+      'data.refresh': () => this.reloadData(),
+      'history.open': () => this.switchTab('governance', document.querySelector('.tab-btn[data-tab="governance"]')),
+      'undo.last': () => this.undoLastAction(),
+      'redo.last': () => this.redoLastAction(),
+      'diff.open': () => this.switchTab('codex', document.querySelector('.tab-btn[data-tab="codex"]')),
+      'profile.quickSwitch': () => this.switchTab('modes', document.querySelector('.tab-btn[data-tab="modes"]')),
+      'wizard.open': () => this.showNotification('First-run wizard: use TUI menu or re-run from Settings when available.', 'info'),
+      'export.session': () => this.exportSessionReport(),
+      'optimization.measure': () => this.optimizationMeasure(),
+      'optimization.recommend': () => this.optimizationRecommend(),
+      'optimization.preview': () => this.optimizationPreview(),
+      'optimization.apply': () => this.optimizationApply(),
+      'optimization.verify': () => this.optimizationVerify(),
+      'optimization.rollback': () => this.optimizationRollback(),
+      'optimization.history': () => this.optimizationHistory(),
+      'optimization.fullCycle': () => this.optimizationFullCycle(),
+      'optimization.regression': () => this.optimizationRegression(),
+      'optimization.bisect': () => this.optimizationBisect(),
+      'optimization.providers': () => this.optimizationProviders(),
+      'optimization.bootLab': () => this.optimizationBootLab(),
+      'benchmark.quick': () => this.benchmarkQuick(),
+      'benchmark.full': () => this.benchmarkFull(),
+      'benchmark.verify': () => this.benchmarkVerify(),
+      'benchmark.thermalSoak': () => this.benchmarkThermalSoak(),
+      'benchmark.profileAb': () => this.benchmarkProfileAb(),
+      'safety.open': () => this.switchTab('safety', document.querySelector('.tab-btn[data-tab="safety"]')),
+      'safety.rollback': () => this.safety.rollbackOneClick(),
+      'safety.simulate': () => this.switchTab('safety', document.querySelector('.tab-btn[data-tab="safety"]')),
+      'safety.journal': () => this.switchTab('safety', document.querySelector('.tab-btn[data-tab="safety"]')),
+      'automation.open': () => this.switchTab('automation', document.querySelector('.tab-btn[data-tab="automation"]')),
+      'automation.preview': () => this.switchTab('automation', document.querySelector('.tab-btn[data-tab="automation"]')),
+      'glossary.open': () => this.help.toggle('menu'),
+      'similarity.open': () => this.switchTab('codex', document.querySelector('.tab-btn[data-tab="codex"]')),
+      'playbooks.open': () => this.switchTab('diagnostics', document.querySelector('.tab-btn[data-tab="diagnostics"]')),
     };
     const handler = handlers[actionId];
     if (handler) handler();
@@ -650,6 +976,7 @@ class GUIRenderer {
     this.loadedTabs.add(tab);
     const refreshers = {
       monitor: () => this.refreshMonitor(),
+      timeline: () => this.refreshTimeline(),
       diagnostics: () => this.refreshDiagnostics(),
       power: () => this.refreshPower(),
       'kernel-params': () => this.refreshKernelParams(),
@@ -660,9 +987,21 @@ class GUIRenderer {
       firmware: () => this.refreshFirmware(),
       systemd: () => this.refreshSystemd(),
       advanced: () => this.refreshAdvanced(),
+      codex: () => this.refreshCodex(),
+      'linux-deep': () => this.refreshLinuxDeep(),
+      'linux-v3': () => this.refreshLinuxV3(),
+      'linux-v4': () => this.refreshLinuxV4(),
+      'linux-v5': () => this.refreshLinuxV5(),
+      'linux-v6': () => this.refreshLinuxV6(),
+      'linux-v7': () => this.refreshLinuxV7(),
       health: () => this.refreshHealth(),
       stability: () => this.refreshStability(),
+      memory: () => this.refreshMemory(),
+      security: () => this.refreshSecurity(),
       psi: () => this.refreshPsi(),
+      safety: () => this.refreshSafety(),
+      automation: () => this.refreshAutomation(),
+      settings: () => Promise.resolve(),
       processes: () => {
         if (firstVisit) this.throttledRenderProcesses();
         return this.reloadData();
@@ -684,6 +1023,10 @@ class GUIRenderer {
 
   refreshDiagnostics() {
     return this.diagnostics.refresh();
+  }
+
+  refreshTimeline() {
+    return this.timeline.refreshEvents().then(() => this.timeline.render());
   }
 
   refreshPower() {
@@ -722,6 +1065,34 @@ class GUIRenderer {
     return this.advanced.refresh();
   }
 
+  refreshCodex() {
+    return this.codex.refresh();
+  }
+
+  refreshLinuxDeep() {
+    return this.linuxDeep.refresh();
+  }
+
+  refreshLinuxV3() {
+    return this.linuxV3.refresh();
+  }
+
+  refreshLinuxV4() {
+    return this.linuxV4.refresh();
+  }
+
+  refreshLinuxV5() {
+    return this.linuxV5.refresh();
+  }
+
+  refreshLinuxV6() {
+    return this.linuxV6.refresh();
+  }
+
+  refreshLinuxV7() {
+    return this.linuxV7.refresh();
+  }
+
   refreshHealth() {
     return this.health.refresh();
   }
@@ -730,8 +1101,24 @@ class GUIRenderer {
     return this.stability.refresh();
   }
 
+  refreshMemory() {
+    return this.memory.refresh();
+  }
+
+  refreshSecurity() {
+    return this.security.refresh();
+  }
+
   refreshPsi() {
     return this.psi.refresh();
+  }
+
+  refreshSafety() {
+    return this.safety.refresh();
+  }
+
+  refreshAutomation() {
+    return this.automation.refresh();
   }
 
   /** Debug/perf: expose heap + cache stats without shipping a full profiler. */
@@ -785,8 +1172,14 @@ class GUIRenderer {
         ? `<p class="confirm-risks"><strong>${t('pleaseNote')}</strong></p><ul class="confirm-risks">${confirmInfo.risks.map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul>`
         : '';
 
+      // The label is text and the colour merely reinforces it, so the risk
+      // still reads on the monochrome, no-color and colour-blind-safe themes.
+      const risk = riskLevelFor(profileKey);
+      const riskHtml = `<p class="confirm-risk-badge" style="color:${riskCssVar(risk)}">${escapeHtml(formatRiskLabel(risk))}</p>`;
+
       overlay.innerHTML = `
         <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-summary" tabindex="-1">
+          ${riskHtml}
           <h3 id="confirm-title">${escapeHtml(confirmInfo.title || profile?.name || profileKey)}</h3>
           <p id="confirm-summary">${escapeHtml(confirmInfo.summary || 'This profile makes aggressive system changes.')}</p>
           <p><strong>${t('whatWillHappen')}</strong></p>
@@ -819,6 +1212,22 @@ class GUIRenderer {
     });
   }
 
+  renderComparison(report) {
+    const host = document.getElementById('modes');
+    if (!host || !report) return;
+    let panel = document.getElementById('comparison-panel');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'comparison-panel';
+      panel.className = 'comparison-panel';
+      host.appendChild(panel);
+    }
+    panel.innerHTML = `
+      <h3>${escapeHtml(t('comparisonTitle'))}</h3>
+      <p class="change-point">${escapeHtml(report.summary)}</p>
+      <ul>${report.rows.map(row => `<li>${escapeHtml(row.line)}</li>`).join('')}</ul>`;
+  }
+
   async applyProfile(profileKey) {
     const profile = PROFILES[profileKey];
     if (!profile) {
@@ -842,12 +1251,35 @@ class GUIRenderer {
 
     // Show loading state
     this.showNotification(t('applyingProfile', { profile: profile.name }), 'info', { groupKey: `profile:${profileKey}:applying` });
+    let beforeStats = null;
+    try {
+      beforeStats = await recovery.run('pre-profile-stats', () => window.api.getExtendedStats(), { retries: 0 });
+    } catch {
+      beforeStats = null;
+    }
     try {
       const result = await window.api.applyProfile(profile, profileKey);
       const message = result.success
         ? t('profileApplied')
         : t('profileIssues', { issues: (result.warnings || [result.error]).filter(Boolean).join(', ') });
       this.showNotification(message, result.success ? 'success' : 'error');
+      if (result.success && beforeStats) {
+        try {
+          const afterStats = await window.api.getExtendedStats();
+          this.renderComparison(buildComparisonReport({
+            before: { cpu: beforeStats.cpu, ram: beforeStats.ram, gpu: beforeStats.gpu },
+            after: { cpu: afterStats.cpu, ram: afterStats.ram, gpu: afterStats.gpu },
+            metrics: [
+              { key: 'cpu', label: 'CPU', unit: '%', higherIsBetter: false },
+              { key: 'ram', label: 'RAM', unit: '%', higherIsBetter: false },
+              { key: 'gpu', label: 'GPU', unit: '%', higherIsBetter: false },
+            ],
+            changePoint: Date.now(),
+          }));
+        } catch (error) {
+          logWarn('Profile comparison render failed:', error);
+        }
+      }
       await this.loadActiveProfile();
       await this.reloadData();
     } catch (error) {
@@ -876,6 +1308,228 @@ class GUIRenderer {
 
   showNotification(message, type = 'info', options = {}) {
     return this.notifications.notify(message, type, options);
+  }
+
+  async undoLastAction() {
+    try {
+      const result = await window.api.undoLastAction();
+      if (result?.success) {
+        this.showNotification(`Reverted ${result.entry}`, 'success');
+        await this.reloadData();
+        return;
+      }
+      this.showNotification(result?.error ?? 'Nothing to undo', 'info');
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async redoLastAction() {
+    try {
+      const result = await window.api.redoLastAction();
+      if (result?.success) {
+        this.showNotification(`Re-applied ${result.entry}`, 'success');
+        await this.reloadData();
+        return;
+      }
+      // A refusal because the value drifted is a warning, not a shrug: the
+      // user asked for something and we declined for a reason worth reading.
+      this.showNotification(result?.error ?? 'Nothing to redo', result?.drifted ? 'warning' : 'info');
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async exportSessionReport() {
+    try {
+      const result = await window.api.exportSession('markdown');
+      if (!result?.success) {
+        this.showNotification(result?.error ?? 'Session export failed', 'error');
+        return;
+      }
+      const { content, format } = result;
+      const blob = new Blob([content], { type: format === 'html' ? 'text/html' : 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `pmm-session-${Date.now()}.${format === 'json' ? 'json' : format === 'html' ? 'html' : 'md'}`;
+      a.click();
+      URL.revokeObjectURL(url);
+      this.showNotification('Session report downloaded', 'success');
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async optimizationMeasure() {
+    try {
+      const result = await window.api.optimizationLoopMeasure();
+      this.optimizationUI.setContext({ measure: result });
+      this._lastOptimizationMeasure = result;
+      this.showNotification(`Measured workload: ${result?.workload?.primary ?? 'unknown'}`, 'success');
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async optimizationRecommend() {
+    try {
+      const result = await window.api.optimizationLoopRecommend();
+      this.optimizationUI.setContext({ recommend: result, measure: result?.measure ?? this._lastOptimizationMeasure });
+      this._lastOptimizationRecommend = result;
+      const count = result?.recommendations?.length ?? 0;
+      await this.optimizationUI.handleRecommendResult(result);
+      if (!(result?.automation?.fired?.length)) {
+        this.showNotification(count ? `${count} recommendation(s) ready` : 'No recommendations', count ? 'success' : 'info');
+      }
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async optimizationPreview() {
+    try {
+      const fix = this.optimizationUI.state.fix
+        ?? this._lastOptimizationFix
+        ?? this._lastOptimizationRecommend?.recommendations?.[0]?.fix
+        ?? { type: 'applyProfile', params: { profileKey: 'balanced' } };
+      await this.optimizationUI.previewFix(fix);
+      this._lastOptimizationFix = fix;
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async optimizationApply() {
+    try {
+      const fix = this.optimizationUI.state.fix
+        ?? this._lastOptimizationFix
+        ?? this._lastOptimizationRecommend?.recommendations?.[0]?.fix;
+      if (!fix) {
+        this.showNotification('Run Recommend or Preview first', 'warning');
+        return;
+      }
+      const preview = await window.api.optimizationLoopPreview(fix);
+      await this.optimizationUI.showDryRunModal(preview, fix);
+      this._lastOptimizationFix = fix;
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async optimizationVerify() {
+    try {
+      const result = await window.api.optimizationLoopVerify(this._lastOptimizationMeasure?.sessionId ?? null);
+      const verdict = result?.benchVerdict?.message ?? result?.benchVerdict?.verdict ?? 'complete';
+      this.showNotification(`Verify: ${verdict}`, result?.benchVerdict?.verdict === 'regressed' ? 'warning' : 'success');
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async optimizationRollback() {
+    try {
+      const result = await window.api.optimizationLoopRollback();
+      if (result?.success) {
+        this.showNotification('Rolled back last change', 'success');
+        await this.reloadData();
+      } else {
+        this.showNotification(result?.error ?? 'Nothing to roll back', 'info');
+      }
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async optimizationHistory() {
+    try {
+      const history = await window.api.optimizationLoopHistory(30);
+      const count = history?.entries?.length ?? 0;
+      this.switchTab('governance', document.querySelector('.tab-btn[data-tab="governance"]'));
+      this.showNotification(`${count} optimisation(s) in history`, 'info');
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async optimizationFullCycle() {
+    try {
+      const fix = this._lastOptimizationFix
+        ?? this._lastOptimizationRecommend?.recommendations?.[0]?.fix
+        ?? { type: 'applyProfile', params: { profileKey: 'balanced' } };
+      const result = await window.api.optimizationLoopFullCycle(fix);
+      if (result?.success) {
+        this.showNotification('Full optimisation cycle succeeded', 'success');
+        await this.reloadData();
+      } else {
+        const msg = result?.rollback?.success
+          ? 'Regression detected — rolled back automatically'
+          : (result?.abortedAt ? `Aborted at ${result.abortedAt}` : 'Cycle finished with issues');
+        this.showNotification(msg, 'warning');
+      }
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async optimizationRegression() {
+    try {
+      const report = await window.api.optimizationLoopRegression();
+      this.showNotification(report?.recommendation ?? 'Regression scan complete', report?.regressions ? 'warning' : 'info');
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async optimizationBisect() {
+    try {
+      await this.optimizationUI.showBisectModal();
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async optimizationProviders() {
+    try {
+      const providers = await window.api.optimizationLoopProviders();
+      const count = Array.isArray(providers) ? providers.length : 0;
+      this.showNotification(`${count} optimisation provider(s) available`, 'info');
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
+  }
+
+  async benchmarkQuick() {
+    await this.benchmarkLabUI.runSuite('quick');
+  }
+
+  async benchmarkFull() {
+    await this.benchmarkLabUI.runSuite('full');
+  }
+
+  async benchmarkVerify() {
+    await this.benchmarkLabUI.runSuite('verify');
+  }
+
+  async benchmarkThermalSoak() {
+    await this.benchmarkLabUI.runThermalSoak();
+  }
+
+  async benchmarkProfileAb() {
+    await this.benchmarkLabUI.runProfileAb();
+  }
+
+  async optimizationBootLab() {
+    try {
+      const lab = await window.api.optimizationLoopBootLab();
+      const slow = (lab?.slowestUnits ?? []).slice(0, 2).map(u => u.unit).join(', ');
+      const msg = lab?.totalMs != null
+        ? `Boot ${lab.totalMs} ms${slow ? ` — slowest: ${slow}` : ''}${lab?.regression?.regressed ? ' (regressed)' : ''}`
+        : 'Boot analysis unavailable';
+      this.showNotification(msg, lab?.regression?.regressed ? 'warning' : 'info');
+    } catch (error) {
+      this.showNotification(sanitizeErrorMessage(error), 'error');
+    }
   }
 
   setActiveProfile(profileKey) {
@@ -1368,7 +2022,9 @@ async function initializeGui() {
     statsPollStartedAt = Date.now();
     try {
       try {
-        updateStatsDisplay(await recovery.run('system-stats', () => window.api.getSystemStats(), { retries: 1, timeoutMs: 4000 }));
+        const stats = await recovery.run('system-stats', () => window.api.getSystemStats(), { retries: 1, timeoutMs: 4000 });
+        updateStatsDisplay(stats);
+        window.guiRenderer?.timeline?.recordStats(stats);
       } catch (e) {
         logError('Failed to refresh system stats:', e);
       }
@@ -1377,6 +2033,13 @@ async function initializeGui() {
           await window.guiRenderer?.refreshMonitor();
         } catch (e) {
           logError('Failed to refresh monitor panel:', e);
+        }
+      }
+      if (!tornDown && document.getElementById('timeline')?.classList.contains('active')) {
+        try {
+          await window.guiRenderer?.refreshTimeline();
+        } catch (e) {
+          logError('Failed to refresh timeline panel:', e);
         }
       }
     } catch (e) {

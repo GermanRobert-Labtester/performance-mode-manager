@@ -5,6 +5,7 @@ import firmwareService from '../../shared/monitoring/firmware-service.js';
 import firmwareStaging from '../../shared/tuning/firmware-staging-service.js';
 import firmwareValidation from '../../shared/monitoring/firmware-validation-service.js';
 import platformService from '../../shared/monitoring/platform-service.js';
+import { buildProgressView, formatProgressBar } from '../../shared/ui/progress.js';
 
 export const showFirmwareMixin = {
   async showFirmware() {
@@ -14,12 +15,20 @@ export const showFirmwareMixin = {
       const { bold, dim, reset, warning } = this.theme;
       console.log(`${bold}📦 Firmware & Platform${reset}`);
       console.log(`${dim}fwupd/LVFS, policies, OEM channel, battery, adaptive thermal.${reset}\n`);
+      const progressStarted = Date.now();
       this.showLoading('Sampling firmware');
 
       let snapshot = null;
       try {
         snapshot = await firmwareService.getFirmwareDashboard();
         this.clearLoading();
+        const progress = buildProgressView({
+          description: 'Firmware snapshot',
+          step: 3,
+          totalSteps: 3,
+          startedAt: progressStarted,
+        });
+        console.log(`  ${formatProgressBar(progress.fraction, 20)} ${progress.stepLabel ?? ''}`);
       } catch (error) {
         this.clearLoading();
         this.showError(`Firmware unavailable: ${error.message}`);

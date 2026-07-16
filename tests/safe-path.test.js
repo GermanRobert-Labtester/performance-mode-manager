@@ -17,6 +17,12 @@ test('resolveSafeSystemPath allows proc/sys reads and rejects traversal', () => 
   assert.equal(resolveSafeSystemPath('proc/meminfo'), null);
   assert.equal(resolveSafeSystemPath('/proc/self/root/etc/passwd'), null);
   assert.equal(resolveSafeSystemPath('/proc/1/cwd/secret'), null);
+  // attr/ and ns/ are plain diagnostic nodes, not re-roots — allow them.
+  assert.equal(resolveSafeSystemPath('/proc/1/attr/current'), '/proc/1/attr/current');
+  assert.equal(resolveSafeSystemPath('/proc/1/ns/user'), '/proc/1/ns/user');
+  // fd/ and mem remain blocked as escape hatches.
+  assert.equal(resolveSafeSystemPath('/proc/1/fd/0'), null);
+  assert.equal(resolveSafeSystemPath('/proc/1/mem'), null);
   assert.equal(resolveSafeSystemPath('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor'),
     '/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor');
 });

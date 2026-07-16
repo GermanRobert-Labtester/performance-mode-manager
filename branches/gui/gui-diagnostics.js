@@ -115,6 +115,12 @@ export class DiagnosticsView {
         const impactClass = finding.severity === 'critical'
           ? 'high'
           : finding.severity === 'warning' ? 'medium' : 'low';
+        const confidence = Number.isFinite(finding.confidence)
+          ? ` · ${Math.round(finding.confidence * 100)}% confidence`
+          : '';
+        const sideEffects = Array.isArray(finding.sideEffects) && finding.sideEffects.length
+          ? `<span class="item-description">${escapeHtml(`Side effects: ${finding.sideEffects.join('; ')}`)}</span>`
+          : '';
         const fixButton = finding.suggestedFix?.label
           ? `<div class="service-item-actions">
                <button type="button" class="action-btn" data-apply-fix="${escapeHtml(finding.id)}"
@@ -131,7 +137,8 @@ export class DiagnosticsView {
                 ${escapeHtml(finding.title)}
                 <span class="impact-indicator impact-${impactClass}">${escapeHtml(severityLabel)}</span>
               </span>
-              <span class="item-description">${escapeHtml(finding.detail ?? '')}</span>
+              <span class="item-description">${escapeHtml(finding.detail ?? '')}${escapeHtml(confidence)}</span>
+              ${sideEffects}
             </div>
             ${fixButton}
           </div>

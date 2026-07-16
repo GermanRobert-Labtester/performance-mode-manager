@@ -8,7 +8,7 @@
 //
 // Screen-reader mode and non-TTY stdin fall back to the linear numbered list:
 // a live-repaint gallery is exactly the wrong interface for a screen reader.
-import { THEMES, THEME_KEYS, ProgressBar } from '../themes.js';
+import { THEMES, THEME_KEYS, allThemeKeys, ProgressBar } from '../themes.js';
 import { padTo, joinHorizontal } from '../monitor-render.js';
 import { runKeySession } from '../raw-session.js';
 
@@ -134,7 +134,9 @@ export const showThemeSettingsMixin = {
 
   async showThemeGallery() {
     const originalKey = this.themeKey;
-    const groups = themeGalleryGroups();
+    // allThemeKeys() rather than THEME_KEYS: user themes are pickable too,
+    // and sort into the dark/light groups by their own `dark` flag.
+    const groups = themeGalleryGroups(allThemeKeys());
     const rows = galleryRows(groups);
     const themeRowIndexes = rows
       .map((row, index) => (row.type === 'theme' ? index : null))

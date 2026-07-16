@@ -22,6 +22,7 @@
   <title>Performance Mode Manager v2.0</title>
   <link rel="stylesheet" href="gui-themes.css">
   <link rel="stylesheet" href="gui-monitor.css">
+  <link rel="stylesheet" href="gui-timeline.css">
   <style>
     .skip-link {
       position: fixed;
@@ -952,6 +953,89 @@
       margin-top: 20px;
     }
 
+    .optimization-dialog {
+      width: min(640px, 100%);
+    }
+
+    .optimization-dialog-body {
+      max-height: 55vh;
+      overflow-y: auto;
+    }
+
+    .opt-plan-section {
+      margin: 12px 0;
+    }
+
+    .opt-plan-section h4 {
+      margin: 0 0 6px;
+      font-size: 0.92em;
+      color: var(--text-secondary);
+    }
+
+    .opt-plan-list {
+      margin: 0;
+      padding-left: 20px;
+    }
+
+    .opt-plan-kind {
+      display: inline-block;
+      min-width: 4.5em;
+      color: var(--text-muted);
+      font-size: 0.85em;
+    }
+
+    .opt-plan-empty {
+      margin: 0;
+      color: var(--text-muted);
+      font-style: italic;
+    }
+
+    .opt-plan-warnings {
+      color: var(--warning);
+    }
+
+    .opt-automation-optin {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+      margin-top: 14px;
+      color: var(--text-secondary);
+      font-size: 0.92em;
+    }
+
+    .opt-bisect-fields {
+      display: grid;
+      gap: 10px;
+      margin: 12px 0;
+    }
+
+    .opt-bisect-fields label {
+      display: grid;
+      gap: 4px;
+      font-size: 0.92em;
+    }
+
+    .opt-bisect-fields input {
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+    }
+
+    .opt-bisect-status {
+      margin-top: 12px;
+      padding: 10px;
+      border-radius: 8px;
+      background: var(--bg-secondary);
+    }
+
+    .opt-bisect-verdicts {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
     .confirm-btn {
       padding: 10px 18px;
       border-radius: 8px;
@@ -1031,7 +1115,7 @@
         </div>
 
         <!-- Stats Panel -->
-        <div class="stats-panel">
+        <div class="stats-panel dashboard-grid">
           <h3>📊 <span data-i18n="systemStats">System Stats</span></h3>
           <div class="stat">
             <span data-i18n="cpu">CPU</span>
@@ -1070,6 +1154,7 @@
           <button type="button" class="tab-btn active" id="tab-services" data-tab="services" role="tab" aria-controls="services" aria-selected="true" tabindex="0" data-i18n="services">Services</button>
           <button type="button" class="tab-btn" id="tab-processes" data-tab="processes" role="tab" aria-controls="processes" aria-selected="false" tabindex="-1" data-i18n="processes">Processes</button>
           <button type="button" class="tab-btn" id="tab-monitor" data-tab="monitor" role="tab" aria-controls="monitor" aria-selected="false" tabindex="-1" data-i18n="systemMonitor">System Monitor</button>
+          <button type="button" class="tab-btn" id="tab-timeline" data-tab="timeline" role="tab" aria-controls="timeline" aria-selected="false" tabindex="-1" data-i18n="timeline">Timeline</button>
           <button type="button" class="tab-btn" id="tab-modes" data-tab="modes" role="tab" aria-controls="modes" aria-selected="false" tabindex="-1" data-i18n="modesCustom">Modes & Custom</button>
           <button type="button" class="tab-btn" id="tab-diagnostics" data-tab="diagnostics" role="tab" aria-controls="diagnostics" aria-selected="false" tabindex="-1" data-i18n="diagnostics">Diagnostics</button>
           <button type="button" class="tab-btn" id="tab-power" data-tab="power" role="tab" aria-controls="power" aria-selected="false" tabindex="-1" data-i18n="power">Power</button>
@@ -1081,10 +1166,21 @@
           <button type="button" class="tab-btn" id="tab-dependencies" data-tab="dependencies" role="tab" aria-controls="dependencies" aria-selected="false" tabindex="-1" data-i18n="dependencies">Dependencies</button>
           <button type="button" class="tab-btn" id="tab-health" data-tab="health" role="tab" aria-controls="health" aria-selected="false" tabindex="-1" data-i18n="health">Health</button>
           <button type="button" class="tab-btn" id="tab-stability" data-tab="stability" role="tab" aria-controls="stability" aria-selected="false" tabindex="-1" data-i18n="stability">Stability</button>
+          <button type="button" class="tab-btn" id="tab-memory" data-tab="memory" role="tab" aria-controls="memory" aria-selected="false" tabindex="-1" data-i18n="memoryTab">Memory</button>
+          <button type="button" class="tab-btn" id="tab-security" data-tab="security" role="tab" aria-controls="security" aria-selected="false" tabindex="-1" data-i18n="securityTab">Security</button>
           <button type="button" class="tab-btn" id="tab-psi" data-tab="psi" role="tab" aria-controls="psi" aria-selected="false" tabindex="-1" data-i18n="psi">Pressure</button>
           <button type="button" class="tab-btn" id="tab-advanced" data-tab="advanced" role="tab" aria-controls="advanced" aria-selected="false" tabindex="-1" data-i18n="advanced">Advanced</button>
+          <button type="button" class="tab-btn" id="tab-codex" data-tab="codex" role="tab" aria-controls="codex" aria-selected="false" tabindex="-1" data-i18n="codex">Codex</button>
+          <button type="button" class="tab-btn" id="tab-linux-deep" data-tab="linux-deep" role="tab" aria-controls="linux-deep" aria-selected="false" tabindex="-1" data-i18n="linuxDeepTab">Linux Deep</button>
+          <button type="button" class="tab-btn" id="tab-linux-v3" data-tab="linux-v3" role="tab" aria-controls="linux-v3" aria-selected="false" tabindex="-1" data-i18n="linuxV3Tab">Linux V3</button>
+          <button type="button" class="tab-btn" id="tab-linux-v4" data-tab="linux-v4" role="tab" aria-controls="linux-v4" aria-selected="false" tabindex="-1" data-i18n="linuxV4Tab">Linux V4</button>
+          <button type="button" class="tab-btn" id="tab-linux-v5" data-tab="linux-v5" role="tab" aria-controls="linux-v5" aria-selected="false" tabindex="-1" data-i18n="linuxV5Tab">Linux V5</button>
+          <button type="button" class="tab-btn" id="tab-linux-v6" data-tab="linux-v6" role="tab" aria-controls="linux-v6" aria-selected="false" tabindex="-1" data-i18n="linuxV6Tab">Linux V6</button>
+          <button type="button" class="tab-btn" id="tab-linux-v7" data-tab="linux-v7" role="tab" aria-controls="linux-v7" aria-selected="false" tabindex="-1" data-i18n="linuxV7Tab">Linux V7</button>
           <button type="button" class="tab-btn" id="tab-systemd" data-tab="systemd" role="tab" aria-controls="systemd" aria-selected="false" tabindex="-1" data-i18n="systemd">System</button>
           <button type="button" class="tab-btn" id="tab-info" data-tab="info" role="tab" aria-controls="info" aria-selected="false" tabindex="-1" data-i18n="info">Info</button>
+          <button type="button" class="tab-btn" id="tab-safety" data-tab="safety" role="tab" aria-controls="safety" aria-selected="false" tabindex="-1" data-i18n="safety">Safety</button>
+          <button type="button" class="tab-btn" id="tab-automation" data-tab="automation" role="tab" aria-controls="automation" aria-selected="false" tabindex="-1" data-i18n="automation">Automation</button>
           <button type="button" class="tab-btn" id="tab-settings" data-tab="settings" role="tab" aria-controls="settings" aria-selected="false" tabindex="-1" data-i18n="settings">Settings</button>
         </div>
 
@@ -1134,6 +1230,13 @@
             </div>
             <aside class="monitor-settings" id="monitor-settings"></aside>
           </div>
+        </div>
+
+        <!-- Timeline Tab -->
+        <div id="timeline" class="tab-content" role="tabpanel" aria-labelledby="tab-timeline" hidden>
+          <h2 data-i18n="timeline">Timeline</h2>
+          <p class="monitor-hint" data-i18n="timelineHint">Correlates CPU/RAM/GPU/temperature history with kernel and system log events, so a spike's cause is visible at a glance.</p>
+          <div id="timeline-content"></div>
         </div>
 
         <!-- Modes & Custom Tab -->
@@ -1264,6 +1367,22 @@
           </div>
         </div>
 
+        <div id="memory" class="tab-content" role="tabpanel" aria-labelledby="tab-memory" hidden>
+          <h2 data-i18n="memoryTab">Memory</h2>
+          <p class="monitor-hint" data-i18n="memHint">OOM score dashboard, kill timeline, swappiness and min_free_kbytes tuning.</p>
+          <div id="memory-content" aria-busy="true">
+            <div class="loading" data-i18n="memLoading">Sampling memory data…</div>
+          </div>
+        </div>
+
+        <div id="security" class="tab-content" role="tabpanel" aria-labelledby="tab-security" hidden>
+          <h2 data-i18n="securityTab">Security</h2>
+          <p class="monitor-hint" data-i18n="secHint">SELinux / AppArmor denial timeline and safe-fix recommender.</p>
+          <div id="security-content" aria-busy="true">
+            <div class="loading" data-i18n="secLoading">Sampling security data…</div>
+          </div>
+        </div>
+
         <!-- PSI Tab -->
         <div id="psi" class="tab-content" role="tabpanel" aria-labelledby="tab-psi" hidden>
           <h2 data-i18n="psi">Pressure</h2>
@@ -1279,6 +1398,62 @@
           <p class="monitor-hint" data-i18n="advHint">Realtime scheduling, THP, NUMA, kernel modules, deep I/O, TCP congestion, and RPS/RFS.</p>
           <div id="advanced-content" aria-busy="true">
             <div class="loading" data-i18n="advSampling">Sampling advanced tuning data…</div>
+          </div>
+        </div>
+
+        <div id="codex" class="tab-content" role="tabpanel" aria-labelledby="tab-codex" hidden>
+          <h2 data-i18n="codex">Codex Diagnostics</h2>
+          <p class="monitor-hint" data-i18n="codexHint">Deep forensics: IIO/hwmon sensors, FD leaks, config drift, crashes, PMU, timers, plugins.</p>
+          <div id="codex-content" aria-busy="true">
+            <div class="loading" data-i18n="codexLoading">Sampling Codex diagnostics…</div>
+          </div>
+        </div>
+
+        <div id="linux-deep" class="tab-content" role="tabpanel" aria-labelledby="tab-linux-deep" hidden>
+          <h2 data-i18n="linuxDeepTab">Linux Deep</h2>
+          <p class="monitor-hint" data-i18n="linuxDeepHint">160 cross-subsystem features: scheduling, PAM, SSH, quotas, QoS, NUMA, tracing, hardening.</p>
+          <div id="linux-deep-content" aria-busy="true">
+            <div class="loading" data-i18n="linuxDeepLoading">Sampling Linux Deep diagnostics…</div>
+          </div>
+        </div>
+
+        <div id="linux-v3" class="tab-content" role="tabpanel" aria-labelledby="tab-linux-v3" hidden>
+          <h2 data-i18n="linuxV3Tab">Linux V3</h2>
+          <p class="monitor-hint" data-i18n="linuxV3Hint">204 V3 features: architecture, containers, DNS, kernel modules, power, encryption, developer QOL, cross-subsystem synthesis.</p>
+          <div id="linux-v3-content" aria-busy="true">
+            <div class="loading" data-i18n="linuxV3Loading">Sampling Linux V3 diagnostics…</div>
+          </div>
+        </div>
+
+        <div id="linux-v4" class="tab-content" role="tabpanel" aria-labelledby="tab-linux-v4" hidden>
+          <h2 data-i18n="linuxV4Tab">Linux V4</h2>
+          <p class="monitor-hint" data-i18n="linuxV4Hint">110 V4 features: Landlock, seccomp, immutable OS, PTP, TLS lifecycle, networkd topology, storage fabrics, LSM stacking, eBPF platform, app behaviour.</p>
+          <div id="linux-v4-content" aria-busy="true">
+            <div class="loading" data-i18n="linuxV4Loading">Sampling Linux V4 diagnostics…</div>
+          </div>
+        </div>
+
+        <div id="linux-v5" class="tab-content" role="tabpanel" aria-labelledby="tab-linux-v5" hidden>
+          <h2 data-i18n="linuxV5Tab">Linux V5</h2>
+          <p class="monitor-hint" data-i18n="linuxV5Hint">240 net-new features: LVM, netfs, D-Bus/polkit, keyrings, FIDO2, Bluetooth, USB, HID, camera, graphics, gaming, PCIe/CXL, RAS, crypto, supply chain, Android.</p>
+          <div id="linux-v5-content" aria-busy="true">
+            <div class="loading" data-i18n="linuxV5Loading">Sampling Linux V5 diagnostics…</div>
+          </div>
+        </div>
+
+        <div id="linux-v6" class="tab-content" role="tabpanel" aria-labelledby="tab-linux-v6" hidden>
+          <h2 data-i18n="linuxV6Tab">Linux V6</h2>
+          <p class="monitor-hint" data-i18n="linuxV6Hint">200 desktop/peripheral features: USB, Thunderbolt/USB4, Bluetooth, libinput, tablets, webcam, sensors, udev, media, logind, portals, clipboard, MIME, notifications, a11y, FIDO2, secrets, controllers, search, kiosk.</p>
+          <div id="linux-v6-content" aria-busy="true">
+            <div class="loading" data-i18n="linuxV6Loading">Sampling Linux V6 diagnostics…</div>
+          </div>
+        </div>
+
+        <div id="linux-v7" class="tab-content" role="tabpanel" aria-labelledby="tab-linux-v7" hidden>
+          <h2 data-i18n="linuxV7Tab">Linux V7</h2>
+          <p class="monitor-hint" data-i18n="linuxV7Hint">200 developer-tools features: strace/perf/eBPF/ftrace, systemd, journal/coredumps, gdb/valgrind, cgroups, namespaces, security, sandbox, networking, storage, LVM/crypto, filesystems, boot, hardware, containers.</p>
+          <div id="linux-v7-content" aria-busy="true">
+            <div class="loading" data-i18n="linuxV7Loading">Sampling Linux V7 diagnostics…</div>
           </div>
         </div>
 
@@ -1384,16 +1559,33 @@
           </div>
         </div>
 
+        <div id="safety" class="tab-content" role="tabpanel" aria-labelledby="tab-safety" hidden>
+          <h2>🛡️ <span data-i18n="safetyTitle">Safety &amp; Trust</span></h2>
+          <p class="monitor-hint" data-i18n="safetyHint">Transactions, rollback, simulation, timed profiles, and immutable audit journal.</p>
+          <div id="safety-panel" class="safety-panel" aria-live="polite"></div>
+        </div>
+
+        <div id="automation" class="tab-content" role="tabpanel" aria-labelledby="tab-automation" hidden>
+          <h2>⏱️ <span data-i18n="automationTitle">Profiles &amp; Automation</span></h2>
+          <p class="monitor-hint" data-i18n="automationHint">Schedules, power triggers, app launch rules, idle/screen/network automation, and condition builder.</p>
+          <div id="automation-panel" class="automation-panel" aria-live="polite"></div>
+          <div id="automation-builder" class="automation-builder" aria-label="Condition builder"></div>
+        </div>
+
         <div id="settings" class="tab-content" role="tabpanel" aria-labelledby="tab-settings" hidden>
           <h2>⚙️ <span data-i18n="settingsTitle">Settings</span></h2>
-
-          <section class="settings-section">
+          <div id="settings-subnav" class="settings-subnav" role="tablist" aria-label="Settings sections">
+            <button type="button" class="settings-subtab active" data-settings-tab="appearance" role="tab" aria-selected="true" data-i18n="appearance">Appearance</button>
+            <button type="button" class="settings-subtab" data-settings-tab="behavior" role="tab" aria-selected="false" data-i18n="behavior">Behavior</button>
+            <button type="button" class="settings-subtab" data-settings-tab="language" role="tab" aria-selected="false" data-i18n="language">Language</button>
+            <button type="button" class="settings-subtab" data-settings-tab="config" role="tab" aria-selected="false" data-i18n="configExport">Config</button>
+            <button type="button" class="settings-subtab" data-settings-tab="safety-link" role="tab" aria-selected="false" data-i18n="safety">Safety</button>
+          </div>
+          <div class="settings-sections">
+          <section id="settings-panel-appearance" class="settings-section settings-panel active" data-settings-panel role="tabpanel">
             <h3>🎨 <span data-i18n="themes">Themes</span></h3>
             <p class="monitor-hint" data-i18n="themeCardsHint">Each card is painted with its own palette — what you see is what you get.</p>
             <div id="theme-cards" role="group" data-i18n-attr="aria-label:themeSelection" aria-label="Theme selection"></div>
-          </section>
-
-          <section class="settings-section">
             <h3>🖥️ <span data-i18n="appearance">Appearance</span></h3>
             <div class="appearance-row">
               <span data-i18n="density">Density</span>
@@ -1431,7 +1623,7 @@
             </div>
           </section>
 
-          <section class="settings-section">
+          <section id="settings-panel-behavior" class="settings-section settings-panel" data-settings-panel role="tabpanel" hidden>
             <h3>🖱️ <span data-i18n="behavior">Behavior</span></h3>
             <div class="appearance-row">
               <span data-i18n="tooltips">Tooltips</span>
@@ -1444,7 +1636,7 @@
             </div>
           </section>
 
-          <section class="settings-section">
+          <section id="settings-panel-language" class="settings-section settings-panel" data-settings-panel role="tabpanel" hidden>
             <h3>🌐 <span data-i18n="language">Language</span></h3>
             <div class="appearance-row">
               <label for="language-select" data-i18n="language">Language</label>
@@ -1454,6 +1646,30 @@
               </select>
             </div>
           </section>
+
+          <section id="settings-panel-config" class="settings-section settings-panel" data-settings-panel role="tabpanel" hidden>
+            <h3>💾 <span data-i18n="configExport">Export configuration</span></h3>
+            <div class="appearance-row">
+              <label for="config-export-format" data-i18n="configExportHint">Save your settings as JSON, YAML or a Markdown report.</label>
+              <select id="config-export-format" class="monitor-select" aria-label="Export format">
+                <option value="json" data-i18n="configFormatJson">JSON</option>
+                <option value="yaml" data-i18n="configFormatYaml">YAML</option>
+                <option value="md" data-i18n="configFormatMd">Markdown</option>
+              </select>
+              <button type="button" class="action-btn" id="config-export-btn" data-i18n="configExport">Export configuration</button>
+            </div>
+            <div class="appearance-row">
+              <label for="config-import-btn" data-i18n="configImportHint">Load settings from a JSON or YAML export.</label>
+              <button type="button" class="action-btn" id="config-import-btn" data-i18n="configImport">Import configuration</button>
+            </div>
+          </section>
+
+          <section id="settings-panel-safety-link" class="settings-section settings-panel" data-settings-panel role="tabpanel" hidden>
+            <h3>🛡️ <span data-i18n="safetyTitle">Safety &amp; Trust</span></h3>
+            <p class="monitor-hint" data-i18n="safetySettingsHint">Rollback, snapshots, and audit journal live in the Safety tab.</p>
+            <button type="button" class="action-btn" id="settings-open-safety-tab" data-i18n="safetyOpenTab">Open Safety tab</button>
+          </section>
+          </div>
         </div>
       </main>
     </div>

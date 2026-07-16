@@ -24,6 +24,8 @@ import {
 import { t } from './i18n.js';
 import { storageParse, storageSetJson } from './storage.js';
 import { throttle } from '../shared/perf/index.js';
+import { correlateAtPoint } from '../shared/monitoring/correlate.js';
+import { chartAccessibleSummary } from './a11y.js';
 
 const STORAGE_KEY = 'monitorSettings';
 const LEGACY_FIELDS_KEY = 'monitorFields'; // what the 4-field version wrote
@@ -73,6 +75,13 @@ function loadSettings() {
 
 const row = (label, value) =>
   `<div class="monitor-stat-row"><dt class="monitor-stat-label">${label}</dt><dd class="monitor-stat-value">${value}</dd></div>`;
+
+function shouldAnimateMonitor() {
+  const effects = document.body?.getAttribute('data-effects') ?? 'auto';
+  if (effects === 'reduced') return false;
+  if (effects === 'auto' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return false;
+  return true;
+}
 
 const empty = message => emptyState(message, { icon: '◇' });
 
@@ -257,8 +266,9 @@ const CARDS = {
 };
 
 export class MonitorView {
-  constructor({ getStats, onKill, onProcessViewChange }) {
+  constructor({ getStats, onKill, onProcessViewChange, getKernelEvents }) {
     this.getStats = getStats;
+    this.getKernelEvents = getKernelEvents;
     this.onKill = onKill;
     this.onProcessViewChange = onProcessViewChange;
     this.settings = loadSettings();
@@ -272,6 +282,9 @@ export class MonitorView {
     this.themeObserver = null;
     // Coalesce rapid poll-driven re-renders (pointer-up + refresh race).
     this.throttledRender = throttle(() => this.render(), 80);
+    this.metricHistory = [];
+    this.kernelEvents = [];
+    this.correlationTip = null;
   }
 
   layoutFingerprint() {
@@ -465,17 +478,20 @@ export class MonitorView {
     const content = document.getElementById('monitor-content');
 
     const releasePointer = () => {
-      // Let the click event finish before replacing DOM (poll was nuking buttons
-      // between mousedown and mouseup).
-      requestAnimationFrame(() => {
+      const finish = () => {
+        this.pointerActive = false;
+        if (this.pendingRender) {
+          this.pendingRender = false;
+          this.throttledRender();
+        }
+      };
+      if (shouldAnimateMonitor()) {
         requestAnimationFrame(() => {
-          this.pointerActive = false;
-          if (this.pendingRender) {
-            this.pendingRender = false;
-            this.throttledRender();
-          }
+          requestAnimationFrame(finish);
         });
-      });
+      } else {
+        finish();
+      }
     };
 
     monitorRoot?.addEventListener('pointerdown', (event) => {
@@ -485,6 +501,27 @@ export class MonitorView {
     });
     monitorRoot?.addEventListener('pointerup', releasePointer);
     monitorRoot?.addEventListener('pointercancel', releasePointer);
+
+    content?.addEventListener('mouseenter', (event) => {
+      const card = event.target.closest('[data-field]');
+      if (!card) return;
+      const field = card.dataset.field;
+      const point = this.metricHistory.findLast?.(p => p.field === field) ?? this.metricHistory.at(-1);
+      if (!point) return;
+      const correlation = correlateAtPoint({
+        timestamp: point.timestamp,
+        metricKey: point.metricKey,
+        metricValue: point.value,
+        events: this.kernelEvents,
+        series: this.metricHistory.filter(p => p.metricKey === point.metricKey).map(p => ({
+          timestamp: p.timestamp,
+          value: p.value,
+        })),
+      });
+      this.correlationTip = correlation.narrative;
+      const tip = content.querySelector('[data-correlation-tip]');
+      if (tip) tip.textContent = correlation.narrative ?? '';
+    }, { signal, capture: true });
 
     const applyProcessView = (viewId) => {
       if (!viewId || viewId === this.settings.processView) return;
@@ -622,6 +659,19 @@ export class MonitorView {
 
   // --- Rendering --------------------------------------------------------------
 
+  recordMetricSample(stats) {
+    if (!stats) return;
+    const now = Date.now();
+    const samples = [
+      { field: 'perCoreCpu', metricKey: 'cpu', value: stats.cpu },
+      { field: 'memDetails', metricKey: 'ram', value: stats.ram },
+    ].filter(s => Number.isFinite(s.value));
+    for (const sample of samples) {
+      this.metricHistory.push({ ...sample, timestamp: now });
+    }
+    if (this.metricHistory.length > 120) this.metricHistory.splice(0, this.metricHistory.length - 120);
+  }
+
   async refresh() {
     if (this.refreshPromise) {
       this.refreshQueued = true;
@@ -658,7 +708,14 @@ export class MonitorView {
     }
 
     try {
-      this.stats = await this.getStats();
+      const statsPromise = this.getStats();
+      const eventsPromise = this.getKernelEvents?.(300_000)?.catch?.(() => null) ?? Promise.resolve(null);
+      const [stats, kernelPayload] = await Promise.all([statsPromise, eventsPromise]);
+      this.stats = stats;
+      if (Array.isArray(kernelPayload?.events)) {
+        this.kernelEvents = kernelPayload.events;
+      }
+      this.recordMetricSample(this.stats);
     } catch (e) {
       logWarn('Extended stats fetch failed:', e);
       container.innerHTML = loadingState(t('extendedStatsFailed'), { error: true });
@@ -790,18 +847,23 @@ export class MonitorView {
     }
 
     this.renderFingerprint = fingerprint;
-    container.innerHTML = SINGLE_PANEL_LAYOUTS.has(layout)
+    container.classList.toggle('dashboard-grid', layout === 'grid' || layout === 'dashboard');
+    const body = SINGLE_PANEL_LAYOUTS.has(layout)
       ? this.renderSinglePanel(cards, layout)
       : layout === 'split' ? this.renderSplit(cards)
       : layout === 'ticker' ? this.renderTicker(cards)
       : cards.map(card => this.cardHtml(card)).join('');
+    container.innerHTML = `${body}<p class="monitor-correlation-tip" data-correlation-tip aria-live="polite">${escapeHtml(this.correlationTip ?? '')}</p>`;
   }
 
   cardHtml(card) {
     const headingId = `monitor-card-${card.id}-title`;
+    const descId = `monitor-card-${card.id}-desc`;
+    const alt = chartAccessibleSummary({ label: card.title, value: card.summary, trend: 'stable' });
     return `
-      <article class="monitor-card" data-field="${card.id}" aria-labelledby="${headingId}">
+      <article class="monitor-card" data-field="${card.id}" aria-labelledby="${headingId}" aria-describedby="${descId}">
         <h4 id="${headingId}">${escapeHtml(card.title)}</h4>
+        <span id="${descId}" class="sr-only">${escapeHtml(alt)}</span>
         <div class="monitor-card-body">${card.html}</div>
       </article>`;
   }

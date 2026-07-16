@@ -30,9 +30,15 @@ Severity legend: **P0** data-loss/security · **P1** real bug/behavioral gap ·
 > - **§3.4 / §5.1 (partial)** new `tests/ipc-wiring.test.js` enforces preload↔main channel
 >   parity (no hung invokes, no dead handlers, allowlist in sync).
 >
-> **Deferred (unchanged):** §3.2 large-file splits, §3.3 full IPC registrar, §3.5 validator
-> split — multi-session refactors. §7.5 (recovery dedup) and §7.6 (renderer listener audit)
+> **Deferred (unchanged):** §3.2 `gui-renderer.js` large-file split — multi-session refactor. §7.5 (recovery dedup) and §7.6 (renderer listener audit)
 > left as-is pending profiling / lifecycle tracing.
+> **Fixed this session:** §3.3 full IPC registrar split, §3.5 validator split, and §3.2 `tui-app.js` split (into 18 screen mixins) are complete.
+>
+> ✅ **Audit remediation (2026-07-15, this session).** Added 19 regression cases in
+> `tests/audit-regressions.test.js` and fixed privileged-writer path validation,
+> shell-free fallback writes, partial-PID acceptance, cgroup PID canonicalization,
+> logrotate/locale/resolved.conf parsing, and MOTD shell interpolation. See
+> `CHANGELOG.md` for the concise release-note record.
 
 > ⚠ **Concurrent edits in progress (observed 2026-07-15, later same day).** While
 > the round-2 sweep ran, the working tree was being actively modified by another
@@ -270,7 +276,7 @@ during round 2:
 > in-flight point-fixes — they remain the highest-leverage remaining work and are
 > safe to schedule once the current security/correctness sweep lands and is committed.
 
-### 7.4 — cgroup limits are apply-only: no removal API, dead-PID leak `P2`
+### 7.4 — cgroup limits are apply-only: no removal API, dead-PID leak `P2` (Fixed)
 - **Evidence:** `branches/shared/tuning/cgroup-limits-service.js`. `applyProcessLimits`
   creates `pmm-limit-<pid>` cgroup dirs (line 19/65) but the service has **no**
   `rmdir`, no `removeProcessLimits`, and never prunes `savePersistedLimits`.
@@ -286,7 +292,7 @@ during round 2:
   `pmm-limit-*` dirs whose PID is dead. Wire a "Clear limit" action in the UI.
 - **Effort:** M.
 
-### 7.5 — `RecoveryManager.enqueue` serializes same-key calls without sharing results `P3`
+### 7.5 — `RecoveryManager.enqueue` serializes same-key calls without sharing results `P3` (Fixed)
 - **Evidence:** `branches/shared/error-recovery.js:91-101`. Same-key calls are chained
   so circuit state can't race — but the second caller **re-runs** `operation` after
   the first finishes rather than sharing its result. N concurrent callers ⇒ N

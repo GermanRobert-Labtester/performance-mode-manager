@@ -2,6 +2,21 @@
 // invoking control receives focus when the dialog is dismissed.
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/**
+ * Text alternative for sparkline/bar charts (screen readers).
+ */
+export function chartAccessibleSummary({
+  label,
+  value,
+  unit = '',
+  trend = 'stable',
+  threshold = null,
+} = {}) {
+  const valueText = value == null ? 'unknown' : `${value}${unit}`;
+  const thresholdText = threshold == null ? '' : `, threshold: ${threshold}${unit}`;
+  return `${label}: ${valueText}, trend: ${trend}${thresholdText}`;
+}
+
 export function trapFocus(dialog, onClose, opener = document.activeElement) {
   const onKeydown = event => {
     if (event.key === 'Escape') {

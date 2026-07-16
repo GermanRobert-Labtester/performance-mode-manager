@@ -1,0 +1,124 @@
+/* Correlated Event Timeline: canvas overlay + always-rendered accessible
+   list. The no-color theme hides the canvas via this same data-theme
+   attribute (not JS), the way #monitor's data-monitor-style already keys
+   its own accessible fallback off data-theme. */
+
+:root {
+  --timeline-cpu: #4f9dff;
+  --timeline-ram: #ff9f4f;
+  --timeline-gpu: #7fd858;
+  --timeline-temp: #ff5f7f;
+}
+
+.timeline-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  align-items: flex-end;
+  padding: var(--space-md);
+  margin-bottom: var(--space-md);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.timeline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  margin-bottom: var(--space-sm);
+  font-size: 0.9em;
+  color: var(--text-secondary);
+}
+
+.timeline-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.timeline-legend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.timeline-canvas {
+  display: block;
+  width: 100%;
+  max-width: 760px;
+  height: 220px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-md);
+}
+
+body[data-theme="no-color"] .timeline-canvas,
+body[data-theme="no-color"] .timeline-legend {
+  display: none;
+}
+
+.timeline-notice {
+  padding: var(--space-sm) var(--space-md);
+  margin-bottom: var(--space-md);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-md);
+  color: var(--warning);
+}
+
+.timeline-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.timeline-spike {
+  padding: var(--space-sm) var(--space-md);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.timeline-spike-header {
+  font-weight: 600;
+  margin-bottom: var(--space-xs);
+}
+
+.timeline-related-events {
+  list-style: none;
+  margin: var(--space-xs) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.timeline-related-event {
+  font-size: 0.9em;
+  padding-left: var(--space-sm);
+  border-left: 3px solid var(--border);
+}
+
+.timeline-severity-critical,
+.timeline-severity-error {
+  border-left-color: var(--danger);
+}
+
+.timeline-severity-warning {
+  border-left-color: var(--warning);
+}
+
+.timeline-severity-info {
+  border-left-color: var(--text-secondary);
+}
+
+.timeline-event-empty {
+  color: var(--text-secondary);
+  font-style: italic;
+}

@@ -7,12 +7,15 @@ import { recovery } from '../shared/error-recovery.js';
 import { warn as logWarn } from '../shared/log.js';
 import { SEMANTIC_SEVERITY } from '../shared/monitoring/advanced-tuning-intelligence.js';
 import { PROFILES, PROFILES_REQUIRING_CONFIRMATION } from '../shared/tuning/core-profiles.js';
+import { riskLevelFor, formatRiskLabel, riskTuiToken } from '../shared/ui/risk-levels.js';
 import {
   MONITOR_FIELD_IDS, MONITOR_LAYOUT_IDS, DEFAULT_LAYOUT, LEGEND_POSITIONS, DEFAULT_LEGEND
 } from '../shared/monitor-config.js';
 import { STYLE_IDS, getStyle } from '../shared/monitor-styles.js';
 import { PROCESS_VIEW_IDS, DEFAULT_PROCESS_VIEW } from '../shared/process-views.js';
-import { THEMES, ProgressBar, formatTemp } from './themes.js';
+import { THEMES, THEME_KEYS, registerUserThemes, withAccent, ProgressBar, formatTemp } from './themes.js';
+import { queryTerminalBackground } from './detect-background.js';
+import { loadUserThemes, resolveStartupAccent } from '../shared/ui/theme-loader.js';
 import { joinHorizontal, padTo } from './monitor-render.js';
 import { buildFieldBlocks } from './monitor-fields.js';
 import { renderLayout, layoutOverhead } from './monitor-layouts.js';
@@ -21,6 +24,7 @@ import {
   openCommandPalette, runCommandPrompt, renderHelpOverlay, renderHints
 } from './command-palette.js';
 import { ACTIONS } from '../shared/ui/action-registry.js';
+import { getDefaultSearchIndex } from '../shared/ui/search-providers.js';
 import { resolveBindings, parseKeySpec, matchBinding } from '../shared/ui/keybindings.js';
 import { buildOsc52 } from '../shared/ui/clipboard.js';
 import readline from 'readline';
@@ -30,7 +34,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { readJsonFileSync, safeJsonParseObject } from '../shared/safe-json.js';
 import {
-  CONFIG_DIR, CONFIG_FILE, KEYBINDINGS_FILE, BAR_WIDTH, REFRESH_RATES_MS, PRECISION_STEPS
+  CONFIG_DIR, CONFIG_FILE, KEYBINDINGS_FILE, USER_THEMES_DIR, BAR_WIDTH, REFRESH_RATES_MS, PRECISION_STEPS
 } from './tui-constants.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -67,6 +71,7 @@ import { showProcessesMixin } from './screens/processes.js';
 import { showThemeSettingsMixin } from './screens/themesettings.js';
 import { showSystemMonitorMixin } from './screens/systemmonitor.js';
 import { showDiagnosticsMixin } from './screens/diagnostics.js';
+import { showTimelineMixin } from './screens/timeline.js';
 import { showPowerMixin } from './screens/power.js';
 import { showIntelligenceMixin } from './screens/intelligence.js';
 import { showStabilityMixin } from './screens/stability.js';
@@ -82,11 +87,36 @@ import { showDependenciesMixin } from './screens/dependencies.js';
 import { showCustomModeMixin } from './screens/custommode.js';
 import { showSettingsMixin } from './screens/settings.js';
 import { showConfigPortabilityMixin } from './screens/config-portability.js';
+import { showCodexMixin } from './screens/codex.js';
+import { showLinuxDeepMixin } from './screens/linux-deep.js';
+import { showLinuxV3Mixin } from './screens/linux-v3.js';
+import { showLinuxV4Mixin } from './screens/linux-v4.js';
+import { showLinuxV5Mixin } from './screens/linux-v5.js';
+import { showLinuxV6Mixin } from './screens/linux-v6.js';
+import { showLinuxV7Mixin } from './screens/linux-v7.js';
+import { showMemoryMixin } from './screens/memory.js';
+import { showSecurityMixin } from './screens/security.js';
+import { showQolStackMixin } from './screens/qol-stack.js';
+import { showOptimizationLoopMixin } from './screens/optimization-loop.js';
+import { showBenchmarkingMixin } from './screens/benchmarking.js';
+import { showSafetyMixin } from './screens/safety.js';
+import { showAutomationMixin } from './screens/automation.js';
+import safetyService from '../shared/safety/safety-service.js';
+import profilesAutomationService from '../shared/profiles-automation/profiles-automation-service.js';
+import { scheduleDeferredVerificationsOnStartup } from '../shared/verification/startup-deferred.js';
+import { pickLayout, resolveMonitorLayout } from './responsive.js';
+import { debounce } from '../shared/perf/async.js';
 
 class PerformanceModeTUI {
   constructor() {
     this.themeKey = 'dark';
     this.theme = THEMES[this.themeKey];
+    // Startup theming state. `accent` is the distro brand colour, applied to
+    // the default theme on a first run only; the two flags below are what
+    // "first run" and "the user has an opinion" mean in practice.
+    this.accent = null;
+    this.hasSavedConfig = false;
+    this.themeChosenByUser = false;
     this.density = 'detailed';
     this.progressBar = new ProgressBar(BAR_WIDTH.detailed, this.theme);
     this.stats = { cpu: 0, ram: 0, gpu: 0, power: 0, temp: 0 };
@@ -144,10 +174,18 @@ class PerformanceModeTUI {
     this.paletteRequested = false;
     this.onPaletteHotkey = null;
     this._actionHandlers = null;
+    this.terminalLayout = pickLayout();
+    this.onMonitorScreen = false;
+    this._resizeHandler = null;
   }
 
   async init() {
+    // Before loadConfig: a theme saved in the config may be a user theme,
+    // and it has to exist in the roster before that config can select it.
+    await this.loadUserThemeFiles();
     await this.loadConfig();
+    await this.applyDetectedBackground();
+    await this.applyDistroAccent();
     await this.loadKeybindings();
     if (!this.screenReaderMode) {
       process.stdout.write(ALT_SCREEN_ENTER);
@@ -161,11 +199,24 @@ class PerformanceModeTUI {
       await this.loadData();
       this.clearLoading();
       this.showSuccess('System data loaded');
+      scheduleDeferredVerificationsOnStartup({
+        notify: payload => {
+          if (payload.regression) {
+            this.showWarning(`Post-reboot verification failed: ${payload.actionId}`);
+          }
+        },
+      });
+      const recovery = await safetyService.startup();
+      if (recovery?.recovered > 0) {
+        this.showWarning(`Recovered ${recovery.recovered} interrupted safety transaction(s)`);
+      }
+      await profilesAutomationService.startup();
     } catch (error) {
       this.clearLoading();
       this.showError(`Failed to load system data: ${error.message}`);
     }
     this.reportKeybindingWarnings();
+    this.installTerminalResizeWatcher();
 
     this.attachRl();
     process.on('SIGINT', () => this.shutdown());
@@ -176,6 +227,60 @@ class PerformanceModeTUI {
     this.shutdown();
   }
 
+  // Merge ~/.config/performance-mode-manager/themes/*.json into the roster.
+  // A broken file warns and is skipped; it never costs the user the themes
+  // that are fine.
+  async loadUserThemeFiles() {
+    const palettes = await loadUserThemes({
+      fsPromises: fs,
+      directory: USER_THEMES_DIR,
+      reservedKeys: THEME_KEYS,
+      logWarn: message => this.keybindingWarnings.push(message)
+    });
+    registerUserThemes(palettes);
+  }
+
+  // Tint the default theme with the running distro's brand colour, on first
+  // run only. A branded default the user cannot escape is worse than no
+  // branding, so anything that counts as a choice — a saved config, an
+  // explicit theme — turns this off for good.
+  async applyDistroAccent() {
+    if (this.themeChosenByUser) return;
+    let osRelease = null;
+    try {
+      osRelease = await fs.readFile('/etc/os-release', 'utf8');
+    } catch {
+      // Not every Linux ships one, and no distro is not an error.
+      return;
+    }
+    const accent = resolveStartupAccent({
+      osRelease,
+      hasSavedConfig: this.hasSavedConfig,
+      themeChosenByUser: this.themeChosenByUser
+    });
+    if (!accent) return;
+    this.accent = accent;
+    this.setTheme(this.themeKey);
+  }
+
+  // Pick a readable default palette by asking the terminal what colour it
+  // is. Only ever a *default*: a theme the user picked wins, and so does a
+  // terminal that declines to answer (which is most of them).
+  async applyDetectedBackground() {
+    if (this.themeChosenByUser) return;
+    // The notice goes to the gated log rather than the screen: most
+    // terminals never answer OSC 11, so surfacing the fallback in the UI
+    // would warn nearly every user about nothing. PMM_DEBUG=1 brings it back
+    // when someone asks why their theme is dark.
+    const result = await queryTerminalBackground({ logNotice: message => logWarn('[theme]', message) });
+    this.detectedBackground = result;
+    // Only a real answer moves anything, and only towards light: 'dark' is
+    // already the constructor's default, so there is nothing to do for it.
+    if (result.source !== 'osc11' || result.dark) return;
+    this.setTheme('light');
+    this.visualThemeKey = 'light';
+  }
+
   // --- Persistence -----------------------------------------------------------
 
   async loadConfig() {
@@ -183,8 +288,14 @@ class PerformanceModeTUI {
       const raw = await fs.readFile(CONFIG_FILE, 'utf8');
       const config = safeJsonParseObject(raw, null, { label: 'tui-config.json' });
       if (!config) return;
+      // A readable config means this is not a first run, which is what turns
+      // the distro accent off.
+      this.hasSavedConfig = true;
       if (config.theme && THEMES[config.theme]) {
         this.setTheme(config.theme);
+        // A saved theme is a decision the user made; background detection
+        // must not second-guess it on later runs.
+        this.themeChosenByUser = true;
         if (config.theme !== 'no-color') this.visualThemeKey = config.theme;
       }
       if (config.visualTheme && THEMES[config.visualTheme] && config.visualTheme !== 'no-color') {
@@ -322,7 +433,10 @@ class PerformanceModeTUI {
       return true;
     }
     this.themeKey = key;
-    this.theme = THEMES[key];
+    // The distro accent only ever tints a theme the user has not chosen;
+    // withAccent returns null for palettes it must not touch (no-color, user
+    // themes), in which case the theme stands as built.
+    this.theme = (this.accent ? withAccent(key, this.accent) : null) ?? THEMES[key];
     this.progressBar.setTheme(this.theme);
     // Track the latest visual pick so toggling screen-reader mode on and off
     // restores what the user actually chose, not an earlier session's theme.
@@ -456,6 +570,8 @@ class PerformanceModeTUI {
   shutdown() {
     if (this.hasShutDown) return;
     this.hasShutDown = true;
+    safetyService.shutdown();
+    profilesAutomationService.shutdown();
     this.running = false;
     if (this.statsTimer) {
       clearInterval(this.statsTimer);
@@ -890,6 +1006,7 @@ class PerformanceModeTUI {
       ['nav.settings', () => this.showSettings()],
       ['monitor.open', () => this.showSystemMonitor()],
       ['nav.diagnostics', () => this.showDiagnostics()],
+      ['nav.timeline', () => this.showTimeline()],
       ['nav.power', () => this.showPower()],
       ['nav.intelligence', () => this.showIntelligence()],
       ['nav.governance', () => this.showGovernance()],
@@ -900,8 +1017,17 @@ class PerformanceModeTUI {
       ['nav.dependencies', () => this.showDependencies()],
       ['nav.health', () => this.showHealth()],
       ['nav.stability', () => this.showStability()],
+      ['nav.memory', () => this.showMemory()],
+      ['nav.security', () => this.showSecurity()],
       ['nav.psi', () => this.showPsi()],
       ['nav.advanced', () => this.showAdvanced()],
+      ['nav.codex', () => this.showCodex()],
+      ['nav.linuxDeep', () => this.showLinuxDeep()],
+      ['nav.linuxV3', () => this.showLinuxV3()],
+      ['nav.linuxV4', () => this.showLinuxV4()],
+      ['nav.linuxV5', () => this.showLinuxV5()],
+      ['nav.linuxV6', () => this.showLinuxV6()],
+      ['nav.linuxV7', () => this.showLinuxV7()],
       ['help.open', async () => { this.showHelp(); await this.pause(); }],
       ['palette.open', () => this.openPalette()],
       ['data.refresh', () => this.refreshData()],
@@ -913,7 +1039,41 @@ class PerformanceModeTUI {
       ['profile.apply.2', () => this.applyProfile(PROFILE_ORDER[1])],
       ['profile.apply.3', () => this.applyProfile(PROFILE_ORDER[2])],
       ['profile.apply.4', () => this.applyProfile(PROFILE_ORDER[3])],
-      ['profile.apply.5', () => this.applyProfile(PROFILE_ORDER[4])]
+      ['profile.apply.5', () => this.applyProfile(PROFILE_ORDER[4])],
+      ['history.open', () => this.showActionHistory()],
+      ['undo.last', () => this.undoLastAction?.() ?? this.showActionHistory()],
+      ['redo.last', () => this.redoLastAction?.() ?? this.showActionHistory()],
+      ['diff.open', () => this.showSnapshotDiff()],
+      ['profile.quickSwitch', () => this.profileQuickSwitch()],
+      ['wizard.open', () => this.runFirstRunWizard()],
+      ['export.session', () => this.exportSessionReport()],
+      ['optimization.measure', () => this.optimizationMeasure()],
+      ['optimization.recommend', () => this.optimizationRecommend()],
+      ['optimization.preview', () => this.optimizationPreview()],
+      ['optimization.apply', () => this.optimizationApply()],
+      ['optimization.verify', () => this.optimizationVerify()],
+      ['optimization.rollback', () => this.optimizationRollback()],
+      ['optimization.history', () => this.optimizationHistory()],
+      ['optimization.fullCycle', () => this.optimizationFullCycle()],
+      ['optimization.regression', () => this.optimizationRegression()],
+      ['optimization.bisect', () => this.optimizationBisect()],
+      ['optimization.providers', () => this.optimizationProviders()],
+      ['optimization.bootLab', () => this.optimizationBootLab()],
+      ['benchmark.quick', () => this.benchmarkQuick()],
+      ['benchmark.full', () => this.benchmarkFull()],
+      ['benchmark.verify', () => this.benchmarkVerify()],
+      ['benchmark.thermalSoak', () => this.benchmarkThermalSoak()],
+      ['benchmark.profileAb', () => this.benchmarkProfileAb()],
+      ['safety.open', () => this.showSafetyMenu()],
+      ['safety.rollback', () => this.safetyRollback()],
+      ['safety.simulate', () => this.showSafetyMenu()],
+      ['safety.journal', () => this.safetyJournal()],
+      ['automation.open', () => this.showAutomationMenu()],
+      ['automation.preview', () => this.showAutomationMenu()],
+      ['glossary.open', () => this.showGlossary()],
+      ['similarity.open', () => this.showHardwareSimilarity()],
+      ['playbooks.open', () => this.showRecoveryPlaybooks()],
+      ['clipboard.yank', () => this.yankToClipboard?.(this.lastYankText ?? '')],
     ]);
     return this._actionHandlers;
   }
@@ -933,8 +1093,12 @@ class PerformanceModeTUI {
   // screen-reader mode.
   async openPalette() {
     const useRawMode = process.stdin.isTTY && !this.screenReaderMode;
+    // Global search only rides along on the raw-mode palette: the ':' prompt
+    // reads one line and answers once, with nowhere to put results that arrive
+    // afterwards. Actions still work there, which is what that path is for.
+    const searchIndex = useRawMode ? await getDefaultSearchIndex() : null;
     const actionId = useRawMode
-      ? await openCommandPalette(this, 'menu', this.bindings)
+      ? await openCommandPalette(this, 'menu', this.bindings, { searchIndex })
       : await runCommandPrompt(this, 'menu', this.bindings);
     if (!actionId || actionId === 'palette.open') return;
     await this.runAction(actionId);
@@ -1063,7 +1227,13 @@ class PerformanceModeTUI {
       const profile = PROFILES[profileKey];
       const { bold, reset, warning, danger, dim } = this.theme;
 
-      console.log(`\n${warning}${bold}⚠  ${confirmInfo.title || profile?.name}${reset}`);
+      // Same wording and same level as the GUI dialog, because both read them
+      // from risk-levels.js. The label is text first: it still reads on
+      // no-color terminals, where every token below is an empty string.
+      const risk = riskLevelFor(profileKey);
+      const riskColor = this.theme[riskTuiToken(risk)] ?? '';
+      console.log(`\n${riskColor}${bold}${formatRiskLabel(risk)}${reset}`);
+      console.log(`${warning}${bold}⚠  ${confirmInfo.title || profile?.name}${reset}`);
       console.log(`${dim}${confirmInfo.summary}${reset}\n`);
       console.log(`${bold}What will happen:${reset}`);
       (confirmInfo.actions ?? []).forEach(action => console.log(`  ${dim}•${reset} ${action}`));
@@ -1137,10 +1307,35 @@ class PerformanceModeTUI {
 
   // Moved monitorChrome to systemmonitor.js
 
+  installTerminalResizeWatcher() {
+    if (!process.stdout.isTTY || this._resizeHandler) return;
+    this._resizeHandler = debounce(() => {
+      this.terminalLayout = pickLayout({
+        columns: process.stdout.columns,
+        rows: process.stdout.rows,
+      });
+      if (this.onMonitorScreen) {
+        const hinted = resolveMonitorLayout(this.terminalLayout, this.monitorLayout);
+        if (hinted !== this.monitorLayout) this.monitorLayout = hinted;
+        if (this.lastMonitorStats) this.drawMonitorScreen(this.lastMonitorStats);
+      }
+    }, 150);
+    process.stdout.on('resize', this._resizeHandler);
+  }
+
   drawMonitorScreen(stats) {
     const { dim, reset } = this.theme;
-    const columns = process.stdout.columns || 80;
+    this.lastMonitorStats = stats;
+    this.terminalLayout = pickLayout({
+      columns: process.stdout.columns,
+      rows: process.stdout.rows,
+    });
+    const columns = this.terminalLayout.columns;
     const anyEnabled = MONITOR_FIELD_IDS.some(id => this.monitorFields[id]);
+    if (this.onMonitorScreen) {
+      const hinted = resolveMonitorLayout(this.terminalLayout, this.monitorLayout);
+      if (hinted !== this.monitorLayout) this.monitorLayout = hinted;
+    }
 
     // Width has to be settled before the context exists: fields size their own
     // internal columns from it, so handing them a stale budget is what produces
@@ -1179,8 +1374,11 @@ class PerformanceModeTUI {
     chrome.lines.forEach(line => console.log(line));
     this.clickTargets = chrome.targets;
 
-    const rows = process.stdout.rows || 24;
+    const rows = this.terminalLayout.rows;
     const visibleHeight = Math.max(5, rows - chrome.lines.length - 2);
+    if (this.terminalLayout.warning) {
+      console.log(`   ${dim}${this.terminalLayout.warning}${reset}`);
+    }
     this.monitorMaxScroll = Math.max(0, content.length - visibleHeight);
     this.monitorScrollOffset = Math.min(this.monitorScrollOffset, this.monitorMaxScroll);
 
@@ -1305,6 +1503,7 @@ Object.assign(PerformanceModeTUI.prototype,
   showThemeSettingsMixin,
   showSystemMonitorMixin,
   showDiagnosticsMixin,
+  showTimelineMixin,
   showPowerMixin,
   showIntelligenceMixin,
   showStabilityMixin,
@@ -1319,7 +1518,21 @@ Object.assign(PerformanceModeTUI.prototype,
   showDependenciesMixin,
   showCustomModeMixin,
   showSettingsMixin,
-  showConfigPortabilityMixin
+  showConfigPortabilityMixin,
+  showCodexMixin,
+  showLinuxDeepMixin,
+  showLinuxV3Mixin,
+  showLinuxV4Mixin,
+  showLinuxV5Mixin,
+  showLinuxV6Mixin,
+  showLinuxV7Mixin,
+  showMemoryMixin,
+  showSecurityMixin,
+  showQolStackMixin,
+  showOptimizationLoopMixin,
+  showBenchmarkingMixin,
+  showSafetyMixin,
+  showAutomationMixin
 );
 
 const app = new PerformanceModeTUI();

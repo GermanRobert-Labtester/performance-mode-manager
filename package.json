@@ -1,6 +1,6 @@
 {
   "name": "performance-mode-manager-branched",
-  "version": "2.0.0",
+  "version": "0.20.1",
   "description": "Advanced performance manager with GUI & TUI versions",
   "main": "branches/gui/main.js",
   "type": "module",
@@ -8,22 +8,31 @@
     "start": "npm run start:gui",
     "start:gui": "electron branches/gui/main.js",
     "start:tui": "node branches/tui/tui-app.js",
+    "start:headless": "node branches/shared/headless-api.js",
     "start:both": "npm run start:gui & npm run start:tui",
     "start:gui-sudo": "sudo -E node ./node_modules/electron/cli.js --no-sandbox branches/gui/main.js",
     "start:tui-sudo": "sudo node ./branches/tui/tui-app.js",
     "dev:gui": "electron branches/gui/main.js",
     "dev:tui": "node branches/tui/tui-app.js",
     "test": "node --test tests/*.test.js",
+    "test:verification": "node --test tests/action-verification.test.js tests/qol-features.test.js tests/audit-framework.test.js tests/recovery-helpers.test.js",
+    "recover": "node branches/shared/recovery/emergency-recover.js --recover",
     "verify": "./VERIFY.sh",
     "build:gui": "electron-builder",
     "lint": "eslint \"branches/**/*.{js,cjs}\" \"tests/**/*.js\"",
     "format": "prettier --write branches/**/*.js"
   },
   "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@typescript-eslint/eslint-plugin": "^8.64.0",
+    "@typescript-eslint/parser": "^8.64.0",
     "electron": "^28.0.0",
     "electron-builder": "^24.6.0",
     "eslint": "^8.50.0",
-    "prettier": "^3.0.0"
+    "prettier": "^3.0.0",
+    "tsx": "^4.23.1",
+    "typescript": "5.7",
+    "typescript-eslint": "^8.64.0"
   },
   "dependencies": {
     "ps-tree": "^1.1.1"

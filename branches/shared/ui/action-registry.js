@@ -174,6 +174,16 @@ export const ACTIONS = define([
     guiTab: 'diagnostics'
   },
   {
+    id: 'nav.timeline',
+    title: 'Timeline',
+    description: 'Correlate CPU/RAM/GPU/temp spikes with kernel log events',
+    category: 'Navigation',
+    scope: 'menu',
+    priority: 79,
+    surfaces: ['tui', 'gui'],
+    guiTab: 'timeline'
+  },
+  {
     id: 'nav.power',
     title: 'Power',
     description: 'Estimated per-process CPU and GPU power draw',
@@ -273,6 +283,28 @@ export const ACTIONS = define([
     guiTab: 'stability'
   },
   {
+    id: 'nav.memory',
+    title: 'Memory Management',
+    description: 'OOM dashboard, kill timeline, swappiness tuning',
+    category: 'Navigation',
+    defaultKey: 'W',
+    scope: 'menu',
+    priority: 27,
+    surfaces: ['tui', 'gui'],
+    guiTab: 'memory'
+  },
+  {
+    id: 'nav.security',
+    title: 'Security / MAC',
+    description: 'SELinux and AppArmor denial wizard',
+    category: 'Navigation',
+    defaultKey: 'X',
+    scope: 'menu',
+    priority: 26,
+    surfaces: ['tui', 'gui'],
+    guiTab: 'security'
+  },
+  {
     id: 'nav.psi',
     title: 'PSI / Pressure',
     description: 'Stall metrics, cgroups, triggers, correlation',
@@ -293,6 +325,83 @@ export const ACTIONS = define([
     priority: 26,
     surfaces: ['tui', 'gui'],
     guiTab: 'advanced'
+  },
+  {
+    id: 'nav.codex',
+    title: 'Codex Diagnostics',
+    description: 'Deep forensics: sensors, FD leaks, drift, crashes, PMU, plugins',
+    category: 'Navigation',
+    defaultKey: 'e',
+    scope: 'menu',
+    priority: 25,
+    surfaces: ['tui', 'gui'],
+    guiTab: 'codex'
+  },
+  {
+    id: 'nav.linuxDeep',
+    title: 'Linux Deep',
+    description: '160-feature subsystem diagnostics: scheduling, PAM, SSH, quotas, QoS, NUMA, hardening',
+    category: 'Navigation',
+    defaultKey: 'L',
+    scope: 'menu',
+    priority: 24,
+    surfaces: ['tui', 'gui'],
+    guiTab: 'linux-deep'
+  },
+  {
+    id: 'nav.linuxV3',
+    title: 'Linux V3',
+    description: '204-feature V3 brainstorm: architecture, containers, DNS, kernel modules, encryption, cross-subsystem',
+    category: 'Navigation',
+    defaultKey: 'V',
+    scope: 'menu',
+    priority: 23,
+    surfaces: ['tui', 'gui'],
+    guiTab: 'linux-v3'
+  },
+  {
+    id: 'nav.linuxV4',
+    title: 'Linux V4',
+    description: '110-feature V4 brainstorm: Landlock, seccomp, immutable OS, PTP, TLS, networkd, storage fabrics, LSM, eBPF',
+    category: 'Navigation',
+    defaultKey: 'Z',
+    scope: 'menu',
+    priority: 22,
+    surfaces: ['tui', 'gui'],
+    guiTab: 'linux-v4'
+  },
+  {
+    id: 'nav.linuxV5',
+    title: 'Linux V5',
+    description: '240 net-new features: LVM, netfs, D-Bus, keyrings, FIDO2, Bluetooth, USB, HID, camera, graphics, gaming, PCIe, RAS, crypto, Android',
+    category: 'Navigation',
+    defaultKey: 'Y',
+    scope: 'menu',
+    priority: 21,
+    surfaces: ['tui', 'gui'],
+    guiTab: 'linux-v5'
+  },
+  {
+    id: 'nav.linuxV6',
+    title: 'Linux V6',
+    description: '200 desktop/peripheral features: USB, Thunderbolt, Bluetooth, libinput, tablets, webcam, sensors, udev, media, logind, portals, clipboard, MIME, notifications, a11y, FIDO2, secrets, controllers, search, kiosk',
+    category: 'Navigation',
+    defaultKey: 'O',
+    scope: 'menu',
+    priority: 22,
+    surfaces: ['tui', 'gui'],
+    guiTab: 'linux-v6'
+  },
+  {
+    id: 'nav.linuxV7',
+    title: 'Linux V7',
+    description: '200 developer-tools features: strace, perf, eBPF, ftrace, systemd, journal, debuggers, cgroups, namespaces, security, sandbox, networking, storage, containers',
+    category: 'Navigation',
+    defaultKey: 'D',
+    scope: 'menu',
+    priority: 23,
+    surfaces: ['tui', 'gui'],
+    guiTab: 'linux-v7'
   },
   {
     id: 'nav.systemAdmin',
@@ -465,6 +574,347 @@ export const ACTIONS = define([
     defaultKey: 'q',
     scope: 'list',
     priority: 47,
+    surfaces: ['tui']
+  },
+
+  // --- QOL / verification stack -----------------------------------------------
+  {
+    id: 'history.open',
+    title: 'Action History',
+    description: 'Scrollable action log with undo',
+    category: 'Data',
+    defaultKey: 'H',
+    scope: 'global',
+    priority: 55,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'undo.last',
+    title: 'Undo Last Action',
+    description: 'Revert the most recent reversible system change',
+    category: 'Data',
+    defaultKey: 'Ctrl+Z',
+    scope: 'global',
+    priority: 53,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'redo.last',
+    title: 'Redo Last Undo',
+    description: 'Re-apply the change that was just undone',
+    category: 'Data',
+    defaultKey: 'Ctrl+Shift+Z',
+    scope: 'global',
+    priority: 52,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'diff.open',
+    title: 'Snapshot Diff',
+    description: 'Compare two system snapshots across all dimensions',
+    category: 'Data',
+    defaultKey: 'Ctrl+D',
+    scope: 'global',
+    priority: 54,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'profile.quickSwitch',
+    title: 'Quick Profile Switcher',
+    description: 'Switch named optimisation bundles (Battery, Gaming, Audio, …)',
+    category: 'Profiles',
+    defaultKey: 'Ctrl+P',
+    scope: 'global',
+    priority: 58,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'wizard.open',
+    title: 'First-Run Wizard',
+    description: 'Hardware detection, workload classification, baseline capture',
+    category: 'Application',
+    defaultKey: null,
+    scope: 'menu',
+    priority: 20,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'export.session',
+    title: 'Export Session',
+    description: 'Export session report as Markdown, JSON, or HTML',
+    category: 'Data',
+    defaultKey: null,
+    scope: 'global',
+    priority: 35,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'optimization.measure',
+    title: 'Measure System',
+    description: 'Capture baseline metrics and benchmark before optimising',
+    category: 'Optimization Loop',
+    defaultKey: null,
+    scope: 'global',
+    priority: 88,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'optimization.recommend',
+    title: 'Recommend Optimisations',
+    description: 'Hardware-aware recommendations from diagnostics and workload',
+    category: 'Optimization Loop',
+    defaultKey: null,
+    scope: 'global',
+    priority: 87,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'optimization.preview',
+    title: 'Preview Plan',
+    description: 'Dry-run commands, affected services, and rollback steps',
+    category: 'Optimization Loop',
+    defaultKey: null,
+    scope: 'global',
+    priority: 86,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'optimization.apply',
+    title: 'Apply Optimisation',
+    description: 'Transactional apply with verification pipeline',
+    category: 'Optimization Loop',
+    defaultKey: null,
+    scope: 'global',
+    priority: 85,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'optimization.verify',
+    title: 'Verify Impact',
+    description: 'Re-benchmark and score effectiveness after apply',
+    category: 'Optimization Loop',
+    defaultKey: null,
+    scope: 'global',
+    priority: 84,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'optimization.rollback',
+    title: 'Rollback Last Change',
+    description: 'Undo the last verified optimisation attempt',
+    category: 'Optimization Loop',
+    defaultKey: null,
+    scope: 'global',
+    priority: 83,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'optimization.history',
+    title: 'Optimization History',
+    description: 'Timeline of what changed, when, and verification badges',
+    category: 'Optimization Loop',
+    defaultKey: null,
+    scope: 'global',
+    priority: 82,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'optimization.fullCycle',
+    title: 'Run Full Optimisation Cycle',
+    description: 'Measure through verify in one transactional flow',
+    category: 'Optimization Loop',
+    defaultKey: null,
+    scope: 'global',
+    priority: 81,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'optimization.regression',
+    title: 'Detect Performance Regression',
+    description: 'Correlate package updates with benchmark regressions',
+    category: 'Optimization Loop',
+    defaultKey: null,
+    scope: 'global',
+    priority: 80,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'optimization.bisect',
+    title: 'Regression Bisect',
+    description: 'Narrow reversible actions between good and bad timestamps',
+    category: 'Optimization Loop',
+    defaultKey: null,
+    scope: 'global',
+    priority: 79,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'optimization.providers',
+    title: 'List Optimisation Providers',
+    description: 'Builtin and catalog hardware/distro optimisation modules',
+    category: 'Optimization Loop',
+    defaultKey: null,
+    scope: 'global',
+    priority: 78,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'optimization.bootLab',
+    title: 'Boot Performance Lab',
+    description: 'Analyse systemd-analyze boot chain and service delays',
+    category: 'Optimization Loop',
+    defaultKey: null,
+    scope: 'global',
+    priority: 77,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'benchmark.quick',
+    title: 'Quick Benchmark',
+    description: 'CPU microbench, memory bandwidth, and stress-ng cross-check',
+    category: 'Benchmarking',
+    defaultKey: null,
+    scope: 'global',
+    priority: 76,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'benchmark.full',
+    title: 'Full Benchmark Suite',
+    description: 'Storage, network, compilation, launch, and thermal-soak tests',
+    category: 'Benchmarking',
+    defaultKey: null,
+    scope: 'global',
+    priority: 75,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'benchmark.verify',
+    title: 'Verification Benchmark',
+    description: 'Post-change benchmark with thermal soak and confidence scoring',
+    category: 'Benchmarking',
+    defaultKey: null,
+    scope: 'global',
+    priority: 74,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'benchmark.thermalSoak',
+    title: 'Thermal Soak Test',
+    description: 'Sustained load then re-measure to detect throttling',
+    category: 'Benchmarking',
+    defaultKey: null,
+    scope: 'global',
+    priority: 73,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'benchmark.profileAb',
+    title: 'Profile A/B Benchmark',
+    description: 'Alternate profiles across repeated runs to reduce noise',
+    category: 'Benchmarking',
+    defaultKey: null,
+    scope: 'global',
+    priority: 72,
+    surfaces: ['tui', 'gui']
+  },
+
+  // --- Safety & Trust ---------------------------------------------------------
+  {
+    id: 'safety.open',
+    title: 'Safety & Trust',
+    description: 'Rollback, transactions, simulation, and audit journal',
+    category: 'Safety',
+    defaultKey: null,
+    scope: 'global',
+    priority: 88,
+    guiTab: 'safety',
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'safety.rollback',
+    title: 'One-Click Rollback',
+    description: 'Restore the previous known-good configuration',
+    category: 'Safety',
+    defaultKey: null,
+    scope: 'global',
+    priority: 87,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'safety.simulate',
+    title: 'Simulate Profile',
+    description: 'Preview affected settings without applying changes',
+    category: 'Safety',
+    defaultKey: null,
+    scope: 'global',
+    priority: 86,
+    guiTab: 'safety',
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'safety.journal',
+    title: 'Audit Journal',
+    description: 'Append-only history with integrity verification',
+    category: 'Safety',
+    defaultKey: null,
+    scope: 'global',
+    priority: 85,
+    guiTab: 'safety',
+    surfaces: ['tui', 'gui']
+  },
+
+  // --- Profiles & Automation --------------------------------------------------
+  {
+    id: 'automation.open',
+    title: 'Profiles & Automation',
+    description: 'Schedules, triggers, and condition-based profile switching',
+    category: 'Automation',
+    defaultKey: null,
+    scope: 'global',
+    priority: 84,
+    guiTab: 'automation',
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'automation.preview',
+    title: 'Simulate Automation',
+    description: 'Dry-run which automation rules would fire now',
+    category: 'Automation',
+    defaultKey: null,
+    scope: 'global',
+    priority: 83,
+    guiTab: 'automation',
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'glossary.open',
+    title: 'Parameter Glossary',
+    description: 'Inline docs for sysctl keys and kernel parameters',
+    category: 'Help',
+    defaultKey: null,
+    scope: 'global',
+    priority: 25,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'similarity.open',
+    title: 'Hardware Similarity',
+    description: 'Community optimisation confidence for your hardware',
+    category: 'Data',
+    defaultKey: null,
+    scope: 'menu',
+    priority: 22,
+    surfaces: ['tui', 'gui']
+  },
+  {
+    id: 'playbooks.open',
+    title: 'Recovery Playbooks',
+    description: 'Guided recovery steps for known failure scenarios',
+    category: 'Help',
+    defaultKey: null,
+    scope: 'menu',
+    priority: 21,
     surfaces: ['tui']
   }
 ]);
