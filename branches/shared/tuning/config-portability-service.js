@@ -1,31 +1,27 @@
 // Export and import the app's configuration.
 //
-// Export ships three formats, each for a different job:
-//   json — the lossless interchange format; what a script would read.
-//   yaml — the same document, for humans who want to hand-edit before importing.
+// Export ships two formats, each for a different job:
+//   json — the lossless interchange format; what a script would read, and the
+//          only one import accepts.
 //   md   — a human-readable report. Export ONLY: Markdown is prose with tables,
 //          not a config format, so importing it back is not offered rather than
 //          half-supported.
 //
-// Import accepts json and yaml. Both parse to the same document shape, so a
-// round-trip through either is identical (a test pins this) — which format the
-// user happened to pick must never change what they get back.
+// JSON only, deliberately: this repo ships exactly one runtime dependency
+// (ps-tree), and a YAML parser is not worth a second one.
 //
 // Pure: this module builds and parses strings. It never touches the filesystem,
 // so it is testable without one and either frontend can own its own I/O.
 
-import yaml from 'js-yaml';
-
 /** Bumped when the document shape changes incompatibly. */
 export const EXPORT_SCHEMA_VERSION = 1;
 
-export const EXPORT_FORMATS = Object.freeze(['json', 'yaml', 'md']);
-export const IMPORT_FORMATS = Object.freeze(['json', 'yaml']);
+export const EXPORT_FORMATS = Object.freeze(['json', 'md']);
+export const IMPORT_FORMATS = Object.freeze(['json']);
 
 /**
  * Refuse anything larger than this before handing it to a parser. A real export
- * is a few KB; a megabyte of YAML is a mistake or an attack (YAML's alias
- * expansion can turn a small file into an enormous object graph).
+ * is a few KB; a megabyte of "JSON" is a mistake or an attack.
  */
 export const MAX_IMPORT_BYTES = 1_000_000;
 
@@ -62,15 +58,15 @@ const APPLYABLE_KEYS = Object.freeze([
 // reported slightly differently across kernels and a 2% delta is not news.
 const MEMORY_TOLERANCE = 0.1;
 
-const FORMAT_EXTENSIONS = Object.freeze({ json: 'json', yaml: 'yaml', md: 'md' });
+const FORMAT_EXTENSIONS = Object.freeze({ json: 'json', md: 'md' });
 
 const isPlainObject = value => Boolean(value)
   && typeof value === 'object'
   && !Array.isArray(value);
 
-// Deep clone that drops prototype-polluting keys. Both JSON.parse and
-// yaml.load can produce a literal "__proto__" key, and assigning it later is
-// what turns a config file into a prototype-pollution vector.
+// Deep clone that drops prototype-polluting keys. JSON.parse can produce a
+// literal "__proto__" key, and assigning it later is what turns a config file
+// into a prototype-pollution vector.
 function sanitize(value) {
   if (Array.isArray(value)) return value.map(sanitize);
   if (!isPlainObject(value)) return value;
@@ -128,7 +124,7 @@ function toMarkdown(doc) {
     `Exported ${doc.exportedAt} by version ${doc.application?.version ?? 'unknown'}.`,
     '',
     '> This is a human-readable report. To move settings to another machine,',
-    '> export as JSON or YAML instead — Markdown cannot be imported back.',
+    '> export as JSON instead — Markdown cannot be imported back.',
     ''
   ];
 
@@ -147,7 +143,7 @@ function toMarkdown(doc) {
 
 /**
  * @param {object} doc from buildExportDocument
- * @param {'json'|'yaml'|'md'} format
+ * @param {'json'|'md'} format
  * @returns {string}
  * @throws on an unknown format — guessing would write a file the user cannot use.
  */
@@ -156,7 +152,6 @@ export function serializeExport(doc, format) {
     throw new Error(`Unknown export format "${format}". Expected one of: ${EXPORT_FORMATS.join(', ')}.`);
   }
   if (format === 'json') return `${JSON.stringify(doc, null, 2)}\n`;
-  if (format === 'yaml') return yaml.dump(doc, { indent: 2, lineWidth: 100, noRefs: true });
   return toMarkdown(doc);
 }
 
@@ -167,9 +162,8 @@ export function formatForFilename(format) {
 
 function detectFormat(text) {
   const trimmed = text.trimStart();
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) return 'json';
   if (trimmed.startsWith('#')) return 'md';
-  return 'yaml';
+  return 'json';
 }
 
 /**
@@ -192,7 +186,7 @@ export function parseImport(text, format = null) {
   if (resolved === 'md') {
     return {
       document: null,
-      errors: ['Markdown exports are human-readable reports and cannot be imported. Use the JSON or YAML export instead.']
+      errors: ['Markdown exports are human-readable reports and cannot be imported. Use the JSON export instead.']
     };
   }
   if (!IMPORT_FORMATS.includes(resolved)) {
@@ -201,11 +195,9 @@ export function parseImport(text, format = null) {
 
   let parsed;
   try {
-    // yaml.load handles JSON too (JSON is a YAML subset) but the explicit split
-    // keeps error messages accurate about what the user actually gave us.
-    parsed = resolved === 'json' ? JSON.parse(text) : yaml.load(text);
+    parsed = JSON.parse(text);
   } catch (error) {
-    return { document: null, errors: [`Could not parse the file as ${resolved.toUpperCase()}: ${error.message}`] };
+    return { document: null, errors: [`Could not parse the file as JSON: ${error.message}`] };
   }
 
   if (!isPlainObject(parsed)) {

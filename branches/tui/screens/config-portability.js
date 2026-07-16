@@ -29,8 +29,7 @@ import { THEMES } from '../themes.js';
 
 const FORMAT_CHOICES = {
   1: 'json',
-  2: 'yaml',
-  3: 'md'
+  2: 'md'
 };
 
 // Refuse a path that escapes the user's home or points at a device/symlink
@@ -81,10 +80,9 @@ export const showConfigPortabilityMixin = {
     const { bold, dim, reset, primary } = this.theme;
     console.log(`\n${bold}Export configuration${reset}`);
     console.log(`  ${dim}1.${reset} JSON  ${dim}— lossless, for moving settings to another machine${reset}`);
-    console.log(`  ${dim}2.${reset} YAML  ${dim}— the same data, easier to hand-edit${reset}`);
-    console.log(`  ${dim}3.${reset} Markdown ${dim}— a readable report (cannot be imported back)${reset}`);
+    console.log(`  ${dim}2.${reset} Markdown ${dim}— a readable report (cannot be imported back)${reset}`);
 
-    const choice = this.sanitizeInput(await this.ask(`${primary}Format [1-3, Enter to cancel]: ${reset}`));
+    const choice = this.sanitizeInput(await this.ask(`${primary}Format [1-2, Enter to cancel]: ${reset}`));
     if (choice === '') return { changed: false };
     const format = FORMAT_CHOICES[choice];
     if (!format || !EXPORT_FORMATS.includes(format)) {
@@ -121,7 +119,7 @@ export const showConfigPortabilityMixin = {
   async importConfiguration() {
     const { bold, dim, reset, warning, primary } = this.theme;
     console.log(`\n${bold}Import configuration${reset}`);
-    console.log(`${dim}Accepts a JSON or YAML export. Markdown exports are reports and cannot be imported.${reset}`);
+    console.log(`${dim}Accepts a JSON export. Markdown exports are reports and cannot be imported.${reset}`);
 
     const answer = this.sanitizeInput(await this.ask(`${primary}File to import [Enter to cancel]: ${reset}`), { maxLength: 400 });
     if (answer === '') return { changed: false };
@@ -135,7 +133,7 @@ export const showConfigPortabilityMixin = {
       return { blocked: `Could not read ${source}: ${error.message}` };
     }
 
-    const format = source.endsWith('.json') ? 'json' : source.endsWith('.yaml') || source.endsWith('.yml') ? 'yaml' : null;
+    const format = source.endsWith('.json') ? 'json' : null;
     const { document, errors } = parseImport(text, format);
     if (!document) return { blocked: errors[0] ?? 'The file could not be read as a configuration export.' };
 

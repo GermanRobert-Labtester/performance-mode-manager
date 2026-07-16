@@ -26,7 +26,6 @@
     "prettier": "^3.0.0"
   },
   "dependencies": {
-    "js-yaml": "^4.3.0",
     "ps-tree": "^1.1.1"
   },
   "keywords": [
