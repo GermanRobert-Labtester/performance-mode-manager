@@ -13,9 +13,17 @@ function userCgroupBase(uid = process.getuid()) {
   return `/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service`;
 }
 
-function limitCgroupPath(pid, uid = process.getuid()) {
-  const safePid = Number.parseInt(String(pid), 10);
+export function normalizeCgroupPid(pid) {
+  const safePid = typeof pid === 'number'
+    ? pid
+    : (typeof pid === 'string' && /^\d+$/.test(pid) ? Number(pid) : Number.NaN);
   if (!Number.isSafeInteger(safePid) || safePid <= 1) return null;
+  return safePid;
+}
+
+export function limitCgroupPath(pid, uid = process.getuid()) {
+  const safePid = normalizeCgroupPid(pid);
+  if (safePid == null) return null;
   return `${userCgroupBase(uid)}/pmm-limit-${safePid}`;
 }
 
@@ -76,7 +84,8 @@ export class CgroupLimitsService {
   async applyProcessLimits(pid, limits) {
     const validation = this.validateLimits(limits);
     if (!validation.ok) return { success: false, error: validation.error };
-    const cgroupPath = limitCgroupPath(pid);
+    const numericPid = normalizeCgroupPid(pid);
+    const cgroupPath = limitCgroupPath(numericPid);
     if (!cgroupPath) return { success: false, error: 'Invalid PID' };
 
     try {
@@ -89,11 +98,11 @@ export class CgroupLimitsService {
       if (validation.memoryMb != null) {
         await fs.writeFile(`${cgroupPath}/memory.max`, `${Math.round(validation.memoryMb)}M`, 'utf8');
       }
-      await fs.writeFile(`${cgroupPath}/cgroup.procs`, `${pid}\n`, 'utf8');
+      await fs.writeFile(`${cgroupPath}/cgroup.procs`, `${numericPid}\n`, 'utf8');
 
-      const persisted = loadPersistedLimits().filter(entry => entry.pid !== pid);
+      const persisted = loadPersistedLimits().filter(entry => entry.pid !== numericPid);
       persisted.push({
-        pid,
+        pid: numericPid,
         cpuCores: validation.cpuCores,
         memoryMb: validation.memoryMb,
         updatedAt: Date.now(),
@@ -110,9 +119,9 @@ export class CgroupLimitsService {
   // delegation root first. Best-effort: the JSON is always pruned even if the
   // process already exited and the kernel auto-removed the (empty) cgroup.
   async removeProcessLimits(pid) {
-    const cgroupPath = limitCgroupPath(pid);
+    const numericPid = normalizeCgroupPid(pid);
+    const cgroupPath = limitCgroupPath(numericPid);
     if (!cgroupPath) return { success: false, error: 'Invalid PID' };
-    const numericPid = Number.parseInt(String(pid), 10);
     const errors = [];
     try {
       assertUserCgroupPath(cgroupPath);

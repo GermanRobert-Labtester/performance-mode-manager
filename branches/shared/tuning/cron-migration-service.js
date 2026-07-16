@@ -1,11 +1,9 @@
 // Cron-to-systemd timer migration assistant.
 import fs from 'fs/promises';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import { parseCronLine, buildCronMigrationUnits } from '../monitoring/systemd-intelligence.js';
 import { writePrivilegedFile } from './privileged-file-write.js';
 
-const execFileAsync = promisify(execFile);
 
 const CRON_SOURCES = [
   { path: '/etc/crontab', type: 'system' },

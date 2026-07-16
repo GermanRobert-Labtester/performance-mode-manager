@@ -8,12 +8,22 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 
+const SYSTEM_WRITE_ROOTS = Object.freeze(['/etc/', '/proc/sys/', '/sys/']);
+
 function isSafeAbsolutePath(destPath) {
-  return typeof destPath === 'string'
-    && destPath.startsWith('/')
-    && !destPath.includes('\0')
-    && !destPath.includes('\n')
-    && destPath.length < 512;
+  if (typeof destPath !== 'string'
+    || !path.posix.isAbsolute(destPath)
+    || destPath.includes('\0')
+    || destPath.includes('\n')
+    || destPath.length >= 512) {
+    return false;
+  }
+
+  // Do not let a seemingly safe prefix escape through normalisation. This is
+  // defence in depth for callers that construct a destination from input.
+  const normalized = path.posix.normalize(destPath);
+  if (normalized !== destPath || normalized === '/') return false;
+  return SYSTEM_WRITE_ROOTS.some(root => normalized.startsWith(root));
 }
 
 /**

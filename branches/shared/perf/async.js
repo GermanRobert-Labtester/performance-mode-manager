@@ -40,6 +40,9 @@ export function throttle(fn, intervalMs = 100, { leading = true, trailing = true
   };
   const throttled = (...args) => {
     const now = Date.now();
+    // With leading disabled, the first call opens the window without invoking;
+    // the trailing branch below then schedules it so the call is never lost.
+    if (last === 0 && !leading) last = now;
     const remaining = intervalMs - (now - last);
     pendingArgs = args;
     if (remaining <= 0 || last === 0) {
@@ -47,12 +50,8 @@ export function throttle(fn, intervalMs = 100, { leading = true, trailing = true
         clearTimeout(timer);
         timer = null;
       }
-      if (leading || last !== 0) {
-        pendingArgs = null;
-        invoke(args);
-      } else {
-        last = now;
-      }
+      pendingArgs = null;
+      invoke(args);
       return;
     }
     if (trailing && !timer) {
@@ -96,33 +95,43 @@ export function coalesceAsync(fn, { waitMs = 16 } = {}) {
   let timer = null;
   let pending = null;
   let inflight = null;
+  // One shared promise per coalescing window. Earlier versions created a new
+  // promise per call and cancelled the previous call's timer, which left every
+  // superseded caller's promise permanently unsettled.
+  let waiting = null;
   return function coalesced(...args) {
     pending = args;
     if (inflight) return inflight;
-    return new Promise((resolve, reject) => {
-      const run = () => {
-        timer = null;
-        const a = pending;
-        pending = null;
-        inflight = Promise.resolve()
-          .then(() => fn.apply(this, a))
-          .then(value => {
-            inflight = null;
-            if (pending) {
-              // Another call arrived while we were running — schedule again.
-              return coalesced.apply(this, pending).then(resolve, reject);
-            }
-            resolve(value);
-          })
-          .catch(error => {
-            inflight = null;
-            reject(error);
-          });
-      };
-      clearTimeout(timer);
-      timer = setTimeout(run, waitMs);
-      timer.unref?.();
-    });
+    if (!waiting) {
+      let resolve, reject;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      waiting = { promise, resolve, reject };
+    }
+    const settled = waiting;
+    const run = () => {
+      timer = null;
+      waiting = null;
+      const a = pending;
+      pending = null;
+      inflight = Promise.resolve()
+        .then(() => fn.apply(this, a))
+        .then(value => {
+          inflight = null;
+          if (pending) {
+            // Another call arrived while we were running — schedule again.
+            return coalesced.apply(this, pending).then(settled.resolve, settled.reject);
+          }
+          settled.resolve(value);
+        })
+        .catch(error => {
+          inflight = null;
+          settled.reject(error);
+        });
+    };
+    clearTimeout(timer);
+    timer = setTimeout(run, waitMs);
+    timer.unref?.();
+    return waiting.promise;
   };
 }
 

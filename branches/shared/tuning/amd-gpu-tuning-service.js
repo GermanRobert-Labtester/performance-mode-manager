@@ -1,6 +1,7 @@
 // AMDGPU power/performance level controls via DRM sysfs.
 import fs from 'fs/promises';
 import { assertSafeSystemPath } from '../safe-path.js';
+import { writePrivilegedFile } from './privileged-file-write.js';
 
 const DPM_LEVELS = new Set(['auto', 'low', 'high', 'manual', 'profile_standard', 'profile_min_sclk', 'profile_min_mclk', 'profile_peak']);
 
@@ -26,11 +27,7 @@ export class AmdGpuTuningService {
     try {
       assertSafeSystemPath(target, { forWrite: true });
       if (authSession) {
-        const shellTarget = target.replace(/'/g, `'\\''`);
-        const result = await authSession.runPrivileged('sh', [
-          '-c',
-          `printf '%s\\n' '${validated}' > '${shellTarget}'`,
-        ]);
+        const result = await writePrivilegedFile(authSession, target, `${validated}\n`);
         if (result?.success === false) {
           return { success: false, error: result.stderr || 'Privileged write failed' };
         }

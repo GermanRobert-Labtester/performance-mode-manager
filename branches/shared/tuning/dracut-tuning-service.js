@@ -1,4 +1,5 @@
 // Apply dracut optimized.conf and optional initramfs regeneration.
+import os from 'os';
 import bootOptimization from '../monitoring/boot-optimization-service.js';
 import { writePrivilegedFile } from './privileged-file-write.js';
 
@@ -42,9 +43,9 @@ export class DracutTuningService {
 
   async regenerateInitramfs(authSession) {
     if (!authSession) return { success: false, error: 'Authentication required' };
-    const kernel = await authSession.runPrivileged('bash', ['-c', 'uname -r']);
-    if (kernel.success === false) return { success: false, error: 'Cannot detect running kernel' };
-    const kver = (kernel.stdout ?? '').trim();
+    // os.release() is the same string `uname -r` prints — no root shell needed.
+    const kver = os.release().trim();
+    if (!/^[\w.+-]+$/.test(kver)) return { success: false, error: 'Cannot detect running kernel' };
     const result = await authSession.runPrivileged('dracut', ['-f', `--kver=${kver}`]);
     if (result.success === false) {
       return authSession.runPrivileged('kernel-install', ['dracut', kver]);

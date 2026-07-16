@@ -27,6 +27,9 @@ export const showSettingsMixin = {
       { key: '7', label: 'Layout', value: layoutName, hint: 'panel arrangement' },
       { key: '8', label: 'Legend', value: this.monitorLegend, hint: 'field key position' },
       { key: '9', label: 'Process view', value: viewName, hint: 'process panel columns' },
+      { section: 'Configuration' },
+      { key: 'e', label: 'Export configuration', value: '', hint: 'JSON, YAML or Markdown' },
+      { key: 'm', label: 'Import configuration', value: '', hint: 'from a JSON or YAML export' },
       { section: 'Maintenance' },
       { key: '0', label: 'Reset all to defaults', value: '', hint: 'theme, density, monitor settings' },
     ];
@@ -70,6 +73,10 @@ export const showSettingsMixin = {
           changed: true,
           message: `Process view: ${PROCESS_VIEWS.find(v => v.id === this.processView)?.label ?? this.processView}`
         };
+      case 'e':
+        return this.exportConfiguration();
+      case 'm':
+        return this.importConfiguration();
       case '0':
         return this.resetSettingsToDefaults();
       default:

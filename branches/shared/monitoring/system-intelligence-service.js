@@ -1,6 +1,5 @@
 // Read-only system intelligence for GUI, TUI, and Diagnosis.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import dns from 'dns/promises';
 import fs from 'fs/promises';
 import os from 'os';
@@ -62,7 +61,6 @@ import {
   NETWORK_SYSCTL_DEFAULTS,
 } from './network-intelligence.js';
 
-const execFileAsync = promisify(execFile);
 const HISTORY_DIR = path.join(os.homedir(), '.config', 'performance-mode-manager');
 const BOOT_HISTORY_FILE = path.join(HISTORY_DIR, 'boot-history.json');
 const BOOT_PLOT_FILE = path.join(HISTORY_DIR, 'boot-plot.svg');

@@ -256,7 +256,7 @@ export function compareHardware(exported, current) {
 
   if (differs(exported.gpuVendor, current.gpuVendor)) {
     warnings.push(
-      `The profile targets a ${exported.gpuVendor} GPU; this system has ${current.gpuVendor}. `
+      `The profile targets ${exported.gpuVendor} graphics; this system has ${current.gpuVendor}. `
       + `GPU power limit and DPM settings will be ignored.`
     );
   }

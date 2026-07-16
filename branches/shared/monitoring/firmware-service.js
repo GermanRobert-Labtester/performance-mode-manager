@@ -1,6 +1,5 @@
 // Unified firmware update dashboard, OEM hints, NVIDIA firmware, staging orchestration.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import { warn as logWarn } from '../log.js';
 import {
   normalizeFwupdDevice,
@@ -17,7 +16,6 @@ import firmwareValidation from './firmware-validation-service.js';
 import platformService from './platform-service.js';
 import { safeJsonParseObject } from '../safe-json.js';
 
-const execFileAsync = promisify(execFile);
 
 async function commandAvailable(binary) {
   try {

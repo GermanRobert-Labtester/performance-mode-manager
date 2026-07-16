@@ -1,6 +1,5 @@
 // Pending package upgrade analysis and boot-impact prediction.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import { warn as logWarn } from '../log.js';
 import { parseSystemdAnalyzeTime } from './boot-intelligence.js';
 import {
@@ -9,7 +8,6 @@ import {
   predictUpgradeBootImpact,
 } from './package-upgrade-intelligence.js';
 
-const execFileAsync = promisify(execFile);
 
 async function commandAvailable(binary) {
   try {

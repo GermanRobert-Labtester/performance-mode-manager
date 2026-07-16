@@ -1,6 +1,5 @@
 // PSI-triggered remediation: renice, ionice, drop_caches, zram hint, oomd-style kill.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import monitor from '../monitoring/monitor-service.js';
 import tuning from './tuning-service.js';
@@ -9,8 +8,8 @@ import { PRIORITY_RULES } from '../monitoring/desktop-stability-intelligence.js'
 import { pickOomdKillCandidate, PSI_REMEDIATION_ACTIONS } from '../monitoring/psi-intelligence.js';
 import { isProtectedProcessName } from './process-policy.js';
 import { assertSafeSystemPath } from '../safe-path.js';
+import { writePrivilegedFile } from './privileged-file-write.js';
 
-const execFileAsync = promisify(execFile);
 
 export class PsiTuningService {
   async applyRemediation(actionId, authSession = null) {
@@ -48,6 +47,9 @@ export class PsiTuningService {
       const result = await desktopStabilityTuning.applyProcessNice(proc.pid, Math.min(19, (proc.nice ?? 0) + 5), authSession);
       results.push({ pid: proc.pid, name: proc.name, ...result });
     }
+    if (results.length === 0) {
+      return { success: false, action: 'renice_background', results, error: 'No matching background processes to renice' };
+    }
     const ok = results.some(r => r.success);
     return { success: ok, action: 'renice_background', results };
   }
@@ -62,6 +64,9 @@ export class PsiTuningService {
       const result = await desktopStabilityTuning.applyProcessIonice(proc.pid, 3, 7, authSession);
       results.push({ pid: proc.pid, name: proc.name, ...result });
     }
+    if (results.length === 0) {
+      return { success: false, action: 'ionice_idle', results, error: 'No matching I/O-heavy background processes found' };
+    }
     const ok = results.some(r => r.success);
     return { success: ok, action: 'ionice_idle', results };
   }
@@ -73,7 +78,9 @@ export class PsiTuningService {
       return { success: true, action: 'drop_caches' };
     } catch (error) {
       if (!authSession) return { success: false, error: error?.message || String(error) };
-      return authSession.runPrivileged('bash', ['-c', 'echo 1 > /proc/sys/vm/drop_caches']);
+      const write = await writePrivilegedFile(authSession, '/proc/sys/vm/drop_caches', '1\n');
+      if (write.success === false) return write;
+      return { success: true, action: 'drop_caches' };
     }
   }
 

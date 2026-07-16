@@ -11,6 +11,7 @@ export class PsiTriggerService {
     this.running = false;
     this.lastFired = new Map();
     this.listeners = new Set();
+    this.tickInFlight = false;
   }
 
   on(event, handler) {
@@ -29,6 +30,10 @@ export class PsiTriggerService {
   }
 
   async tick() {
+    // Ticks run every second; under the very stall conditions PSI monitors, a
+    // tick can outlast the interval. Skip instead of piling up concurrent runs.
+    if (this.tickInFlight) return;
+    this.tickInFlight = true;
     try {
       const system = await psiService.readSystemPressure();
       const triggers = psiService.loadTriggers();
@@ -49,6 +54,8 @@ export class PsiTriggerService {
       await psiService.appendHistorySample(system);
     } catch (error) {
       logWarn('PSI trigger tick failed:', error?.message || error);
+    } finally {
+      this.tickInFlight = false;
     }
   }
 
@@ -65,6 +72,11 @@ export class PsiTriggerService {
       clearInterval(this.timer);
       this.timer = null;
     }
+    // History is buffered in memory between periodic flushes — persist what
+    // we have on shutdown (best-effort; the app may be quitting).
+    psiService.flushHistory().catch(error => {
+      logWarn('PSI history flush on stop failed:', error?.message || error);
+    });
   }
 }
 

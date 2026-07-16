@@ -5,11 +5,15 @@
 // policy file: a graphical askpass helper (ksshaskpass) plus sudo's own
 // timestamp cache is enough, with pkexec as a fallback when no askpass
 // helper is installed.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 
-const execFileAsync = promisify(execFile);
+// Interactive and privileged execs must never inherit exec.js's 8 s default
+// timeout: it would kill an askpass/polkit dialog the user is still typing
+// into, and would kill long privileged commands (dracut, fwupdmgr,
+// kernel-install) mid-flight. `timeout: 0` disables the bound while keeping
+// the wrapper's generous maxBuffer.
+const NO_TIMEOUT = Object.freeze({ timeout: 0 });
 
 const ASKPASS_CANDIDATES = [
   '/usr/bin/ksshaskpass',
@@ -46,11 +50,14 @@ export class SensitiveAuthSession {
   }
 
   async execSudo(args, env) {
-    return execFileAsync('sudo', args, env ? { env: { ...process.env, ...env } } : undefined);
+    return execFileAsync('sudo', args, {
+      ...NO_TIMEOUT,
+      ...(env ? { env: { ...process.env, ...env } } : {}),
+    });
   }
 
   async execPkexec(args) {
-    return execFileAsync('pkexec', args);
+    return execFileAsync('pkexec', args, NO_TIMEOUT);
   }
 
   // Forces a fresh authentication — invalidates any cached sudo credential

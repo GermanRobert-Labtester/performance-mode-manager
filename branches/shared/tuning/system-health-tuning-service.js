@@ -1,12 +1,11 @@
 // Mutations: journal vacuum, journald limits, USB autosuspend, coredumps, MOTD, package cleanup, DoT.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { recommendDnsOverTls } from '../monitoring/system-health-intelligence.js';
+import { writePrivilegedFile } from './privileged-file-write.js';
 
-const execFileAsync = promisify(execFile);
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'performance-mode-manager');
 const MOTD_PATH = path.join(CONFIG_DIR, 'pmm-health-motd.sh');
 const MOTD_PROFILE_D = '/etc/profile.d/pmm-health-motd.sh';
@@ -44,12 +43,11 @@ export class SystemHealthTuningService {
       return { success: true, path: dropIn };
     } catch (error) {
       if (!authSession) return { success: false, error: error?.message || String(error) };
-      const tmp = path.join(CONFIG_DIR, 'journald-limits.conf');
-      await fs.mkdir(CONFIG_DIR, { recursive: true });
-      await fs.writeFile(tmp, content, 'utf8');
-      const result = await authSession.runPrivileged('bash', ['-c',
-        `mkdir -p ${dropInDir} && cp ${tmp} ${dropIn} && systemctl restart systemd-journald`]);
-      return result?.success ? { success: true, path: dropIn } : result;
+      const write = await writePrivilegedFile(authSession, dropIn, content, { mkdirParent: true });
+      if (write.success === false) return write;
+      const restart = await authSession.runPrivileged('systemctl', ['restart', 'systemd-journald']);
+      if (restart.success === false) return restart;
+      return { success: true, path: dropIn };
     }
   }
 
@@ -63,9 +61,10 @@ export class SystemHealthTuningService {
       return { success: true, path: sysfsPath, control };
     } catch (error) {
       if (!authSession) return { success: false, error: error?.message || String(error) };
-      // control ($1) and the validated path ($2) are passed as argv — never
-      // interpolated into the root shell string.
-      return authSession.runPrivileged('bash', ['-c', 'printf "%s" "$1" > "$2"', 'pmm-usb', control, sysfsPath]);
+      const write = await writePrivilegedFile(authSession, sysfsPath, `${control}\n`);
+      return write.success === false
+        ? write
+        : { success: true, path: sysfsPath, control };
     }
   }
 
@@ -83,10 +82,11 @@ export class SystemHealthTuningService {
       return { success: true, path: rulePath };
     } catch (error) {
       if (!authSession) return { success: false, error: error?.message || String(error) };
-      const tmp = path.join(CONFIG_DIR, `usb-${deviceKey}.rules`);
-      await fs.writeFile(tmp, rule, 'utf8');
-      return authSession.runPrivileged('bash', ['-c',
-        `cp ${tmp} ${rulePath} && udevadm control --reload-rules`]);
+      const write = await writePrivilegedFile(authSession, rulePath, rule);
+      if (write.success === false) return write;
+      const reload = await authSession.runPrivileged('udevadm', ['control', '--reload-rules']);
+      if (reload.success === false) return reload;
+      return { success: true, path: rulePath };
     }
   }
 
@@ -115,10 +115,9 @@ export class SystemHealthTuningService {
       return { success: true, path: dropIn };
     } catch (error) {
       if (!authSession) return { success: false, error: error?.message || String(error) };
-      const tmp = path.join(CONFIG_DIR, 'coredump-limits.conf');
-      await fs.writeFile(tmp, content, 'utf8');
-      return authSession.runPrivileged('bash', ['-c',
-        `mkdir -p /etc/systemd/coredump.conf.d && cp ${tmp} ${dropIn}`]);
+      const write = await writePrivilegedFile(authSession, dropIn, content, { mkdirParent: true });
+      if (write.success === false) return write;
+      return { success: true, path: dropIn };
     }
   }
 
@@ -134,11 +133,15 @@ export class SystemHealthTuningService {
       if (!authSession) {
         return { success: true, path: MOTD_PATH, note: 'User copy only — install to /etc/profile.d/ requires root.' };
       }
-      const result = await authSession.runPrivileged('bash', ['-c',
-        `cp ${MOTD_PATH} ${MOTD_PROFILE_D} && chmod 755 ${MOTD_PROFILE_D}`]);
-      return result?.success
-        ? { success: true, path: MOTD_PROFILE_D, userCopy: MOTD_PATH }
-        : { success: true, path: MOTD_PATH, note: 'Profile.d install failed — user copy available.' };
+      const write = await writePrivilegedFile(authSession, MOTD_PROFILE_D, body);
+      if (write.success === false) {
+        return { success: true, path: MOTD_PATH, note: 'Profile.d install failed — user copy available.' };
+      }
+      const chmod = await authSession.runPrivileged('chmod', ['755', MOTD_PROFILE_D]);
+      if (chmod.success === false) {
+        return { success: true, path: MOTD_PATH, note: 'Profile.d chmod failed — user copy available.' };
+      }
+      return { success: true, path: MOTD_PROFILE_D, userCopy: MOTD_PATH };
     }
   }
 
@@ -165,10 +168,11 @@ export class SystemHealthTuningService {
       return { success: true, path: dropIn, provider };
     } catch (error) {
       if (!authSession) return { success: false, error: error?.message || String(error) };
-      const tmp = path.join(CONFIG_DIR, 'resolved-dot.conf');
-      await fs.writeFile(tmp, content, 'utf8');
-      return authSession.runPrivileged('bash', ['-c',
-        `mkdir -p /etc/systemd/resolved.conf.d && cp ${tmp} ${dropIn} && systemctl restart systemd-resolved`]);
+      const write = await writePrivilegedFile(authSession, dropIn, content, { mkdirParent: true });
+      if (write.success === false) return write;
+      const restart = await authSession.runPrivileged('systemctl', ['restart', 'systemd-resolved']);
+      if (restart.success === false) return restart;
+      return { success: true, path: dropIn, provider };
     }
   }
 }

@@ -1,9 +1,6 @@
 // Apply watchdog/panic sysctls, scheduler presets, nice/ionice/cpulimit, systemd watchdog drop-in.
 import fs from 'fs/promises';
-import os from 'os';
-import path from 'path';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import kernelTuning from '../monitoring/kernel-tuning-service.js';
 import {
   WATCHDOG_SYSCTLS,
@@ -11,12 +8,27 @@ import {
   SCHEDULER_PRESETS,
 } from '../monitoring/desktop-stability-intelligence.js';
 import { assertSafeSystemPath } from '../safe-path.js';
+import { writePrivilegedFile } from './privileged-file-write.js';
 
-const execFileAsync = promisify(execFile);
-const CONFIG_DIR = path.join(os.homedir(), '.config', 'performance-mode-manager');
 
 const ALLOWED_WATCHDOG = new Set(WATCHDOG_SYSCTLS.map(r => r.key));
 const ALLOWED_PANIC = new Set(PANIC_SYSCTLS.map(r => r.key));
+
+function safeProcessPid(pid) {
+  const value = typeof pid === 'number'
+    ? pid
+    : (typeof pid === 'string' && /^\d+$/.test(pid) ? Number(pid) : Number.NaN);
+  return Number.isSafeInteger(value) && value > 1 ? value : null;
+}
+
+function safeNumber(value, { integer = false } = {}) {
+  const numeric = typeof value === 'number'
+    ? value
+    : (typeof value === 'string' && /^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value)
+      ? Number(value)
+      : Number.NaN);
+  return Number.isFinite(numeric) && (!integer || Number.isInteger(numeric)) ? numeric : null;
+}
 
 export class DesktopStabilityTuningService {
   async applyKernelSysctl(key, value, allowlist, authSession = null) {
@@ -36,9 +48,10 @@ export class DesktopStabilityTuningService {
       return { success: true, key, value: n };
     } catch (error) {
       if (!authSession) return { success: false, error: error?.message || String(error) };
-      // Value ($1) and the validated path ($2) are passed as argv — never
-      // interpolated into the root shell string.
-      return authSession.runPrivileged('bash', ['-c', 'printf "%s\\n" "$1" > "$2"', 'pmm-sysctl', String(n), safe]);
+      const write = await writePrivilegedFile(authSession, safe, `${n}\n`);
+      return write.success === false
+        ? write
+        : { success: true, key, value: n };
     }
   }
 
@@ -68,10 +81,10 @@ export class DesktopStabilityTuningService {
   }
 
   async applyProcessNice(pid, nice, authSession = null) {
-    const p = Number.parseInt(pid, 10);
-    const n = Number.parseInt(nice, 10);
-    if (!Number.isSafeInteger(p) || p <= 1) return { success: false, error: 'Invalid pid' };
-    if (!Number.isFinite(n) || n < -20 || n > 19) return { success: false, error: 'Invalid nice (-20..19)' };
+    const p = safeProcessPid(pid);
+    const n = safeNumber(nice, { integer: true });
+    if (p == null) return { success: false, error: 'Invalid pid' };
+    if (n == null || n < -20 || n > 19) return { success: false, error: 'Invalid nice (-20..19)' };
     try {
       await execFileAsync('renice', [String(n), '-p', String(p)], { timeout: 5000 });
       return { success: true, pid: p, nice: n };
@@ -82,14 +95,14 @@ export class DesktopStabilityTuningService {
   }
 
   async applyProcessIonice(pid, ioClass, level, authSession = null) {
-    const p = Number.parseInt(pid, 10);
-    const cls = Number.parseInt(ioClass, 10);
-    const lvl = Number.parseInt(level, 10);
-    if (!Number.isSafeInteger(p) || p <= 1) return { success: false, error: 'Invalid pid' };
+    const p = safeProcessPid(pid);
+    const cls = safeNumber(ioClass, { integer: true });
+    const lvl = safeNumber(level, { integer: true });
+    if (p == null) return { success: false, error: 'Invalid pid' };
     if (![1, 2, 3].includes(cls)) {
       return { success: false, error: 'I/O class must be 1=real-time, 2=best-effort, 3=idle' };
     }
-    if (!Number.isFinite(lvl) || lvl < 0 || lvl > 7) return { success: false, error: 'Level must be 0-7' };
+    if (lvl == null || lvl < 0 || lvl > 7) return { success: false, error: 'Level must be 0-7' };
     const args = ['-c', String(cls), '-n', String(lvl), '-p', String(p)];
     try {
       await execFileAsync('ionice', args, { timeout: 5000 });
@@ -101,10 +114,10 @@ export class DesktopStabilityTuningService {
   }
 
   async applyCpulimit(pid, percent, authSession = null) {
-    const p = Number.parseInt(pid, 10);
-    const lim = Number.parseFloat(percent);
-    if (!Number.isSafeInteger(p) || p <= 1) return { success: false, error: 'Invalid pid' };
-    if (!Number.isFinite(lim) || lim < 1 || lim > 100) return { success: false, error: 'Limit must be 1-100%' };
+    const p = safeProcessPid(pid);
+    const lim = safeNumber(percent);
+    if (p == null) return { success: false, error: 'Invalid pid' };
+    if (lim == null || lim < 1 || lim > 100) return { success: false, error: 'Limit must be 1-100%' };
     const args = ['-p', String(p), '-l', String(lim), '-b'];
     try {
       await execFileAsync('cpulimit', args, { timeout: 5000 });
@@ -116,6 +129,12 @@ export class DesktopStabilityTuningService {
   }
 
   async setSystemdWatchdog(runtimeSec, rebootSec, authSession = null) {
+    // Local validation even for trusted callers: these values land verbatim in
+    // a root-owned systemd drop-in, so reject anything but plain durations.
+    const durationOk = v => typeof v === 'string' && v.length <= 16 && /^(\d+s|\d+min|0|infinity)$/i.test(v);
+    if (!durationOk(runtimeSec) || !durationOk(rebootSec)) {
+      return { success: false, error: 'Invalid watchdog duration (expected e.g. "30s", "10min", "0", "infinity")' };
+    }
     const dropInDir = '/etc/systemd/system.conf.d';
     const dropIn = `${dropInDir}/pmm-watchdog.conf`;
     const content = `[Manager]\nRuntimeWatchdogSec=${runtimeSec}\nRebootWatchdogSec=${rebootSec}\n`;
@@ -126,13 +145,11 @@ export class DesktopStabilityTuningService {
       return { success: true, path: dropIn };
     } catch (error) {
       if (!authSession) return { success: false, error: error?.message || String(error) };
-      const tmp = path.join(CONFIG_DIR, 'systemd-watchdog.conf');
-      await fs.mkdir(CONFIG_DIR, { recursive: true });
-      await fs.writeFile(tmp, content, 'utf8');
-      // Paths are passed as argv ($1..$3) and quoted, never interpolated into
-      // the root shell string.
-      return authSession.runPrivileged('bash', ['-c',
-        'mkdir -p "$1" && cp "$2" "$3" && systemctl daemon-reload', 'pmm-watchdog', dropInDir, tmp, dropIn]);
+      const write = await writePrivilegedFile(authSession, dropIn, content, { mkdirParent: true });
+      if (write.success === false) return write;
+      const reload = await authSession.runPrivileged('systemctl', ['daemon-reload']);
+      if (reload.success === false) return reload;
+      return { success: true, path: dropIn };
     }
   }
 }

@@ -1,12 +1,10 @@
 // Optional stress-ng / benchmark harness with before/after comparison.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { warn as logWarn } from '../log.js';
 
-const execFileAsync = promisify(execFile);
 const HISTORY_FILE = path.join(os.homedir(), '.config', 'performance-mode-manager', 'benchmark-history.json');
 
 async function commandAvailable(binary) {

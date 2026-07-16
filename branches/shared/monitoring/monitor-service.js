@@ -221,13 +221,14 @@ export class MonitorService {
       const command = internString(sanitizeProcessCommand(parts.slice(8).join(' ') || '?'));
       const user = internString(sanitizeProcessCommand(parts[1] || '?', 64));
       const state = internString(sanitizeProcessCommand(parts[7] || '?', 16));
+      const priority = parseInt(parts[2], 10);
       const nice = realtime ? REALTIME_NICE : niceRaw;
       if (!Number.isFinite(nice)) continue;
 
       processes.push({
         pid,
         user,
-        priority: Number.isFinite(parseInt(parts[2], 10)) ? parseInt(parts[2], 10) : 0,
+        priority: Number.isFinite(priority) ? priority : 0,
         nice,
         realtime,
         cpu,
@@ -466,13 +467,14 @@ export class MonitorService {
               target.startsWith('/dev/') || target.startsWith('/run')) return null;
           const sizeN = parseInt(size, 10);
           const usedN = parseInt(used, 10);
+          const availN = parseInt(avail, 10);
           if (!Number.isFinite(sizeN) || sizeN <= 0 || !Number.isFinite(usedN)) return null;
           return {
             source: internString(sanitizeProcessCommand(source, 128)),
             target: internString(sanitizeProcessCommand(target, 256)),
             sizeBytes: sizeN,
             usedBytes: usedN,
-            availBytes: Number.isFinite(parseInt(avail, 10)) ? parseInt(avail, 10) : 0,
+            availBytes: Number.isFinite(availN) ? availN : 0,
             usedPercent: Math.min(100, Math.max(0, (usedN / sizeN) * 100))
           };
         })
@@ -796,6 +798,9 @@ export class MonitorService {
     try {
       return parseInt(await readSysFile(this.tempZonePath), 10) / 1000;
     } catch (e) {
+      // Sensor vanished (suspend/driver reload) — re-probe on the next call
+      // instead of reporting 0 for the rest of the session.
+      this.tempZonePath = undefined;
       return 0;
     }
   }

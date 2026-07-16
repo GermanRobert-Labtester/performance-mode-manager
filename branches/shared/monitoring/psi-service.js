@@ -1,6 +1,5 @@
 // PSI live reads, history, cgroup/slice/Flatpak breakdown, kernel correlation.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -24,7 +23,6 @@ import {
   DEFAULT_PSI_TRIGGERS,
 } from './psi-intelligence.js';
 
-const execFileAsync = promisify(execFile);
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'performance-mode-manager');
 const PSI_HISTORY_PATH = path.join(CONFIG_DIR, 'psi-history.json');
 const PSI_BASELINE_PATH = path.join(CONFIG_DIR, 'psi-baseline.json');
@@ -33,6 +31,10 @@ const PSI_SNAPSHOTS_PATH = path.join(CONFIG_DIR, 'psi-snapshots.json');
 const MAX_HISTORY = 17_280;
 const MAX_SNAPSHOTS = 50;
 const CGROUP_WALK_MAX = 120;
+// The trigger service appends a sample every second; rewriting the multi-MB
+// history file that often would burn CPU and SSD for no benefit. Samples are
+// kept in memory and flushed on this interval instead.
+const HISTORY_FLUSH_INTERVAL_MS = 60_000;
 
 async function readPressureAt(filePath) {
   try {
@@ -87,6 +89,12 @@ async function walkCgroups(dir, name, acc, depth = 0) {
 }
 
 export class PsiService {
+  constructor() {
+    this.historyCache = null;   // in-memory samples; single writer per process
+    this.lastHistoryFlush = 0;
+    this.triggersCache = null;  // invalidated by saveTriggers()
+  }
+
   async readSystemPressure() {
     const [cpu, memory, io] = await Promise.all([
       readPressureAt('/proc/pressure/cpu'),
@@ -145,8 +153,10 @@ export class PsiService {
   }
 
   loadHistory() {
+    if (this.historyCache) return this.historyCache;
     const data = readJsonFileSync(readFileSync, PSI_HISTORY_PATH, { samples: [] }, { label: 'psi-history' });
-    return Array.isArray(data.samples) ? data.samples : [];
+    this.historyCache = Array.isArray(data.samples) ? data.samples : [];
+    return this.historyCache;
   }
 
   loadBaseline() {
@@ -154,19 +164,20 @@ export class PsiService {
   }
 
   loadTriggers() {
+    if (this.triggersCache) return this.triggersCache;
     const data = readJsonFileSync(readFileSync, PSI_TRIGGERS_PATH, null, { label: 'psi-triggers' });
-    if (data?.triggers?.length) return data.triggers;
-    return [...DEFAULT_PSI_TRIGGERS];
+    this.triggersCache = data?.triggers?.length ? data.triggers : [...DEFAULT_PSI_TRIGGERS];
+    return this.triggersCache;
   }
 
   async saveTriggers(triggers) {
     await fs.mkdir(CONFIG_DIR, { recursive: true });
     await fs.writeFile(PSI_TRIGGERS_PATH, safeJsonStringify({ triggers, updatedAt: Date.now() }, '{}'));
+    this.triggersCache = Array.isArray(triggers) && triggers.length ? triggers : null;
     return { success: true };
   }
 
   async appendHistorySample(system) {
-    await fs.mkdir(CONFIG_DIR, { recursive: true });
     const history = this.loadHistory();
     const sample = {
       at: Date.now(),
@@ -178,8 +189,21 @@ export class PsiService {
     };
     history.push(sample);
     while (history.length > MAX_HISTORY) history.shift();
-    await fs.writeFile(PSI_HISTORY_PATH, safeJsonStringify({ samples: history, updatedAt: Date.now() }, '{}'));
+    const now = Date.now();
+    if (now - this.lastHistoryFlush >= HISTORY_FLUSH_INTERVAL_MS) {
+      this.lastHistoryFlush = now;
+      await this.flushHistory();
+    }
     return history;
+  }
+
+  async flushHistory() {
+    if (!this.historyCache) return;
+    await fs.mkdir(CONFIG_DIR, { recursive: true });
+    await fs.writeFile(
+      PSI_HISTORY_PATH,
+      safeJsonStringify({ samples: this.historyCache, updatedAt: Date.now() }, '{}')
+    );
   }
 
   async updateBaselineFromHistory() {

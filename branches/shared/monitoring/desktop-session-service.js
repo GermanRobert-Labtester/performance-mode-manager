@@ -2,11 +2,9 @@
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import { parseDesktopFile, WAYLAND_KWIN_TUNABLES } from './config-intelligence.js';
 
-const execFileAsync = promisify(execFile);
 const HOME = os.homedir();
 
 async function commandAvailable(binary) {

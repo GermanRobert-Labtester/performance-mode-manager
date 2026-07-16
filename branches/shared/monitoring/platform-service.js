@@ -81,10 +81,13 @@ export class PlatformService {
   }
 
   async setBatteryChargeThreshold(percent) {
-    const value = Number.parseInt(String(percent), 10);
-    if (!Number.isFinite(value) || value < 40 || value > 100) {
+    const parsed = typeof percent === 'number'
+      ? percent
+      : (typeof percent === 'string' && /^\d+(?:\.\d+)?$/.test(percent) ? Number(percent) : Number.NaN);
+    if (!Number.isFinite(parsed) || parsed < 40 || parsed > 100) {
       return { success: false, error: 'Threshold must be 40–100' };
     }
+    const value = Math.round(parsed);
     const battery = await this.getBatteryHealth();
     const bat = battery.supplies[0];
     if (!bat) return { success: false, error: 'No battery sysfs entry found' };

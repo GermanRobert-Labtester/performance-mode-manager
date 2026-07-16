@@ -2,8 +2,7 @@
 // a trusted bundled UI. Renderer IPC and a root-launched TUI are security
 // boundaries, so neither may pass arbitrary shell fragments, service names, or
 // process patterns into system tools.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import { readFileSync } from 'fs';
 import os from 'os';
@@ -28,9 +27,9 @@ import {
   buildThermalHeadroom,
 } from '../monitoring/cpu-thermal-intelligence.js';
 
-const execFileAsync = promisify(execFile);
 const ALLOWED_SERVICE_NAMES = new Set(Object.keys(SAFE_SERVICES));
 const ALLOWED_PROFILE_KEYS = new Set(Object.keys(PROFILES));
+const TUNABLE_SETTINGS_BY_ID = new Map(TUNABLE_SETTINGS.map(setting => [setting.id, setting]));
 const COMPANION_SETTING_KEYS = new Set(['vmDirtyBackgroundRatio']);
 const PROFILE_STATE_DIR = path.join(os.homedir(), '.config', 'performance-mode-manager');
 const PROFILE_STATE_FILE = path.join(PROFILE_STATE_DIR, 'active-profile.json');
@@ -194,15 +193,19 @@ export class TuningService {
         }
       }
     }
-    if (this.isRoot) return execFileAsync(command, normalized, options);
+    // No default timeout on privileged paths: pkexec blocks on the polkit
+    // password dialog, and even the root path may run a slow `systemctl start`.
+    // Callers can still pass an explicit timeout via options.
+    const execOptions = { timeout: 0, ...options };
+    if (this.isRoot) return execFileAsync(command, normalized, execOptions);
     // Absolute path to pkexec when available reduces PATH hijack risk slightly;
     // fall back to PATH lookup when /usr/bin/pkexec is missing (unusual).
     const pkexec = '/usr/bin/pkexec';
     try {
-      return await execFileAsync(pkexec, [command, ...normalized], options);
+      return await execFileAsync(pkexec, [command, ...normalized], execOptions);
     } catch (error) {
       if (error?.code === 'ENOENT') {
-        return execFileAsync('pkexec', [command, ...normalized], options);
+        return execFileAsync('pkexec', [command, ...normalized], execOptions);
       }
       throw error;
     }
@@ -858,7 +861,7 @@ export class TuningService {
     }
     for (const [key, value] of Object.entries(profile.settings)) {
       if (COMPANION_SETTING_KEYS.has(key)) continue;
-      const entry = TUNABLE_SETTINGS.find(setting => setting.id === key);
+      const entry = TUNABLE_SETTINGS_BY_ID.get(key);
       if (!entry) return { valid: false, error: `Unknown profile setting: ${key}` };
       if (entry.validate && !entry.validate(value, profile.settings)) {
         return { valid: false, error: `Invalid value for ${key}: ${JSON.stringify(value)}` };
@@ -919,7 +922,7 @@ export class TuningService {
     }
     for (const [key, value] of Object.entries(profile.settings)) {
       if (COMPANION_SETTING_KEYS.has(key)) continue;
-      const entry = TUNABLE_SETTINGS.find(setting => setting.id === key);
+      const entry = TUNABLE_SETTINGS_BY_ID.get(key);
       const result = await entry.apply(this, value, profile.settings);
       if (result?.success === false) warnings.push(`${key}: ${result.error}`);
     }

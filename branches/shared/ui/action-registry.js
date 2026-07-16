@@ -242,7 +242,7 @@ export const ACTIONS = define([
   {
     id: 'nav.dependencies',
     title: 'Dependencies',
-    description: 'Install or remove optional helpers such as ksshaskpass',
+    description: 'External tools this app uses, what is missing, and what it costs',
     category: 'Navigation',
     defaultKey: 's',
     scope: 'menu',

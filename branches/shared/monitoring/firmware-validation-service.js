@@ -1,11 +1,9 @@
 // Pre/post firmware update health validation snapshots.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 
-const execFileAsync = promisify(execFile);
 import { readJsonFileSync } from '../safe-json.js';
 import { readFileSync } from 'fs';
 import defaultMonitor from './monitor-service.js';

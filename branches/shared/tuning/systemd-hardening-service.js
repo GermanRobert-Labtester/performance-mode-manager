@@ -1,13 +1,12 @@
 // Auto-hardening drop-in generator and application.
 import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import { buildHardeningOverride } from '../monitoring/systemd-intelligence.js';
 import systemdAdmin from '../monitoring/systemd-admin-service.js';
 import { writePrivilegedFile } from './privileged-file-write.js';
 
-const execFileAsync = promisify(execFile);
 
 const DROPIN_ROOT = '/etc/systemd/system';
 
@@ -35,9 +34,11 @@ export class SystemdHardeningService {
     if (!name || typeof content !== 'string' || content.length > 16_384) {
       return { ok: false, error: 'Invalid unit or content' };
     }
-    const tmpDir = path.join('/tmp', `pmm-verify-${Date.now()}`);
+    // mkdtemp gives an unpredictable path (no symlink pre-creation race in the
+    // shared /tmp), and the directory is always removed afterwards.
+    let tmpDir = null;
     try {
-      await fs.mkdir(tmpDir, { recursive: true });
+      tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pmm-verify-'));
       const dropinPath = path.join(tmpDir, `${name}.d`, 'hardening.conf');
       await fs.mkdir(path.dirname(dropinPath), { recursive: true });
       await fs.writeFile(dropinPath, content, 'utf8');
@@ -45,6 +46,8 @@ export class SystemdHardeningService {
       return { ok: true };
     } catch (error) {
       return { ok: false, error: error?.stderr || error?.message || String(error) };
+    } finally {
+      if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
   }
 

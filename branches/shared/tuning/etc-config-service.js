@@ -2,8 +2,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import {
   parseSysctlFile,
   mergeSysctlSources,
@@ -13,7 +12,6 @@ import {
   parseInitramfsModules,
 } from '../monitoring/config-intelligence.js';
 
-const execFileAsync = promisify(execFile);
 const REPO_DIR = path.join(os.homedir(), '.config', 'performance-mode-manager', 'etc-config-repo');
 
 const ETC_ALLOWLIST_PREFIXES = [

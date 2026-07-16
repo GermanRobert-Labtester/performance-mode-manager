@@ -81,6 +81,7 @@ import { showKernelParamsMixin } from './screens/kernelparams.js';
 import { showDependenciesMixin } from './screens/dependencies.js';
 import { showCustomModeMixin } from './screens/custommode.js';
 import { showSettingsMixin } from './screens/settings.js';
+import { showConfigPortabilityMixin } from './screens/config-portability.js';
 
 class PerformanceModeTUI {
   constructor() {
@@ -136,6 +137,9 @@ class PerformanceModeTUI {
     // usable before (and if) the user's keybindings.json is ever read.
     this.bindings = resolveBindings(null, ACTIONS).bindings;
     this.keybindingWarnings = [];
+    // Exposed on the instance so screen mixins (which cannot see this module's
+    // scope) can stamp exports with the version that produced them.
+    this.appVersion = PACKAGE_JSON.version || '0.0.0';
     this.atMenuPrompt = false;
     this.paletteRequested = false;
     this.onPaletteHotkey = null;
@@ -626,7 +630,7 @@ class PerformanceModeTUI {
       });
       console.log(`\n${bold}${parts.join(`${dim} · ${reset}`)}${reset}`);
       console.log(
-        `${dim}6 Custom · 7 Services · 8 Processes · 9 Settings · m Monitor · g Diagnostics · p Power · i Intel · v Gov · y AMD · f Firmware · k Kernel · s Setup · h Health · b Stability · j PSI · t Advanced · u System · ` +
+        `${dim}6 Custom · 7 Services · 8 Processes · 9 Settings · m Monitor · g Diagnostics · p Power · i Intel · v Gov · y AMD · f Firmware · k Kernel · s Deps · h Health · b Stability · j PSI · t Advanced · u System · ` +
         `d Density · l Live:${this.liveRedraw ? success + 'ON' : dim + 'off'}${reset} · a Screen reader:${this.screenReaderMode ? 'ON' : 'off'} · ` +
         `r Refresh · 0 Exit${reset}`
       );
@@ -661,7 +665,7 @@ class PerformanceModeTUI {
     console.log(`│  y. 🔴 ${bold}AMD${reset} ${dim}— RyzenAdj, amdgpu, P-State, ROCm, AGESA${reset}`);
     console.log(`│  f. 📦 ${bold}Firmware${reset} ${dim}— fwupd/LVFS, policies, OEM, battery${reset}`);
     console.log(`│  k. ⚙️  ${bold}Kernel Params${reset} ${dim}— boot-time parameters via grubby (careful!)${reset}`);
-    console.log(`│  s. 🧩 ${bold}Dependencies${reset} ${dim}— install/remove optional helpers (ksshaskpass)${reset}`);
+    console.log(`│  s. 🧩 ${bold}Dependencies${reset} ${dim}— external tools: what is missing and what it costs${reset}`);
     console.log(`│  h. 🩹 ${bold}System Health${reset} ${dim}— DNS cache, journal, USB, SMART, packages, dmesg${reset}`);
     console.log(`│  b. 🛡️  ${bold}Stability${reset} ${dim}— watchdog, OOM, scheduler, priorities, C-states${reset}`);
     console.log(`│  j. 📊 ${bold}PSI / Pressure${reset} ${dim}— stall metrics, cgroups, triggers, correlation${reset}`);
@@ -1314,7 +1318,8 @@ Object.assign(PerformanceModeTUI.prototype,
   showKernelParamsMixin,
   showDependenciesMixin,
   showCustomModeMixin,
-  showSettingsMixin
+  showSettingsMixin,
+  showConfigPortabilityMixin
 );
 
 const app = new PerformanceModeTUI();

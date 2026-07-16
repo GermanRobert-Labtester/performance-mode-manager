@@ -16,7 +16,7 @@ import { warn as logWarn } from './log.js';
 // The only global themes with a light background. Both apps key their accent
 // fallback off this list, which is why it lives here rather than in either
 // app's own palette definitions.
-export const LIGHT_THEMES = new Set(['light', 'paper']);
+export const LIGHT_THEMES = new Set(['light', 'paper', 'solarized-light', 'sepia', 'porcelain']);
 
 // Global themes that must render without decorative color at all. The TUI's
 // 'no-color' palette already forces its ANSI mode to 'none', but the GUI needs

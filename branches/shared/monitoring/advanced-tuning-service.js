@@ -1,6 +1,5 @@
 // Advanced I/O, network, THP, NUMA, realtime sched, module optimizer orchestration.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import kernelTuning from './kernel-tuning-service.js';
 import {
@@ -21,8 +20,8 @@ import {
 } from './advanced-tuning-intelligence.js';
 import { classifyBlockDevice, parseSchedulerFile, computeIoLatencySnapshot } from './storage-intelligence.js';
 import { assertSafeSystemPath } from '../safe-path.js';
+import { writePrivilegedFile } from '../tuning/privileged-file-write.js';
 
-const execFileAsync = promisify(execFile);
 
 async function commandAvailable(binary) {
   try {
@@ -86,9 +85,12 @@ export class AdvancedTuningService {
       return { success: true, policy };
     } catch (error) {
       if (!authSession) return { success: false, error: error?.message || String(error) };
-      // policy is passed as argv ($1); the destination is a fixed literal. No
-      // user-influenced value reaches the root shell string.
-      return authSession.runPrivileged('bash', ['-c', 'printf "%s" "$1" > /sys/kernel/mm/transparent_hugepage/enabled', 'pmm-thp', policy]);
+      const write = await writePrivilegedFile(
+        authSession,
+        '/sys/kernel/mm/transparent_hugepage/enabled',
+        `${policy}\n`,
+      );
+      return write.success === false ? write : { success: true, policy };
     }
   }
 
@@ -219,11 +221,19 @@ export class AdvancedTuningService {
   }
 
   async applyRealtimeSched(pid, priority = 80, authSession = null) {
-    const safePid = Number.parseInt(pid, 10);
+    const safePid = typeof pid === 'number'
+      ? pid
+      : (typeof pid === 'string' && /^\d+$/.test(pid) ? Number(pid) : Number.NaN);
     if (!Number.isSafeInteger(safePid) || safePid <= 1) {
       return { success: false, error: 'Invalid pid' };
     }
-    const pri = Math.min(99, Math.max(1, Number.parseInt(priority, 10) || 80));
+    const parsedPriority = typeof priority === 'number'
+      ? priority
+      : (typeof priority === 'string' && /^\d+$/.test(priority) ? Number(priority) : Number.NaN);
+    if (!Number.isSafeInteger(parsedPriority)) {
+      return { success: false, error: 'Invalid priority' };
+    }
+    const pri = Math.min(99, Math.max(1, parsedPriority));
     try {
       await execFileAsync('chrt', ['-f', '-p', String(pri), String(safePid)], { timeout: 5000 });
       return { success: true, pid: safePid, priority: pri, policy: 'SCHED_FIFO' };

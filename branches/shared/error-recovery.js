@@ -53,7 +53,7 @@ export class RecoveryManager {
     // Per-key circuit state. Node is single-threaded, but concurrent awaiters
     // for the same key must serialize circuit updates to avoid lost counts.
     this.failures = new Map();
-    this.keyChains = new Map();
+    this.activeTasks = new Map();
     this.metrics = {
       attempts: 0,
       successes: 0,
@@ -87,12 +87,20 @@ export class RecoveryManager {
     return Math.min(maxDelayMs, raw);
   }
 
-  // Run exclusive work per key so circuit open/close decisions cannot race.
+  // Run exclusive work per key, sharing the result if already in-flight.
   enqueue(key, task) {
-    const previous = this.keyChains.get(key) ?? Promise.resolve();
-    const run = previous.catch(() => {}).then(task);
-    // Keep the chain alive without retaining task results.
-    this.keyChains.set(key, run.catch(() => {}));
+    if (!this.activeTasks) this.activeTasks = new Map();
+    if (this.activeTasks.has(key)) {
+      return this.activeTasks.get(key);
+    }
+    const run = (async () => {
+      try {
+        return await task();
+      } finally {
+        this.activeTasks.delete(key);
+      }
+    })();
+    this.activeTasks.set(key, run);
     return run;
   }
 

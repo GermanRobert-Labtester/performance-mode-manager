@@ -186,7 +186,7 @@ export function buildDebianGrubScript(paramKey, value) {
   const removeRe = paramKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const script = value == null
     ? `sed -i -E 's/(GRUB_CMDLINE_LINUX="[^"]*)\\s*${removeRe}(=[^\\s"]*)?\\s*/\\1 /' /etc/default/grub && update-grub`
-    : `sed -i -E 's/^GRUB_CMDLINE_LINUX="(.*)"/GRUB_CMDLINE_LINUX="\\1 ${token}"/' /etc/default/grub && update-grub`;
+    : `sed -i -E 's/(GRUB_CMDLINE_LINUX="[^"]*)\\s*${removeRe}(=[^\\s"]*)?\\s*/\\1 /' /etc/default/grub && sed -i -E 's/^GRUB_CMDLINE_LINUX="(.*)"/GRUB_CMDLINE_LINUX="\\1 ${token}"/' /etc/default/grub && update-grub`;
   return script;
 }
 

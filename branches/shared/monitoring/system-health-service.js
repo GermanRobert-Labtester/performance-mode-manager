@@ -1,6 +1,5 @@
 // System health snapshot: DNS cache, journal, USB, coredumps, SMART, packages, env, locale, timers, dmesg.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -32,7 +31,6 @@ import {
 } from './system-health-intelligence.js';
 import { buildPsiMotdLine } from './psi-intelligence.js';
 import psiService from './psi-service.js';
-const execFileAsync = promisify(execFile);
 const HOME = os.homedir();
 
 async function commandAvailable(binary) {

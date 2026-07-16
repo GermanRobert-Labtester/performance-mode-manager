@@ -2,15 +2,13 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import {
   AMD_APU_PROFILES,
   buildRyzenadjCliArgs,
 } from '../monitoring/amd-intelligence.js';
 import { warn as logWarn } from '../log.js';
 
-const execFileAsync = promisify(execFile);
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'performance-mode-manager');
 const UNITS_DIR = path.join(CONFIG_DIR, 'ryzenadj-units');
 
@@ -100,7 +98,10 @@ export class RyzenadjService {
   async installPersistentUnit(profileId, authSession) {
     const saved = await this.savePersistentUnit(profileId);
     if (!saved.success) return saved;
-    const unitName = `pmm-ryzenadj-${profileId}.service`;
+    // Use the resolved profile id (savePersistentUnit already validated it),
+    // never the raw input, so the systemctl unit name is always well-formed.
+    const resolvedId = resolveRyzenadjProfile(profileId).id;
+    const unitName = `pmm-ryzenadj-${resolvedId}.service`;
     const dest = `/etc/systemd/system/${unitName}`;
     try {
       const copy = await authSession.runPrivileged('cp', [saved.unitPath, dest]);

@@ -1,6 +1,5 @@
 // Desktop stability, responsiveness, and deep power orchestration.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import kernelTuning from './kernel-tuning-service.js';
 import monitor from './monitor-service.js';
@@ -26,7 +25,6 @@ import {
 import { assertSafeSystemPath } from '../safe-path.js';
 import { parseMemoryPsi, classifyMemoryPressure } from './memory-intelligence.js';
 
-const execFileAsync = promisify(execFile);
 
 async function commandAvailable(binary) {
   try {

@@ -1,6 +1,5 @@
 // Process governance, Flatpak sandboxes, security-performance reads.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileAsync } from '../exec.js';
 import fs from 'fs/promises';
 import defaultMonitor from './monitor-service.js';
 import { assertSafeSystemPath } from '../safe-path.js';
@@ -22,7 +21,6 @@ import {
 } from './security-performance-intelligence.js';
 import cgroupLimits from '../tuning/cgroup-limits-service.js';
 
-const execFileAsync = promisify(execFile);
 
 async function readProcFile(pid, name) {
   const filePath = `/proc/${pid}/${name}`;
