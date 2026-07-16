@@ -16,11 +16,8 @@ export const UNDERLINE = '\x1b[4m';
 // Text styling utilities
 const STYLE_HEADER = BOLD;
 const STYLE_SUBTLE = DIM;
-const STYLE_EMPHASIS = BOLD;
-const STYLE_CODE = ITALIC;
 const STYLE_WARNING = BOLD + '\x1b[33m'; // Bold yellow
 const STYLE_SUCCESS = BOLD + '\x1b[32m'; // Bold green
-const STYLE_DANGER = BOLD + '\x1b[31m'; // Bold red
 const STYLE_INFO = BOLD + '\x1b[36m'; // Bold cyan
 
 // Terminals lie about color support in different ways, so check the two signals
@@ -182,6 +179,55 @@ const PALETTES = {
     success: '#98bb6c', warning: '#e6c384', error: '#e46876', info: '#7fb4ca',
     text: '#dcd7ba', muted: '#949188'
   },
+  oled: {
+    name: 'OLED Black', dark: true,
+    primary: '#3d9bff', secondary: '#8e8e93', accent: '#00d4aa',
+    success: '#2ecc71', warning: '#f1c40f', error: '#ff453a', info: '#64d2ff',
+    text: '#f2f2f7', muted: '#98989d'
+  },
+  'solarized-light': {
+    name: 'Solarized Light', dark: false,
+    primary: '#268bd2', secondary: '#93a1a1', accent: '#cb4b16',
+    success: '#859900', warning: '#b58900', error: '#dc322f', info: '#2aa198',
+    // muted is base01: base00 (#657b83) is 4.45:1 on white, just under AA.
+    text: '#073642', muted: '#586e75'
+  },
+  'night-owl': {
+    name: 'Night Owl', dark: true,
+    primary: '#82aaff', secondary: '#5f7e97', accent: '#c792ea',
+    success: '#addb67', warning: '#ffcb8b', error: '#ef5350', info: '#7fdbca',
+    text: '#d6deeb', muted: '#8ba7c7'
+  },
+  sepia: {
+    name: 'Sepia', dark: false,
+    primary: '#8c5a2b', secondary: '#6b573d', accent: '#b04a3a',
+    success: '#5c7a3a', warning: '#a67c00', error: '#b04a3a', info: '#4a708b',
+    text: '#433422', muted: '#6b573d'
+  },
+  fedora: {
+    name: 'Fedora', dark: true,
+    primary: '#51a2da', secondary: '#3c6eb4', accent: '#74c0e3',
+    success: '#7cc86b', warning: '#e5a832', error: '#e05555', info: '#7ab8e3',
+    text: '#e8eef5', muted: '#9db4cc'
+  },
+  plasma: {
+    name: 'Plasma', dark: true,
+    primary: '#9b7fe8', secondary: '#7a5fd0', accent: '#3daee9',
+    success: '#6ccf7f', warning: '#e8c15a', error: '#ed6a5e', info: '#3daee9',
+    text: '#eae4f7', muted: '#a99cc7'
+  },
+  thermal: {
+    name: 'Thermal', dark: true,
+    primary: '#ff7a45', secondary: '#d95b2c', accent: '#ffd166',
+    success: '#9acd68', warning: '#ffb347', error: '#ff4d4d', info: '#ff9a6b',
+    text: '#f5e9e2', muted: '#c9a898'
+  },
+  porcelain: {
+    name: 'Porcelain', dark: false,
+    primary: '#1f6f6d', secondary: '#4b626e', accent: '#8a4f9e',
+    success: '#2e7d32', warning: '#9a6700', error: '#c0392b', info: '#15514f',
+    text: '#1c2b33', muted: '#4b626e'
+  },
   'high-contrast': {
     name: 'High Contrast', dark: true,
     primary: '#40b0ff', secondary: '#e0e0e0', accent: '#ffd700',
@@ -244,6 +290,8 @@ function buildTheme(key, palette, mode) {
   // monitor's styles need to blend a raw color with the palette, so keep the
   // source hex around for them.
   theme.primaryHex = palette.primary;
+  // Destructive-action highlight: alias of error so every palette gets one.
+  theme.danger = theme.error;
   theme.reset = RESET;
   theme.bold = BOLD;
   theme.dim = DIM;
@@ -291,11 +339,6 @@ export class ProgressBar {
     return `${label}${dim}[${reset}${barColor}${bar}${reset}${dim}]${reset} ${percentStr}`;
   }
 
-  renderSpinner(frame, label = '') {
-    const spinners = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-    const spinner = spinners[frame % spinners.length];
-    return `${this.theme.primary}${spinner}${this.theme.reset} ${label}`;
-  }
 }
 
 export function formatBytes(bytes) {
@@ -326,24 +369,12 @@ export function formatSubtle(text) {
   return STYLE_SUBTLE + text + RESET;
 }
 
-export function formatEmphasis(text) {
-  return STYLE_EMPHASIS + text + RESET;
-}
-
-export function formatCode(text) {
-  return STYLE_CODE + text + RESET;
-}
-
 export function formatWarning(text) {
   return STYLE_WARNING + text + RESET;
 }
 
 export function formatSuccess(text) {
   return STYLE_SUCCESS + text + RESET;
-}
-
-export function formatDanger(text) {
-  return STYLE_DANGER + text + RESET;
 }
 
 export function formatInfo(text) {
@@ -365,30 +396,6 @@ export function formatImpact(impact, theme) {
   return color + BOLD + impact + RESET;
 }
 
-export function formatBox(content, theme, style = 'info') {
-  const styles = {
-    info: { border: theme.info, textColor: theme.text },
-    success: { border: theme.success, textColor: theme.text },
-    warning: { border: theme.warning, textColor: theme.text },
-    error: { border: theme.error, textColor: theme.text }
-  };
-  const { border, textColor } = styles[style] || styles.info;
-  
-  const lines = content.split('\n');
-  const maxLength = Math.max(...lines.map(l => l.length), content.length);
-  const horizontal = '─'.repeat(Math.min(maxLength + 4, 60));
-  
-  return (
-    border + '┌' + horizontal + '┐\n' +
-    lines.map(line => border + '│ ' + textColor + line.padEnd(maxLength) + ' │').join('\n') + '\n' +
-    border + '└' + horizontal + '┘' + RESET
-  );
-}
-
-export function formatList(items, theme) {
-  return items.map(item => `  • ${theme.primary}●${RESET} ${item}`).join('\n');
-}
-
 export default {
   THEMES,
   THEME_KEYS,
@@ -400,14 +407,9 @@ export default {
   formatTemp,
   formatHeader,
   formatSubtle,
-  formatEmphasis,
-  formatCode,
   formatWarning,
   formatSuccess,
-  formatDanger,
   formatInfo,
   formatServiceName,
-  formatImpact,
-  formatBox,
-  formatList
+  formatImpact
 };

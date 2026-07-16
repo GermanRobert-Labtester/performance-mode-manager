@@ -18,6 +18,27 @@ export function plainWidth(text) {
   return String(text).replace(ANSI_PATTERN, '').length;
 }
 
+// Control bytes that are ordinary keys rather than Ctrl chords. Each of these
+// collides with a chord the user could otherwise bind — Tab is ctrl-i, Backspace
+// is ctrl-h, Enter is ctrl-m — and in every case the plain key wins, because
+// that is what the keycap says and what the rest of the app already expects.
+const NAMED_CONTROL = Object.freeze({
+  0x08: 'backspace',
+  0x09: 'tab'
+});
+
+// 0x01..0x1a map to Ctrl+A .. Ctrl+Z.
+const CTRL_CHORD = Object.freeze(Object.fromEntries(
+  Array.from({ length: 26 }, (_, i) => [i + 1, `ctrl-${String.fromCharCode(97 + i)}`])
+));
+
+// Named keys (as opposed to single printable characters and ctrl-* chords) that
+// interactive screens are allowed to receive.
+const NAVIGATION_KEYS = new Set([
+  'return', 'escape', 'backspace', 'tab',
+  'up', 'down', 'left', 'right', 'pageup', 'pagedown'
+]);
+
 const MAX_PENDING = 512;
 const MAX_CHUNK = 4096;
 // Reasonable terminal bounds — reject garbage coordinates that would corrupt hit tests.
@@ -73,17 +94,48 @@ export function createTerminalInput() {
       pending = '';
       return { consumed: true, key: null };
     }
-    if (code < 32 && code !== 0) {
+    // NUL carries no keyboard meaning; without this it would fall through to the
+    // printable path and surface as a one-character key named "\x00".
+    if (code === 0) {
+      pending = pending.slice(1);
+      return { consumed: true, key: null };
+    }
+    if (code < 32) {
       if (pending[0] === '\x03') {
         pending = pending.slice(1);
         return { consumed: true, key: { name: 'ctrl-c', str: '\x03', ctrl: true } };
       }
+      if (pending[0] === '\r' || pending[0] === '\n') {
+        pending = pending.slice(1);
+        return { consumed: true, key: { name: 'return', str: '' } };
+      }
       if (pending[0] === '\x1b') return null; // wait for a full CSI / mouse seq
+      const named = NAMED_CONTROL[code];
+      if (named) {
+        const str = pending[0];
+        pending = pending.slice(1);
+        return { consumed: true, key: { name: named, str } };
+      }
+      // Everything else in C0 is a Ctrl chord: the tty sends the letter's
+      // position in the alphabet, so 0x0b is Ctrl+K. Enter/Tab/Backspace are
+      // handled above precisely because they collide with ctrl-m/i/h and are
+      // ordinary keys in their own right.
+      const chord = CTRL_CHORD[code];
+      if (chord) {
+        const str = pending[0];
+        pending = pending.slice(1);
+        return { consumed: true, key: { name: chord, str, ctrl: true } };
+      }
       pending = pending.slice(1);
       return { consumed: true, key: null };
     }
-    // Drop DEL and non-printable Unicode beyond basic multilingual plane BMP printables.
-    if (code === 0x7f || code > 0xffff) {
+    // DEL is what most terminals actually send for Backspace.
+    if (code === 0x7f) {
+      pending = pending.slice(1);
+      return { consumed: true, key: { name: 'backspace', str: '' } };
+    }
+    // Drop non-printable Unicode beyond basic multilingual plane BMP printables.
+    if (code > 0xffff) {
       pending = pending.slice(1);
       return { consumed: true, key: null };
     }
@@ -153,9 +205,10 @@ export function createTerminalInput() {
         const printable = takePrintable();
         if (printable) {
           if (printable.key) {
-            // Only pass through printable ASCII / single BMP chars.
+            // Only pass through printable ASCII / single BMP chars plus the
+            // named control keys interactive screens navigate with.
             const name = printable.key.name;
-            if (typeof name === 'string' && (name.length === 1 || name === 'ctrl-c')) {
+            if (typeof name === 'string' && (name.length === 1 || NAVIGATION_KEYS.has(name) || name.startsWith('ctrl-'))) {
               keys.push(printable.key);
             }
           }
