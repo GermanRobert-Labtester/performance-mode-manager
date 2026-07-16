@@ -118,7 +118,7 @@ Drop an ESM module into `~/.config/performance-mode-manager/plugins/` exporting:
 ## Files Touched (integration)
 
 - `branches/gui/main.js`, `ipc/codex.js`, `preload.cjs`, `gui-codex.js`, `gui-renderer.js`, `enhanced-index.html`
-- `branches/tui/screens/codex.js`, `tui-app.js`
+- `branches/tui/screens/codex.ts`, `tui-app.ts`
 - `branches/shared/ui/action-registry.js`
 - `branches/shared/ipc-validate.js`, `ipc-validators/codex.js`
 - `branches/gui/locales/en.json`, `ar.json`

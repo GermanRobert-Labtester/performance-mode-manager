@@ -26,7 +26,7 @@ branched-performance-mode-manager/
 │   │   ├── a11y.js, i18n.js, locales/{en,ar}.json, notifications.js, app-state.js, storage.js
 │   │   └── enhanced-index.html, gui-themes.css, gui-monitor.css, appearance.js
 │   └── tui/                # Terminal frontend
-│       ├── tui-app.js, themes.js
+│       ├── tui-app.ts, themes.ts
 │       └── monitor-{fields,input,layouts,render,mouse}.js
 ├── tests/                  # node --test suite (npm test)
 ├── bin/performance-mode-manager   # thin launcher: npm --prefix <repo> start
@@ -35,7 +35,7 @@ branched-performance-mode-manager/
 ```
 
 `package.json` scripts point at `branches/gui/main.js` (`npm start` / `start:gui`) and
-`branches/tui/tui-app.js` (`start:tui`). The legacy `src/` v1 prototype was removed
+`branches/tui/tui-app.ts` (`start:tui`). The legacy `src/` v1 prototype was removed
 2026-07-15.
 
 ## Technology Stack
@@ -120,7 +120,7 @@ branches/shared/{monitoring,tuning,diagnosis,apply-fix}.js
 System commands (systemctl, ps, sysfs reads/writes via safe-path.js)
 ```
 
-TUI (`branches/tui/tui-app.js`) calls `branches/shared/` directly — no IPC layer, since
+TUI (`branches/tui/tui-app.ts` via `tsx`) calls `branches/shared/` directly — no IPC layer, since
 it runs in a single Node process.
 
 ## Electron IPC gotcha

@@ -10,7 +10,7 @@ export const KILLABLE_PROCESS_NAMES = Object.freeze([
 export const PROTECTED_PROCESS_PATTERNS = Object.freeze([
   'systemd', 'kernel', 'kthreadd', 'plasmashell', 'kwin', 'xorg', 'xwayland',
   'wayland', 'pipewire', 'wireplumber', 'pulseaudio', 'networkmanager',
-  'dbus', 'sshd', 'performance-mode', 'electron', 'node', 'java',
+  'dbus', 'sshd', 'performance-mode', 'electron', 'node', 'tsx', 'java',
   'qemu', 'virt', 'dockerd', 'containerd', 'sddm', 'gdm', 'login',
   'polkit', 'udisks', 'upower', 'kwallet', 'ksmserver',
 ]);

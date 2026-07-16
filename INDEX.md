@@ -10,7 +10,7 @@ Current layout for Performance Mode Manager v2.0 (`branches/` architecture). Leg
 | `branches/gui/main.js` | Electron main process + IPC |
 | `branches/gui/preload.cjs` | Sandboxed IPC bridge |
 | `branches/gui/gui-renderer.js` | GUI orchestration |
-| `branches/tui/tui-app.js` | Terminal UI |
+| `branches/tui/tui-app.ts` | Terminal UI (TypeScript; `npm run start:tui`) |
 
 ## Shared backend (`branches/shared/`)
 

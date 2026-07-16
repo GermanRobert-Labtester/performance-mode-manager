@@ -1,26 +1,29 @@
 {
   "name": "performance-mode-manager-branched",
-  "version": "0.20.1",
-  "description": "Advanced performance manager with GUI & TUI versions",
+  "version": "0.20.6-alpha.1005.1",
+  "description": "Performance Mode Manager \u2014 0.20.6 Alpha RE_DESIGN-1005.1 (GUI JS/Electron + TUI TypeScript/tsx)",
   "main": "branches/gui/main.js",
   "type": "module",
   "scripts": {
     "start": "npm run start:gui",
     "start:gui": "electron branches/gui/main.js",
-    "start:tui": "node branches/tui/tui-app.js",
+    "start:tui": "tsx branches/tui/tui-app.ts",
     "start:headless": "node branches/shared/headless-api.js",
     "start:both": "npm run start:gui & npm run start:tui",
     "start:gui-sudo": "sudo -E node ./node_modules/electron/cli.js --no-sandbox branches/gui/main.js",
-    "start:tui-sudo": "sudo node ./branches/tui/tui-app.js",
+    "start:tui-sudo": "sudo -E env \"PATH=$PATH\" tsx branches/tui/tui-app.ts",
     "dev:gui": "electron branches/gui/main.js",
-    "dev:tui": "node branches/tui/tui-app.js",
-    "test": "node --test tests/*.test.js",
-    "test:verification": "node --test tests/action-verification.test.js tests/qol-features.test.js tests/audit-framework.test.js tests/recovery-helpers.test.js",
+    "dev:tui": "tsx branches/tui/tui-app.ts",
+    "test": "tsx --test 'tests/**/*.test.ts'",
+    "test:verification": "tsx --test tests/action-verification.test.ts tests/qol-features.test.ts tests/audit-framework.test.ts tests/recovery-helpers.test.ts",
     "recover": "node branches/shared/recovery/emergency-recover.js --recover",
     "verify": "./VERIFY.sh",
     "build:gui": "electron-builder",
-    "lint": "eslint \"branches/**/*.{js,cjs}\" \"tests/**/*.js\"",
-    "format": "prettier --write branches/**/*.js"
+    "lint": "eslint \"branches/tui/**/*.ts\" \"tests/**/*.ts\" \"branches/shared/**/*.js\" \"branches/gui/**/*.{js,cjs}\"",
+    "format": "prettier --write \"branches/tui/**/*.{ts,js}\" \"tests/**/*.{ts,js}\" \"branches/shared/**/*.js\" \"branches/gui/**/*.{js,cjs,css,html,json}\"",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "format:check": "prettier --check \"branches/tui/**/*.ts\" \"tests/**/*.ts\"",
+    "typecheck:tui": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
@@ -30,12 +33,12 @@
     "electron-builder": "^24.6.0",
     "eslint": "^8.50.0",
     "prettier": "^3.0.0",
-    "tsx": "^4.23.1",
     "typescript": "5.7",
     "typescript-eslint": "^8.64.0"
   },
   "dependencies": {
-    "ps-tree": "^1.1.1"
+    "ps-tree": "^1.1.1",
+    "tsx": "^4.23.1"
   },
   "keywords": [
     "performance",
@@ -48,6 +51,15 @@
   ],
   "build": {
     "appId": "com.performancemodemanager.app",
+    "files": [
+      "branches/**/*",
+      "bin/**/*",
+      "types/**/*",
+      "package.json",
+      "tsconfig.json",
+      "AGENTS.md",
+      "README.md"
+    ],
     "linux": {
       "target": [
         "rpm"
@@ -57,5 +69,8 @@
         "ksshaskpass"
       ]
     }
+  },
+  "engines": {
+    "node": ">=18"
   }
 }

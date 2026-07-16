@@ -40,7 +40,7 @@ branches/
 │
 ├── tui/                       # Terminal UI version
 │   ├── themes.js              # Terminal color themes
-│   ├── tui-app.js             # TUI main application
+│   ├── tui-app.ts             # TUI main application (TypeScript; run via tsx)
 │   └── monitor-{fields,input,layouts,render,mouse}.js
 │
 └── README.md                  # This file
@@ -123,7 +123,7 @@ electron branches/gui/main.js
 ```bash
 npm run start:tui
 # or
-node branches/tui/tui-app.js
+npm run start:tui
 ```
 
 ## Performance Profiles Explained
@@ -219,7 +219,7 @@ Fine-grained control over every system element
 
 ### Battery Emergency (TUI)
 
-1. Launch app: `node branches/tui/tui-app.js`
+1. Launch app: `npm run start:tui`
 2. Select theme: `4` (Solarized)
 3. Select profile: `4` (Extreme Power)
 4. View power: `🔌 2.3W` (from ~5W)
@@ -320,7 +320,7 @@ Both GUI and TUI share:
 ```
 1. Launch GUI: npm run start:gui
    ↓
-2. Open TUI in another terminal: node branches/tui/tui-app.js
+2. Open TUI in another terminal: npm run start:tui
    ↓
 3. Apply profile in GUI → TUI updates immediately
    ↓
@@ -442,7 +442,7 @@ GPU FPS: +25% improvement
 - Formatting utilities
 - Spinner animations
 
-**tui-app.js** - Main terminal app
+**tui-app.ts** - Main terminal app
 - Menu system
 - Stats display
 - Service/process lists
@@ -456,7 +456,7 @@ GPU FPS: +25% improvement
 ```bash
 # Restart both
 npm run start:gui &
-node branches/tui/tui-app.js
+npm run start:tui
 ```
 
 ### Theme Not Applying
@@ -471,7 +471,7 @@ npm run start:gui
 **TUI:**
 ```bash
 # Check theme name
-node branches/tui/tui-app.js --list-themes
+npm run start:tui --list-themes
 ```
 
 ### Custom Mode Settings Not Saving
@@ -562,7 +562,7 @@ All changes to shared core affect both UI versions:
 
 1. Modify `branches/shared/*`
 2. Test in GUI: `npm run start:gui`
-3. Test in TUI: `node branches/tui/tui-app.js`
+3. Test in TUI: `npm run start:tui`
 4. Verify both work identically
 
 ## Version

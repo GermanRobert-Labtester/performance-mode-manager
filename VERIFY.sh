@@ -8,6 +8,7 @@ cd "$PROJECT_DIR"
 errors=0
 required=(
   package.json
+  tsconfig.json
   branches/gui/main.js
   branches/gui/preload.cjs
   branches/gui/enhanced-index.html
@@ -20,7 +21,7 @@ required=(
   branches/shared/monitoring/monitor-service.js
   branches/shared/error-recovery.js
   branches/shared/tuning/tuning-service.js
-  branches/tui/tui-app.js
+  branches/tui/tui-app.ts
 )
 
 echo "Performance Mode Manager verification"
@@ -36,14 +37,22 @@ for file in "${required[@]}"; do
 done
 
 echo
-echo "JavaScript syntax"
+echo "JavaScript syntax (GUI + shared; TUI/tests are TypeScript)"
 while IFS= read -r -d '' file; do
   if node --check "$file"; then
     echo "  OK  $file"
   else
     errors=$((errors + 1))
   fi
-done < <(find branches tests -type f \( -name '*.js' -o -name '*.cjs' \) -print0)
+done < <(find branches/gui branches/shared -type f \( -name '*.js' -o -name '*.cjs' \) -print0)
+
+echo
+echo "TypeScript (TUI + tests)"
+if npm run typecheck; then
+  echo "  OK  typecheck"
+else
+  errors=$((errors + 1))
+fi
 
 echo
 echo "Shell and desktop files"

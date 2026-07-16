@@ -1,3 +1,5 @@
+
+> **TUI is TypeScript:** use `npm run start:tui` (runs `tsx`). Plain `node branches/tui/tui-app.ts` will fail — that is expected.
 # Branched Version Quick Start
 
 ## 🚀 30-Second Setup

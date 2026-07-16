@@ -72,7 +72,7 @@ Each substantial audit session should update these files:
 - **HEAD**: `7cc87ae` (command & discoverability layer)
 - **Tests**: 403+ node:test cases, all passing
 - **Architecture**: Clean monitoring/tuning/diagnosis split
-- **Entry Points**: GUI (`branches/gui/main.js`), TUI (`branches/tui/tui-app.js`)
+- **Entry Points**: GUI (`branches/gui/main.js`), TUI (`branches/tui/tui-app.ts` via `tsx`)
 - **Key Boundary**: `apply-fix.js` is the ONLY bridge between diagnosis and tuning
 
 ## Validation Commands

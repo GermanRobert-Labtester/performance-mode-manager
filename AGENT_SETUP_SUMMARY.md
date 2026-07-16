@@ -109,7 +109,7 @@ branches/
 │   ├── main.js          # Entry point
 │   └── ...
 └── tui/          # Terminal frontend
-    ├── tui-app.js       # Entry point
+    ├── tui-app.ts       # Entry point (tsx)
     └── ...
 ```
 

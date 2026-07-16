@@ -128,7 +128,7 @@ Severity legend: **P0** data-loss/security · **P1** real bug/behavioral gap ·
 ### 3.2 — Files exceeding the 800-line guideline `P2/P3`
 | File | LOC | Suggested split |
 |---|---|---|
-| `branches/tui/tui-app.js` | **2984** | Extract per-screen views, input router, and the render loop into `tui/screens/*`, `tui/input.js`, `tui/render-loop.js` (mirror the GUI's `gui-*.js` decomposition). Highest-value refactor in the repo. |
+| `branches/tui/tui-app.ts` | **2984** | Extract per-screen views, input router, and the render loop into `tui/screens/*`, `tui/input.js`, `tui/render-loop.js` (mirror the GUI's `gui-*.js` decomposition). Highest-value refactor in the repo. |
 | `branches/gui/gui-renderer.js` | **1631** | Extract per-tab controllers; renderer keeps only bootstrap + tab-router. |
 | `branches/shared/monitoring/monitor-service.js` | **1133** | Split readers by domain into `monitoring/readers/{cpu,mem,disk,net,gpu,process}.js`; keep `monitor-service.js` as a thin orchestrator over `settleReaders`. |
 | `branches/shared/tuning/tuning-service.js` | **938** | Extract `cpufreq`, `io`, `network`, `service`, `profile` mutators (several siblings already exist as `*-tuning-service.js` — continue that pattern). |

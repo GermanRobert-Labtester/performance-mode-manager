@@ -25,7 +25,7 @@ npm run start:tui-sudo
 
 # Direct commands
 sudo electron branches/gui/main.js
-sudo node branches/tui/tui-app.js
+sudo npm run start:tui
 ```
 
 **What happens:**

@@ -245,7 +245,7 @@ npm run start:gui
 
 ### TUI won't start
 ```bash
-node branches/tui/tui-app.js
+npm run start:tui  # TypeScript TUI via tsx (do not use plain node)
 # Make sure Node.js v14+
 node --version
 ```

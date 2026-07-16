@@ -27,7 +27,7 @@ npm run start:tui   # Terminal UI
 branches/
 ├── shared/   # monitor-service, tuning-service, diagnosis-service, apply-fix.js
 ├── gui/      # Electron (main.js, gui-renderer.js, enhanced-index.html)
-└── tui/      # Terminal UI (tui-app.js)
+└── tui/      # Terminal UI (TypeScript: tui-app.ts via tsx)
 ```
 
 Legacy v1 `src/` was removed 2026-07-15. See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md) for the full map.

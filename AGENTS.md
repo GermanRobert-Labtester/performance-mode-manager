@@ -6,7 +6,7 @@ without shared memory of each other's work. **This file is the single source of 
 "what's already done" — check it and the actual source before re-implementing anything.**
 If you finish notable work, update this file so the next agent doesn't redo it.
 
-Last updated: 2026-07-16. Suite is **2117 `node:test` cases** (includes deep matrix suites), green (`npm test`).
+Last updated: 2026-07-16. Suite **2215** green. Partial TS: TUI + tests; GUI/shared remain JS.
 
 **Deep matrix test architecture (2026-07-16):** ~900 named invariant tests under
 `tests/*-matrix.test.js` + `tests/silent-failure-shape-guards.test.js` +
@@ -313,7 +313,7 @@ Built to `docs/superpowers/plans/2026-07-16-part3-layout-a11y-and-test-synthesis
 suite **1148/1148** green, lint clean. Do not re-implement:
 
 - **`branches/tui/responsive.js` — TUI breakpoint reflow.** `pickLayout({ columns, rows })`
-  is pure arithmetic (80/120 width, 24/40 height boundaries). Wired in `tui-app.js` with
+  is pure arithmetic (80/120 width, 24/40 height boundaries). Wired in `tui-app.ts` with
   debounced `stdout` resize redraw. Tests: `tests/responsive.test.js`.
 
 - **`branches/shared/ui/progress.js` — long-operation progress.** ETA never returns
@@ -420,7 +420,7 @@ Previously (2026-07-15), `9e2fba1` (release 0.10.8) plus review fixes:
 ## 1. What's live vs. dead code
 
 - **`package.json`'s real entry points:** `branches/gui/main.js` (GUI, `npm start` /
-  `npm run start:gui`) and `branches/tui/tui-app.js` (TUI, `npm run start:tui`).
+  `npm run start:gui`) and `branches/tui/tui-app.ts` (TUI, `npm run start:tui`).
 - **Legacy `src/` was removed 2026-07-15** (6 files, ~42KB). It was an unreachable v1
   prototype with weaker IPC (`exec` + string interpolation). All live code is under
   `branches/`.
@@ -486,7 +486,7 @@ branches/
 │   └── storage.js                       # Persistence layer backing app-state.js
 │
 └── tui/                              # Terminal frontend
-    ├── tui-app.js, themes.js, monitor-fields.js, monitor-input.js, monitor-layouts.js,
+    ├── tui-app.ts, themes.ts, monitor-fields.ts, monitor-input.ts, monitor-layouts.ts,
     │   monitor-render.js, monitor-mouse.js
 ```
 
@@ -533,7 +533,7 @@ add one of these from scratch, **stop and read the existing file first**:
   was available in the session that wrote it) — it degrades to `unavailable` rather than
   showing wrong numbers, but if you have root, it's worth a real `sudo powertop --csv`
   run to confirm the parser actually finds the right columns on this machine. GUI "Power"
-  tab (`branches/gui/gui-power.js`), TUI Power screen (`p` key in `tui-app.js` — manually
+  tab (`branches/gui/gui-power.js`), TUI Power screen (`p` key in `tui-app.ts` — manually
   smoke-tested against real processes on this machine, ranked list and refresh both work).
 - ✅ Sensitive Action Confirmation Flow, Kernel Parameter Manager, Dependency Manager
   (uncommitted as of this writing — see the note above): `branches/shared/tuning/
@@ -756,6 +756,47 @@ Development happens here, in `branched-performance-mode-manager/`. Separately,
 `git/Product:Performance.manager.app:X.Y.Z/` (one level up) holds frozen,
 independent-git-repo release snapshots taken via `git archive HEAD` — those are not
 where you develop, and this file does not need to be duplicated into them.
+
+## 6b. Partial TypeScript migration (2026-07-16)
+
+**In TypeScript (source of truth for these surfaces):**
+- `branches/tui/**/*.ts` — entire TUI; run with `tsx` (`npm run start:tui`)
+- `tests/**/*.ts` — full test suite via `tsx --test` (`npm test`)
+- Tooling: `tsconfig.json`, `types/js-backend-shims.d.ts` (ambient boundary for JS backends),
+  ESLint `@typescript-eslint` for TUI/tests, Prettier (`.prettierrc.json`)
+
+**Still JavaScript (unchanged):**
+- `branches/gui/**` — Electron main, preload (`preload.cjs`), renderer
+- `branches/shared/**` — all backend (monitoring, tuning, diagnosis, linux-v*, native
+  `/proc`/`/sys` and shell-out collectors)
+
+TUI/tests import shared/gui as **JS modules** (`.js` import specifiers). Ambient shims treat
+those backends as untyped at the boundary. Migrated TS files may carry `// @ts-nocheck` for
+incremental typing; remove as types are added.
+
+**Fully typed TUI modules (nocheck removed):** `responsive.ts`, `detect-background.ts`,
+`monitor-timeline.ts`, `monitor-mouse.ts`, `raw-session.ts`, `tui-constants.ts`.
+`tsx` is a **production dependency**. Prefer `npm run start:tui` always.
+
+Commands:
+- `npm run typecheck` — `tsc --noEmit` for TUI + tests
+- `npm run lint` — ESLint over TS (tui/tests) + remaining JS
+- `npm run format` / `format:check` — Prettier
+- `npm test` — `tsx --test 'tests/**/*.test.ts'`
+- `npm run start:tui` — `tsx branches/tui/tui-app.ts`
+
+Do **not** reintroduce `.js` under `branches/tui/` or `tests/` without converting back.
+
+### Multilanguage ops (required)
+
+- **Do not** run `npm run start:tui` — Node cannot resolve `.js` → `.ts` imports.
+- **Always** use `npm run start:tui` / `npm run dev:tui` (runs `tsx`).
+- `tsx` is a **runtime dependency** (in `dependencies`, not only `devDependencies`) so TUI works with a normal `npm install` even when dev tooling is omitted.
+- GUI remains plain Node/Electron: `npm run start:gui`.
+- Tests require `tsx`: `npm test`.
+- `bin/performance-mode-manager` launches GUI via `npm start` (unchanged).
+
+
 
 ## 7. Before you start work
 
