@@ -10,12 +10,52 @@
 
 import { LIGHT_THEMES } from '../shared/monitor-styles.js';
 import { storageGet, storageSet } from './storage.js';
+import { t } from './i18n.js';
 
-export const THEME_KEYS = [
-  'dark', 'light', 'neon', 'nord', 'dracula', 'solarized', 'cyberpunk',
-  'tokyo-night', 'gruvbox', 'catppuccin', 'monokai', 'one-dark', 'rose-pine',
-  'everforest', 'ayu-mirage', 'paper', 'synthwave', 'kanagawa', 'matrix',
-  'amber-crt', 'monochrome', 'high-contrast', 'color-blind-safe', 'no-color'
+// Single source of truth for the theme roster. The picker cards, the key
+// validation, and the tests all derive from this list — a theme that exists
+// here must have a matching [data-theme="key"] block in gui-themes.css.
+export const THEME_META = Object.freeze([
+  { key: 'dark', label: 'Dark', group: 'dark' },
+  { key: 'neon', label: 'Neon', group: 'dark' },
+  { key: 'nord', label: 'Nord', group: 'dark' },
+  { key: 'dracula', label: 'Dracula', group: 'dark' },
+  { key: 'solarized', label: 'Solarized', group: 'dark' },
+  { key: 'cyberpunk', label: 'Cyberpunk', group: 'dark' },
+  { key: 'tokyo-night', label: 'Tokyo Night', group: 'dark' },
+  { key: 'gruvbox', label: 'Gruvbox', group: 'dark' },
+  { key: 'catppuccin', label: 'Catppuccin', group: 'dark' },
+  { key: 'monokai', label: 'Monokai', group: 'dark' },
+  { key: 'one-dark', label: 'One Dark', group: 'dark' },
+  { key: 'rose-pine', label: 'Rosé Pine', group: 'dark' },
+  { key: 'everforest', label: 'Everforest', group: 'dark' },
+  { key: 'ayu-mirage', label: 'Ayu Mirage', group: 'dark' },
+  { key: 'synthwave', label: 'Synthwave', group: 'dark' },
+  { key: 'kanagawa', label: 'Kanagawa', group: 'dark' },
+  { key: 'oled', label: 'OLED Black', group: 'dark' },
+  { key: 'night-owl', label: 'Night Owl', group: 'dark' },
+  { key: 'fedora', label: 'Fedora', group: 'dark' },
+  { key: 'plasma', label: 'Plasma', group: 'dark' },
+  { key: 'thermal', label: 'Thermal', group: 'dark' },
+  { key: 'light', label: 'Light', group: 'light' },
+  { key: 'paper', label: 'Paper', group: 'light' },
+  { key: 'solarized-light', label: 'Solarized Light', group: 'light' },
+  { key: 'sepia', label: 'Sepia', group: 'light' },
+  { key: 'porcelain', label: 'Porcelain', group: 'light' },
+  { key: 'matrix', label: 'Matrix', group: 'terminal' },
+  { key: 'amber-crt', label: 'Amber CRT', group: 'terminal' },
+  { key: 'monochrome', label: 'Monochrome', group: 'terminal' },
+  { key: 'high-contrast', label: 'High Contrast', group: 'terminal' },
+  { key: 'color-blind-safe', label: 'Color Blind Safe', group: 'terminal' },
+  { key: 'no-color', label: 'No Color', group: 'terminal' }
+]);
+
+export const THEME_KEYS = THEME_META.map(meta => meta.key);
+
+const THEME_GROUPS = [
+  { id: 'dark', labelKey: 'themeGroupDark' },
+  { id: 'light', labelKey: 'themeGroupLight' },
+  { id: 'terminal', labelKey: 'themeGroupTerminal' }
 ];
 
 const DENSITIES = ['compact', 'cozy', 'spacious'];
@@ -58,6 +98,7 @@ export class AppearanceManager {
   }
 
   init() {
+    this.renderThemeCards();
     this.cacheOptionButtons();
     this.applyTheme();
     this.applyDensity();
@@ -66,6 +107,34 @@ export class AppearanceManager {
     this.applyZoom();
     this.bindControls();
     this.bindShortcuts();
+  }
+
+  // Theme cards paint themselves with their own palette: each card carries the
+  // theme's data-theme attribute, so the [data-theme="…"] CSS block scopes its
+  // custom properties to the card. No palette values are duplicated in JS.
+  renderThemeCards() {
+    const container = document.getElementById('theme-cards');
+    if (!container) return;
+    container.innerHTML = THEME_GROUPS.map(group => {
+      const cards = THEME_META
+        .filter(meta => meta.group === group.id)
+        .map(meta => `
+          <button type="button" class="theme-card" data-theme-option="${meta.key}" data-theme="${meta.key}" aria-pressed="false">
+            <span class="theme-card-dots" aria-hidden="true">
+              <i class="dot dot-primary"></i><i class="dot dot-accent"></i><i class="dot dot-success"></i><i class="dot dot-warning"></i><i class="dot dot-danger"></i>
+            </span>
+            <span class="theme-card-name">${meta.label}</span>
+          </button>`)
+        .join('');
+      return `<h4 class="theme-group-label">${t(group.labelKey)}</h4><div class="theme-card-grid">${cards}</div>`;
+    }).join('');
+    this.cacheOptionButtons();
+    syncPressed(this.themeButtons, btn => btn.dataset.themeOption === this.theme);
+  }
+
+  // Group labels are translated, so a language switch re-renders the cards.
+  localize() {
+    this.renderThemeCards();
   }
 
   cacheOptionButtons() {
@@ -177,9 +246,12 @@ export class AppearanceManager {
   bindControls() {
     this.cacheOptionButtons();
 
-    for (const btn of this.themeButtons) {
-      btn.addEventListener('click', () => this.setTheme(btn.dataset.themeOption));
-    }
+    // Theme cards are re-rendered on language change, so the click handler is
+    // delegated to their stable container instead of bound per card.
+    document.getElementById('theme-cards')?.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-theme-option]');
+      if (card) this.setTheme(card.dataset.themeOption);
+    });
     for (const btn of this.densityButtons) {
       btn.addEventListener('click', () => this.setDensity(btn.dataset.densityOption));
     }
@@ -204,6 +276,36 @@ export class AppearanceManager {
     document.querySelectorAll('[data-zoom-action]').forEach(btn => {
       btn.addEventListener('click', () => zoomActions[btn.dataset.zoomAction]?.());
     });
+
+    this.bindPreferenceToggles();
+  }
+
+  // Generic persisted boolean preferences ([data-pref-toggle]). Consumers read
+  // them from storage (e.g. the smart-tooltip positioning in gui-renderer), so
+  // toggling here only has to persist the value and reflect pressed state.
+  bindPreferenceToggles() {
+    document.querySelectorAll('[data-pref-toggle]').forEach(btn => {
+      const key = btn.dataset.prefToggle;
+      const fallback = btn.dataset.prefDefault === 'true';
+      const isOn = () => {
+        const saved = storageGet(key, null);
+        return saved === null ? fallback : saved === 'true';
+      };
+      const reflect = (on) => {
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-pressed', String(on));
+      };
+      reflect(isOn());
+      btn.addEventListener('click', () => {
+        const next = !isOn();
+        storageSet(key, String(next));
+        reflect(next);
+        // Hide any open tooltips so stale positioning never lingers.
+        document.querySelectorAll('.service-tooltip.visible').forEach(tip => {
+          tip.classList.remove('visible', 'bottom', 'top', 'smart-overlay');
+        });
+      });
+    });
   }
 
   bindShortcuts() {
@@ -223,14 +325,4 @@ export class AppearanceManager {
     });
   }
 
-  // --- Additional Settings ----------------------------------------------------
-  // This method allows other components to register additional settings
-  // that aren't part of the core appearance system but should persist.
-
-  addSetting(setting) {
-    if (!setting?.id) return;
-    if (storageGet(setting.id, null) === null) {
-      storageSet(setting.id, String(setting.defaultValue));
-    }
-  }
 }

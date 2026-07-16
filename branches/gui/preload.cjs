@@ -19,9 +19,9 @@ const ALLOWED_CHANNELS = new Set([
   'commitEtcConfigSnapshot', 'applyDracutOptimizedConf', 'regenerateInitramfs',
   'applySchedulerTunable', 'runKconfigTuneStep',
   'authenticateFresh', 'getKnownKernelParams', 'getCurrentCmdline', 'applyKernelParam',
-  'getKnownDependencies', 'checkDependency', 'installDependency', 'reinstallDependency', 'removeDependency',
+  'checkDependency', 'installDependency', 'reinstallDependency', 'removeDependency',
   'getAdvancedTuningSnapshot', 'applyThpPolicy', 'applyTcpCongestion', 'applyRealtimeSched',
-  'getUnifiedConfig', 'setWorkload', 'setActiveUnifiedProfile', 'listUnifiedProfiles',
+  'setWorkload',
   'getSystemHealthSnapshot', 'vacuumJournal', 'setJournaldMaxUse', 'setUsbAutosuspend',
   'purgeCoredumps', 'updateCoredumpConf', 'installMotdScript', 'cleanPackageCache',
   'applyDnsOverTls',
@@ -94,7 +94,6 @@ contextBridge.exposeInMainWorld('api', {
   getKnownKernelParams: () => invoke('getKnownKernelParams'),
   getCurrentCmdline: () => invoke('getCurrentCmdline'),
   applyKernelParam: (key, value) => invoke('applyKernelParam', key, value),
-  getKnownDependencies: () => invoke('getKnownDependencies'),
   checkDependency: (id) => invoke('checkDependency', id),
   installDependency: (id) => invoke('installDependency', id),
   reinstallDependency: (id) => invoke('reinstallDependency', id),
@@ -103,10 +102,7 @@ contextBridge.exposeInMainWorld('api', {
   applyThpPolicy: (policy) => invoke('applyThpPolicy', policy),
   applyTcpCongestion: (algorithm) => invoke('applyTcpCongestion', algorithm),
   applyRealtimeSched: (pid, priority) => invoke('applyRealtimeSched', pid, priority),
-  getUnifiedConfig: () => invoke('getUnifiedConfig'),
   setWorkload: (workload) => invoke('setWorkload', workload),
-  setActiveUnifiedProfile: (profileKey) => invoke('setActiveUnifiedProfile', profileKey),
-  listUnifiedProfiles: () => invoke('listUnifiedProfiles'),
   getSystemHealthSnapshot: () => invoke('getSystemHealthSnapshot'),
   vacuumJournal: (size) => invoke('vacuumJournal', size),
   setJournaldMaxUse: (value) => invoke('setJournaldMaxUse', value),
@@ -128,6 +124,21 @@ contextBridge.exposeInMainWorld('api', {
   savePsiTriggers: (triggers) => invoke('savePsiTriggers', triggers),
   updatePsiBaseline: () => invoke('updatePsiBaseline'),
   applyPsiRemediation: (action) => invoke('applyPsiRemediation', action),
+  // Main-process push events. Only the payload fields the renderer needs are
+  // forwarded — never the raw IpcRendererEvent.
+  onPsiTriggerFired: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => {
+      callback({
+        triggerId: typeof payload?.triggerId === 'string' ? payload.triggerId : null,
+        resource: typeof payload?.resource === 'string' ? payload.resource : null,
+        action: typeof payload?.action === 'string' ? payload.action : null,
+        at: Number.isFinite(payload?.at) ? payload.at : Date.now(),
+      });
+    };
+    ipcRenderer.on('psi-trigger-fired', listener);
+    return () => ipcRenderer.removeListener('psi-trigger-fired', listener);
+  },
   // Zoom stays in the preload (webFrame is renderer-local state, not a
   // privileged operation) with hard clamps so bad input can't blank the UI.
   setZoomFactor: (factor) => {
@@ -136,5 +147,4 @@ contextBridge.exposeInMainWorld('api', {
     webFrame.setZoomFactor(clamped);
     return clamped;
   },
-  getZoomFactor: () => webFrame.getZoomFactor(),
 });

@@ -45,6 +45,19 @@ function stripControlChars(text) {
   return out;
 }
 
+// This module is imported by the sandboxed Electron renderer, where `Buffer`
+// does not exist (contextIsolation + sandbox + nodeIntegration:false). Only the
+// TUI actually calls buildOsc52, but a bare Buffer reference here would be a
+// trap waiting for the first renderer caller, so encode portably instead.
+// TextEncoder is a standard global in both Node and the browser.
+function toBase64(text) {
+  const bytes = new TextEncoder().encode(text);
+  if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
 /**
  * Build the OSC 52 sequence that copies `text` to the system clipboard.
  *
@@ -59,7 +72,7 @@ export function buildOsc52(text) {
   const safe = stripControlChars(text);
   if (safe === '') return null;
 
-  const base64 = Buffer.from(safe, 'utf8').toString('base64');
+  const base64 = toBase64(safe);
   if (base64.length > OSC52_MAX_BASE64_BYTES) return null;
 
   return `${OSC52_PREFIX}${base64}${ST}`;

@@ -76,6 +76,27 @@ test('buildOsc52 keeps newlines and tabs, which are legitimate clipboard content
   assert.equal(decoded, 'line one\nline two\tcolumn');
 });
 
+test('buildOsc52 encodes without Buffer, so the sandboxed renderer can call it', () => {
+  // The Electron renderer runs with sandbox + contextIsolation and has no
+  // Buffer. Only the TUI calls this today, but a bare Buffer reference would be
+  // a trap for the first renderer caller, so prove the browser path works.
+  const originalBuffer = globalThis.Buffer;
+  // eslint-disable-next-line no-global-assign
+  delete globalThis.Buffer;
+  try {
+    assert.equal(typeof globalThis.Buffer, 'undefined', 'Buffer should be hidden for this test');
+    const sequence = buildOsc52('over ssh ✓');
+    assert.ok(sequence, 'must still build a sequence without Buffer');
+    // eslint-disable-next-line no-control-regex -- asserting on a real escape sequence
+    const base64 = /^\x1b\]52;c;([A-Za-z0-9+/=]*)\x1b\\$/.exec(sequence)?.[1];
+    // Decode with Buffer restored, to prove the btoa path produced valid base64.
+    globalThis.Buffer = originalBuffer;
+    assert.equal(Buffer.from(base64, 'base64').toString('utf8'), 'over ssh ✓');
+  } finally {
+    globalThis.Buffer = originalBuffer;
+  }
+});
+
 test('clipboardPayload renders a labelled key/value row', () => {
   assert.equal(
     clipboardPayload({ label: 'CPU Temperature', value: '67°C' }),

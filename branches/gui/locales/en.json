@@ -197,7 +197,6 @@
   "loadingMonitor": "Loading monitor data…",
   "panelOf": "{title} · {index} of {total}",
   "colorBlindTheme": "Color Blind Safe",
-  "power": "Power",
   "powerHint": "Estimated per-process CPU and GPU power draw, based on CPU% share and real GPU engine-time sampling.",
   "powerSampling": "Sampling CPU/GPU power…",
   "powerFailed": "Failed to sample process power.",
@@ -599,6 +598,7 @@
   "psiBaselineHint": "Collect history for 7 days, then update baseline for anomaly detection.",
   "psiUpdateBaseline": "Update baseline from history",
   "psiTriggerAdvice": "Recommended trigger thresholds",
+  "psiTriggerFired": "PSI trigger fired: {resource} pressure crossed its threshold (action: {action})",
   "psiTriggersTitle": "Triggers & remediation",
   "psiEnable": "Enable",
   "psiDisable": "Disable",
@@ -609,5 +609,16 @@
   "psiRemOomd": "Proactive OOM kill",
   "psiCorrelationTitle": "Kernel event correlation",
   "psiNoCorrelation": "No correlated kernel events in recent window",
-  "psiSnapshots": "Trigger snapshots"
+  "psiSnapshots": "Trigger snapshots",
+  "tooltips": "Tooltips",
+  "tooltipSmart": "Smart position",
+  "tooltipOverlay": "Overlay",
+  "settings": "Settings",
+  "settingsTitle": "Settings",
+  "themeCardsHint": "Each card is painted with its own palette — what you see is what you get.",
+  "behavior": "Behavior",
+  "themeSelection": "Theme selection",
+  "themeGroupDark": "Dark",
+  "themeGroupLight": "Light",
+  "themeGroupTerminal": "Terminal & accessibility"
 }

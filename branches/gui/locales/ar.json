@@ -175,7 +175,6 @@
   "loadingMonitor": "جارٍ تحميل بيانات المراقبة…",
   "panelOf": "{title} · {index} من {total}",
   "colorBlindTheme": "آمن لعمى الألوان",
-  "power": "الطاقة",
   "powerHint": "تقدير استهلاك طاقة المعالج والمعالج الرسومي لكل عملية، بناءً على حصة استخدام المعالج وقياس فعلي لوقت محرك المعالج الرسومي.",
   "powerSampling": "جارٍ أخذ عينة من طاقة المعالج/المعالج الرسومي…",
   "powerFailed": "فشل أخذ عينة من طاقة العملية.",
@@ -577,6 +576,7 @@
   "psiBaselineHint": "اجمع السجل لمدة 7 أيام ثم حدّث خط الأساس.",
   "psiUpdateBaseline": "تحديث خط الأساس",
   "psiTriggerAdvice": "عتبات المحفزات الموصى بها",
+  "psiTriggerFired": "انطلق محفز PSI: ضغط {resource} تجاوز العتبة (الإجراء: {action})",
   "psiTriggersTitle": "المحفزات والمعالجة",
   "psiEnable": "تفعيل",
   "psiDisable": "تعطيل",
@@ -609,5 +609,16 @@
   "applyFix": "تطبيق الإصلاح",
   "fixApplied": "تم تطبيق الإصلاح",
   "fixFailed": "فشل الإصلاح: {error}",
-  "confirm": "يرجى التأكيد"
+  "confirm": "يرجى التأكيد",
+  "tooltips": "التلميحات",
+  "tooltipSmart": "موضع ذكي",
+  "tooltipOverlay": "تراكب",
+  "settings": "الإعدادات",
+  "settingsTitle": "الإعدادات",
+  "themeCardsHint": "كل بطاقة مرسومة بألوانها الخاصة — ما تراه هو ما تحصل عليه.",
+  "behavior": "السلوك",
+  "themeSelection": "اختيار السمة",
+  "themeGroupDark": "داكنة",
+  "themeGroupLight": "فاتحة",
+  "themeGroupTerminal": "الطرفية وإمكانية الوصول"
 }

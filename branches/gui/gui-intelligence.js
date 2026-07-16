@@ -186,7 +186,7 @@ export class IntelligenceView {
     const timing = boot.snapshot?.timing;
     const diff = boot.diff;
     const regressions = (diff?.regressions ?? []).slice(0, 5).map(row =>
-      `<li>${escapeHtml(row.unit)} +${row.deltaSec.toFixed(1)}s</li>`
+      `<li>${escapeHtml(row.unit)} +${row.deltaSec?.toFixed?.(1) ?? '—'}s</li>`
     ).join('');
     const opts = (boot.optimizations ?? []).slice(0, 4).map(opt => {
       let btn = '';
@@ -318,7 +318,7 @@ export class IntelligenceView {
       ? actionButton(t('intelEnableFstrim'), 'enableTimer', 'data-timer="fstrim"')
       : '';
     const io = (storage?.ioLatency ?? []).slice(0, 5).map(sample =>
-      `<li>${escapeHtml(sample.device)}: util ${sample.utilPercent.toFixed(1)}%, read ${sample.avgReadLatencyMs.toFixed(2)}ms, write ${sample.avgWriteLatencyMs.toFixed(2)}ms, q ${sample.avgQueueLatencyMs.toFixed(2)}ms</li>`
+      `<li>${escapeHtml(sample.device)}: util ${sample.utilPercent?.toFixed?.(1) ?? '—'}%, read ${sample.avgReadLatencyMs?.toFixed?.(2) ?? '—'}ms, write ${sample.avgWriteLatencyMs?.toFixed?.(2) ?? '—'}ms, q ${sample.avgQueueLatencyMs?.toFixed?.(2) ?? '—'}ms</li>`
     ).join('');
     const frag = storage?.fragmentation;
     const fragLine = frag?.path

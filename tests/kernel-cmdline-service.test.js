@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   KNOWN_KERNEL_PARAMS, findKnownParam, buildGrubbyArgs, parseCmdlineValue, readCurrentCmdline,
-  detectBootBackend, resolveParamSource,
+  detectBootBackend, resolveParamSource, buildDebianGrubScript,
 } from '../branches/shared/tuning/kernel-cmdline-service.js';
 
 test('KNOWN_KERNEL_PARAMS includes the parameters called out by name in the design', () => {
@@ -77,4 +77,23 @@ test('resolveParamSource identifies grubby source on Fedora', () => {
 test('KNOWN_KERNEL_PARAMS entries include categories', () => {
   const i2c = KNOWN_KERNEL_PARAMS.find(p => p.key === 'i2c_designware.disable_runtime_pm');
   assert.equal(i2c.category, 'io');
+});
+
+test('buildDebianGrubScript rejects unrecognized keys and unsafe values', () => {
+  assert.equal(buildDebianGrubScript('invalid.key', '1'), null);
+  assert.equal(buildDebianGrubScript('amdgpu.abmlevel', '4; rm -rf /'), null);
+});
+
+test('buildDebianGrubScript generates correct commands for removal and update', () => {
+  const removeCmd = buildDebianGrubScript('amdgpu.abmlevel', null);
+  assert.equal(
+    removeCmd,
+    'sed -i -E \'s/(GRUB_CMDLINE_LINUX="[^"]*)\\s*amdgpu\\.abmlevel(=[^\\s"]*)?\\s*/\\1 /\' /etc/default/grub && update-grub'
+  );
+
+  const updateCmd = buildDebianGrubScript('amdgpu.abmlevel', '4');
+  assert.equal(
+    updateCmd,
+    'sed -i -E \'s/(GRUB_CMDLINE_LINUX="[^"]*)\\s*amdgpu\\.abmlevel(=[^\\s"]*)?\\s*/\\1 /\' /etc/default/grub && sed -i -E \'s/^GRUB_CMDLINE_LINUX="(.*)"/GRUB_CMDLINE_LINUX="\\1 amdgpu.abmlevel=4"/\' /etc/default/grub && update-grub'
+  );
 });

@@ -19,7 +19,6 @@ import { AdvancedView } from './gui-advanced.js';
 import { HealthView } from './gui-health.js';
 import { StabilityView } from './gui-stability.js';
 import { PsiView } from './gui-psi.js';
-import { renderProcessPanel, renderProcessModes } from './gui-processes.js';
 import { escapeHtml, updateHtml } from './gui-dom.js';
 import { warn as logWarn, error as logError } from './log.js';
 import { i18n, t } from './i18n.js';
@@ -27,10 +26,10 @@ import { trapFocus } from './a11y.js';
 import { NotificationManager } from './notifications.js';
 import { AppState } from './app-state.js';
 import { recovery } from '../shared/error-recovery.js';
-import {
-  canonicalProcessName, KILLABLE_PROCESS_NAMES
-} from '../shared/tuning/process-policy.js';
-import { storageGet, storageSet } from './storage.js';
+import { storageGet, storageParse } from './storage.js';
+import { CommandPalette, HelpOverlay } from './gui-command-palette.js';
+import { ACTIONS, actionById } from '../shared/ui/action-registry.js';
+import { resolveBindings } from '../shared/ui/keybindings.js';
 import { forEachSafe, mapSafe } from '../shared/safe-iter.js';
 import { sanitizeErrorMessage } from '../shared/safe-error.js';
 import { debounce, throttle, getMemorySnapshot } from '../shared/perf/index.js';
@@ -38,29 +37,47 @@ import { debounce, throttle, getMemorySnapshot } from '../shared/perf/index.js';
 const SEARCH_DEBOUNCE_MS = 150;
 const STATS_POLL_INTERVAL_MS = 2000;
 const PROCESS_VIEW_KEY = 'processView';
+const KEYBINDINGS_KEY = 'keybindings';
 const RENDER_THROTTLE_MS = 100;
 
 // Keep the legacy UI_STRINGS API as a compatibility boundary while its values
 // come from the active catalogue. Existing and future renderers can use this
 // object without bypassing runtime language switching.
-const UI_STRINGS = {
-  get SERVICE_DETAILS_TOOLTIP() { return t('detailsTooltip'); },
-  get SERVICE_ACTIVE() { return t('active'); },
-  get SERVICE_INACTIVE() { return t('inactive'); },
-  get SERVICE_STOP() { return t('stop'); },
-  get SERVICE_START() { return t('start'); },
-  get FEDORA_INFO_TOOLTIP() { return t('fedoraTooltip'); }
-};
 
 function loadProcessView() {
   const saved = storageGet(PROCESS_VIEW_KEY, null);
   return PROCESS_VIEW_IDS.includes(saved) ? saved : DEFAULT_PROCESS_VIEW;
 }
 
+// Mirrors the TUI's ~/.config/performance-mode-manager/keybindings.json, but the
+// renderer is sandboxed with no filesystem access, so overrides live in
+// localStorage. Malformed content is ignored — resolveBindings then simply
+// returns the defaults, and the app stays usable.
+function loadUserKeybindings() {
+  return storageParse(KEYBINDINGS_KEY, null);
+}
+
+import { servicesMixin } from './mixins/services.js';
+import { processesMixin } from './mixins/processes.js';
+import { customModeMixin } from './mixins/customMode.js';
+
 class GUIRenderer {
   constructor() {
     this.appearance = new AppearanceManager();
     this.notifications = new NotificationManager();
+
+    // Command layer. The GUI reads keybindings from localStorage rather than
+    // the TUI's config file — the renderer is sandboxed and has no filesystem
+    // access — but both frontends resolve them against the same registry, so a
+    // key means the same thing in both.
+    const { bindings, warnings } = resolveBindings(loadUserKeybindings(), ACTIONS);
+    this.bindings = bindings;
+    this.keybindingWarnings = warnings;
+    this.palette = new CommandPalette({
+      bindings,
+      onRun: actionId => this.runAction(actionId)
+    });
+    this.help = new HelpOverlay({ bindings });
     this.store = new AppState({
       customMode: false,
       services: [],
@@ -236,8 +253,21 @@ class GUIRenderer {
     this.stability.mount();
     this.psi.mount();
     this.setupEventListeners();
+    this.subscribePsiTriggers();
     this.setActiveProfile(null);
     this.runInitialLoad();
+  }
+
+  // Surface main-process PSI trigger events in the notification center so the
+  // user learns why an automatic remediation (renice, cache drop, …) happened.
+  subscribePsiTriggers() {
+    this.unsubscribePsiTriggers = window.api.onPsiTriggerFired?.((payload) => {
+      const resource = payload?.resource ?? '?';
+      const action = payload?.action ?? 'notify';
+      this.showNotification(t('psiTriggerFired', { resource, action }), 'warning', {
+        groupKey: `psi-trigger:${payload?.triggerId ?? resource}`
+      });
+    });
   }
 
   formatErrors(errors) {
@@ -439,7 +469,13 @@ class GUIRenderer {
     this.amd?.destroy?.();
     this.firmware?.destroy?.();
     this.systemd?.destroy?.();
+    this.advanced?.destroy?.();
+    this.health?.destroy?.();
+    this.stability?.destroy?.();
+    this.psi?.destroy?.();
     this.notifications.destroy?.();
+    this.unsubscribePsiTriggers?.();
+    this.unsubscribePsiTriggers = null;
     this.releaseServiceDetailFocus?.();
     this.releaseServiceDetailFocus = null;
   }
@@ -455,6 +491,11 @@ class GUIRenderer {
         });
       }, { signal });
     }, { label: 'bind-profile-btns' });
+
+    // Command palette (Ctrl+K) and help (?). Bound on the window so they work
+    // from any view — the palette is a global action in the registry, and this
+    // is what makes that claim true rather than aspirational.
+    window.addEventListener('keydown', (e) => this.onGlobalKeydown(e), { signal });
 
     // Tabs
     forEachSafe(document.querySelectorAll('.tab-btn'), btn => {
@@ -524,12 +565,70 @@ class GUIRenderer {
       this.renderProcesses();
       if (this.customMode) this.renderCustomModePicker();
       this.monitor.localize();
+      this.appearance.localize();
       this.diagnostics.render();
       const detailPanel = document.getElementById('service-detail-panel');
       detailPanel?.querySelector('.service-detail-title')?.replaceChildren(t('serviceDetails'));
       detailPanel?.querySelector('.service-detail-close')?.setAttribute('aria-label', t('close'));
     }, { signal });
     this.ensureServiceDetailPanel();
+  }
+
+  // Typing "?" into a search box must type a question mark, not open help. Only
+  // Ctrl+K is claimed while the user is in a field, because Ctrl+K is not text.
+  static isTextEntry(element) {
+    if (!element) return false;
+    if (element.isContentEditable) return true;
+    return element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.tagName === 'SELECT';
+  }
+
+  onGlobalKeydown(event) {
+    if (event.altKey || event.metaKey) return;
+
+    if (event.ctrlKey && event.code === 'KeyK') {
+      event.preventDefault();
+      this.palette.toggle();
+      return;
+    }
+    if (event.ctrlKey) return;
+
+    if (GUIRenderer.isTextEntry(event.target)) return;
+
+    if (event.key === '?') {
+      event.preventDefault();
+      // Every GUI action is menu- or global-scoped; the TUI's list/monitor
+      // scopes have no GUI equivalent, since its tables are not key-driven.
+      this.help.toggle('menu');
+      return;
+    }
+    if (event.key === 'Escape') {
+      if (this.palette.open) this.palette.close();
+      else if (this.help.open) this.help.close();
+    }
+  }
+
+  // The registry says an action exists; this turns it into behaviour. Navigation
+  // actions carry their target tab as data (guiTab), so adding a screen means
+  // adding one registry entry — not a new branch here.
+  runAction(actionId) {
+    const action = actionById(actionId);
+    if (!action) return;
+
+    if (action.guiTab) {
+      const button = document.querySelector(`.tab-btn[data-tab="${action.guiTab}"]`);
+      this.switchTab(action.guiTab, button);
+      button?.focus();
+      return;
+    }
+
+    const handlers = {
+      'palette.open': () => this.palette.toggle(),
+      'help.open': () => this.help.toggle('menu'),
+      'data.refresh': () => this.reloadData()
+    };
+    const handler = handlers[actionId];
+    if (handler) handler();
+    else logWarn(`No GUI handler for action "${actionId}"`);
   }
 
   switchTab(tab, target) {
@@ -545,56 +644,37 @@ class GUIRenderer {
       tc.hidden = !active;
     }, { label: 'switchTab-panels' });
 
-    // Lazy-load non-critical tabs on first activation only.
+    // Lazy-load non-critical tabs on first activation only. One dispatch table
+    // instead of a chain of ifs: adding a tab is one entry, not a new branch.
     const firstVisit = !this.loadedTabs.has(tab);
     this.loadedTabs.add(tab);
-    if (tab === 'monitor') {
-      this.refreshMonitor()?.catch?.(err => logWarn('Monitor lazy refresh failed:', err));
-    }
-    if (tab === 'diagnostics') {
-      this.refreshDiagnostics()?.catch?.(err => logWarn('Diagnostics lazy refresh failed:', err));
-    }
-    if (tab === 'power') {
-      this.refreshPower()?.catch?.(err => logWarn('Power lazy refresh failed:', err));
-    }
-    if (tab === 'kernel-params') {
-      this.refreshKernelParams()?.catch?.(err => logWarn('Kernel params lazy refresh failed:', err));
-    }
-    if (tab === 'dependencies') {
-      this.refreshDependencies()?.catch?.(err => logWarn('Dependencies lazy refresh failed:', err));
-    }
-    if (tab === 'intelligence') {
-      this.refreshIntelligence()?.catch?.(err => logWarn('Intelligence lazy refresh failed:', err));
-    }
-    if (tab === 'governance') {
-      this.refreshGovernance()?.catch?.(err => logWarn('Governance lazy refresh failed:', err));
-    }
-    if (tab === 'amd') {
-      this.refreshAmd()?.catch?.(err => logWarn('AMD lazy refresh failed:', err));
-    }
-    if (tab === 'firmware') {
-      this.refreshFirmware()?.catch?.(err => logWarn('Firmware lazy refresh failed:', err));
-    }
-    if (tab === 'systemd') {
-      this.refreshSystemd()?.catch?.(err => logWarn('System ops lazy refresh failed:', err));
-    }
-    if (tab === 'advanced') {
-      this.refreshAdvanced()?.catch?.(err => logWarn('Advanced tuning lazy refresh failed:', err));
-    }
-    if (tab === 'health') {
-      this.refreshHealth()?.catch?.(err => logWarn('Health lazy refresh failed:', err));
-    }
-    if (tab === 'stability') {
-      this.refreshStability()?.catch?.(err => logWarn('Stability lazy refresh failed:', err));
-    }
-    if (tab === 'psi') {
-      this.refreshPsi()?.catch?.(err => logWarn('PSI lazy refresh failed:', err));
-    }
-    if (tab === 'processes' && firstVisit) {
-      this.throttledRenderProcesses();
-    }
-    if (tab === 'services' && firstVisit) {
-      this.throttledRenderServices();
+    const refreshers = {
+      monitor: () => this.refreshMonitor(),
+      diagnostics: () => this.refreshDiagnostics(),
+      power: () => this.refreshPower(),
+      'kernel-params': () => this.refreshKernelParams(),
+      dependencies: () => this.refreshDependencies(),
+      intelligence: () => this.refreshIntelligence(),
+      governance: () => this.refreshGovernance(),
+      amd: () => this.refreshAmd(),
+      firmware: () => this.refreshFirmware(),
+      systemd: () => this.refreshSystemd(),
+      advanced: () => this.refreshAdvanced(),
+      health: () => this.refreshHealth(),
+      stability: () => this.refreshStability(),
+      psi: () => this.refreshPsi(),
+      processes: () => {
+        if (firstVisit) this.throttledRenderProcesses();
+        return this.reloadData();
+      },
+      services: () => {
+        if (firstVisit) this.throttledRenderServices();
+        return this.reloadData();
+      }
+    };
+    const refresh = refreshers[tab];
+    if (refresh) {
+      Promise.resolve(refresh()).catch(err => logWarn(`${tab} tab refresh failed:`, err));
     }
   }
 
@@ -682,129 +762,13 @@ class GUIRenderer {
     }
   }
 
-  toggleCustomMode() {
-    this.customMode = !this.customMode;
-    const btn = document.getElementById('custom-toggle');
-    btn.classList.toggle('active', this.customMode);
-    btn.setAttribute('aria-expanded', String(this.customMode));
+  // Extracted: toggleCustomMode
 
-    if (this.customMode) {
-      document.getElementById('custom-controls').style.display = 'block';
-      this.renderCustomModePicker();
-    } else {
-      document.getElementById('custom-controls').style.display = 'none';
-    }
-  }
+  // Extracted: renderCustomModePicker
 
-  renderCustomModePicker() {
-    const controls = document.getElementById('custom-controls');
-    const serviceOptions = this.services.map(s => `
-      <label class="custom-checkbox">
-        <input type="checkbox" data-custom-service="${escapeHtml(s.name)}">
-        ${escapeHtml(s.name)}${s.safe ? '' : ` <span class="caution-badge">⚠ ${t('caution')}</span>`}
-      </label>
-    `).join('') || `<p class="custom-empty">${t('noServices')}</p>`;
+  // Extracted: attachCustomListeners
 
-    const processNames = [...new Set(this.processes
-      .map(p => canonicalProcessName(p.name))
-      .filter(name => KILLABLE_PROCESS_NAMES.includes(name)))].slice(0, 30);
-    const processOptions = processNames.map(name => `
-      <label class="custom-checkbox">
-        <input type="checkbox" data-custom-process="${escapeHtml(name)}">
-        ${escapeHtml(name)}
-      </label>
-    `).join('') || `<p class="custom-empty">${t('noProcesses')}</p>`;
-
-    const html = `
-      <div class="custom-mode-header">
-        <h3>${t('customConfiguration')}</h3>
-        <p>${t('quickPreset')}</p>
-        <div class="quick-modes">
-          <button type="button" class="mode-btn" data-mode="extreme-power">
-            <span class="icon">🔌</span>
-            <span>${t('extremePower')}</span>
-          </button>
-          <button type="button" class="mode-btn" data-mode="extreme-performance">
-            <span class="icon">⚡</span>
-            <span>${t('extremePerformance')}</span>
-          </button>
-        </div>
-      </div>
-      <div class="custom-sections">
-        <div class="custom-section">
-          <h4>${t('servicesToStop')}</h4>
-          <div id="custom-services" class="custom-list">${serviceOptions}</div>
-        </div>
-        <div class="custom-section">
-          <h4>${t('processesToKill')}</h4>
-          <div id="custom-processes" class="custom-list">${processOptions}</div>
-        </div>
-      </div>
-      <div class="custom-section">
-        <h4>${t('advancedSettings')}</h4>
-        <div class="custom-list">
-          <label class="custom-checkbox">
-            <input type="checkbox" id="custom-governor-perf"> ${t('cpuPerformance')}
-          </label>
-          <label class="custom-checkbox">
-            <input type="checkbox" id="custom-turbo"> ${t('turbo')}
-          </label>
-          <label class="custom-checkbox">
-            <input type="checkbox" id="custom-swappiness-high"> ${t('swappiness')}
-          </label>
-        </div>
-      </div>
-      <button type="button" class="apply-custom-btn" id="apply-custom-btn">${t('applyCustom')}</button>
-    `;
-    if (updateHtml(controls, html)) this.attachCustomListeners();
-  }
-
-  attachCustomListeners() {
-    this.customAbort?.abort();
-    this.customAbort = new AbortController();
-    const { signal } = this.customAbort;
-    document.querySelectorAll('.mode-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        this.applyProfile(e.currentTarget.dataset.mode);
-      }, { signal });
-    });
-
-    document.getElementById('apply-custom-btn')?.addEventListener('click', () => {
-      this.applyCustomConfig();
-    }, { signal });
-  }
-
-  async applyCustomConfig() {
-    const services = Array.from(document.querySelectorAll('[data-custom-service]:checked'))
-      .map(el => el.dataset.customService);
-    const processes = Array.from(document.querySelectorAll('[data-custom-process]:checked'))
-      .map(el => el.dataset.customProcess);
-    const governorPerf = document.getElementById('custom-governor-perf')?.checked;
-    const turbo = document.getElementById('custom-turbo')?.checked;
-    const swappinessHigh = document.getElementById('custom-swappiness-high')?.checked;
-
-    const customProfile = {
-      services,
-      processes,
-      settings: {
-        cpuGovernor: governorPerf ? 'performance' : 'schedutil',
-        turbo: !!turbo,
-        swappiness: swappinessHigh ? 100 : 60,
-      }
-    };
-
-    try {
-      const result = await window.api.applyProfile(customProfile, 'custom');
-      const message = result.success
-        ? t('customApplied')
-        : t('profileIssues', { issues: (result.warnings || [result.error]).filter(Boolean).join(', ') });
-      this.showNotification(message, result.success ? 'success' : 'error');
-      await this.loadActiveProfile();
-      await this.reloadData();
-    } catch (error) {
-      this.showNotification(t('customProfileFailed', { error: error.message }), 'error');
-    }
-  }
+  // Extracted: applyCustomConfig
 
   confirmProfileApply(profileKey) {
     const confirmInfo = PROFILES_REQUIRING_CONFIRMATION[profileKey];
@@ -995,89 +959,7 @@ class GUIRenderer {
     document.getElementById('processes-list')?.setAttribute('aria-busy', 'false');
   }
 
-  renderServices() {
-    return this.safeRender('services', () => {
-    const container = document.getElementById('services-list');
-    if (!container) return;
-
-    const needle = this.serviceSearch.trim().toLowerCase();
-    const services = needle
-      ? this.services.filter(service => `${service.name} ${service.description || ''}`.toLowerCase().includes(needle))
-      : this.services;
-    if (services.length === 0) {
-      updateHtml(container, `<div class="loading">${escapeHtml(t('noMatchingServices'))}</div>`);
-      return;
-    }
-
-    const html = services.map(service => {
-      const serviceInfo = SAFE_SERVICES[service.name] || {};
-      const what = serviceInfo.what || service.description || 'No description available.';
-      const impact = serviceInfo.impact || 'Unknown';
-      const power = serviceInfo.power || '?';
-      const isSafe = service.safe !== false;
-
-      // Impact indicator badge
-      const impactBadge = `
-        <span class="impact-indicator impact-${impact.toLowerCase()}">
-          ${impact} Impact
-        </span>
-      `;
-
-      // Fedora-specific badge for relevant services
-      const fedoraBadge = service.name.includes('ModemManager') || 
-                          service.name.includes('irqbalance') ||
-                          service.name.includes('thermald') ||
-                          service.name.includes('switcheroo') ? 
-        '<span class="fedora-badge">Fedora-Specific</span>' : '';
-
-      // Detailed tooltip content
-      const tooltipContent = `
-        <div class="service-tooltip" data-tooltip-for="${escapeHtml(service.name)}">
-          <strong>${escapeHtml(service.name)}</strong>
-          <p>${escapeHtml(what)}</p>
-          ${impactBadge}
-          ${power ? `<p>Power impact: ${power}</p>` : ''}
-          <p><em>${UI_STRINGS.SERVICE_DETAILS_TOOLTIP}</em></p>
-        </div>
-      `;
-
-      return `
-      <div class="service-item${isSafe ? '' : ' service-item-caution'}" data-service-name="${escapeHtml(service.name)}" role="listitem">
-        ${tooltipContent}
-        <div class="service-item-header">
-          <div class="item-info">
-            <span class="item-name">
-              ${escapeHtml(service.name)}
-              ${!isSafe ? `<span class="caution-badge" title="${t('safeCaution')}">⚠ ${t('caution')}</span>` : ''}
-              ${fedoraBadge}
-              <button type="button" class="info-icon" title="${t('fedoraTooltip')}" aria-label="${t('fedoraTooltip')}">ℹ️</button>
-            </span>
-            <span class="item-description">
-              ${escapeHtml(service.description || '')}
-              ${impactBadge}
-            </span>
-          </div>
-          <div class="service-item-actions">
-            <span class="status-badge ${service.active ? 'active' : 'inactive'}">
-              ${service.active ? UI_STRINGS.SERVICE_ACTIVE : UI_STRINGS.SERVICE_INACTIVE}
-            </span>
-            <button type="button" class="action-btn ${service.active ? 'stop' : 'start'}"
-                    data-action="${service.active ? 'stop' : 'start'}" 
-                    data-service-name="${escapeHtml(service.name)}"
-                    aria-label="${service.active ? UI_STRINGS.SERVICE_STOP : UI_STRINGS.SERVICE_START} ${escapeHtml(service.name)}">
-              ${service.active ? UI_STRINGS.SERVICE_STOP : UI_STRINGS.SERVICE_START}
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-    }).join('');
-
-    if (!updateHtml(container, html)) return;
-
-    this.setupSmartTooltips();
-    });
-  }
+  // Extracted: renderServices
 
   setupSmartTooltips() {
     this.tooltipAbort?.abort();
@@ -1127,35 +1009,6 @@ class GUIRenderer {
         tooltip.classList.remove('visible', 'bottom', 'top', 'smart-overlay');
       }, { signal });
     });
-
-    // Add settings to appearance manager if available
-    if (this.appearance && this.appearance.addSetting) {
-      this.appearance.addSetting({
-        id: 'tooltipSmartPositioning',
-        type: 'toggle',
-        label: 'Smart Tooltip Positioning',
-        description: 'Automatically flip tooltips when near screen edges',
-        defaultValue: true,
-        onChange: (value) => {
-          storageSet('tooltipSmartPositioning', String(value));
-          // Re-apply tooltips with new setting
-          document.querySelectorAll('.service-tooltip.visible').forEach(t => {
-            t.classList.remove('visible');
-          });
-        }
-      });
-
-      this.appearance.addSetting({
-        id: 'tooltipOverlayMode',
-        type: 'toggle',
-        label: 'Overlay Mode',
-        description: 'Show tooltips on top of all content when near edges',
-        defaultValue: false,
-        onChange: (value) => {
-          storageSet('tooltipOverlayMode', String(value));
-        }
-      });
-    }
   }
 
   positionTooltipSmart(item, tooltip, overlayMode) {
@@ -1440,43 +1293,9 @@ class GUIRenderer {
   }
 
   // The same component the monitor's Split View uses, so the two can't drift.
-  renderProcesses() {
-    return this.safeRender('processes', () => {
-    const modes = document.getElementById('process-modes');
-    updateHtml(modes, renderProcessModes(this.processView));
+  // Extracted: renderProcesses
 
-    const container = document.getElementById('processes-list');
-    if (!container) return;
-    const needle = this.processSearch.trim().toLowerCase();
-    const processes = needle
-      ? this.processes.filter(process => `${process.name} ${process.user || ''} ${process.pid}`.toLowerCase().includes(needle))
-      : this.processes;
-    updateHtml(container, processes.length === 0
-      ? `<div class="loading">${escapeHtml(t('noMatchingProcesses'))}</div>`
-      : renderProcessPanel(processes, this.processView));
-    });
-  }
-
-  async toggleService(name, action) {
-    const actionKey = `service:${name}`;
-    if (!this.startAction(actionKey)) return;
-    try {
-      const result = action === 'stop'
-        ? await window.api.stopService(name)
-        : await window.api.startService(name);
-      this.showNotification(
-        result.success
-          ? t(action === 'stop' ? 'serviceStopped' : 'serviceStarted', { service: name })
-          : t('failed', { error: result.error }),
-        result.success ? 'success' : 'error'
-      );
-      await this.reloadData();
-    } catch (error) {
-      this.showNotification(t('serviceActionFailed', { error: error.message }), 'error');
-    } finally {
-      this.finishAction(actionKey);
-    }
-  }
+  // Extracted: toggleService
 
   async killProcessById(pid) {
     const actionKey = `process:${pid}`;
@@ -1498,6 +1317,14 @@ class GUIRenderer {
     }
   }
 }
+
+// Apply mixins before any GUIRenderer is constructed so the prototype is
+// complete from the first tick rather than relying on async timing.
+Object.assign(GUIRenderer.prototype,
+  servicesMixin,
+  processesMixin,
+  customModeMixin
+);
 
 let statsPollIntervalId = null;
 

@@ -37,7 +37,6 @@ export class AmdView {
     this.data = null;
     this.listeners = null;
     this.busy = false;
-    this.sliders = { stapm: 25, fast: 25, slow: 25, tctl: 90 };
   }
 
   mount() {
@@ -46,14 +45,6 @@ export class AmdView {
     this.root.setAttribute('aria-live', 'polite');
     this.listeners = new AbortController();
     this.root.addEventListener('click', (e) => this.onClick(e), { signal: this.listeners.signal });
-    this.root.addEventListener('input', (e) => {
-      const slider = e.target.closest('[data-amd-slider]');
-      if (!slider) return;
-      const key = slider.dataset.amdSlider;
-      this.sliders[key] = Number(slider.value);
-      const out = this.root.querySelector(`[data-amd-slider-value="${key}"]`);
-      if (out) out.textContent = slider.value;
-    }, { signal: this.listeners.signal });
   }
 
   destroy() {

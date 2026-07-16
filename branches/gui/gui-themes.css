@@ -439,6 +439,175 @@ body,
   --primary-tint: rgba(126, 156, 216, 0.15);
 }
 
+/* ========== OLED BLACK THEME (true black for OLED panels) ========== */
+[data-theme="oled"] {
+  --primary: #3d9bff;
+  --primary-dark: #1d6fd1;
+  --primary-light: #66b2ff;
+  --accent: #00d4aa;
+  --success: #2ecc71;
+  --warning: #f1c40f;
+  --danger: #ff453a;
+  --bg-primary: #000000;
+  --bg-secondary: #0a0a0a;
+  --bg-tertiary: #161616;
+  --text-primary: #f2f2f7;
+  --text-secondary: #98989d;
+  --border: #262626;
+  --shadow: rgba(0, 0, 0, 0.8);
+  --success-tint: rgba(46, 204, 113, 0.15);
+  --danger-tint: rgba(255, 69, 58, 0.15);
+  --primary-tint: rgba(61, 155, 255, 0.15);
+}
+
+/* ========== SOLARIZED LIGHT THEME ========== */
+[data-theme="solarized-light"] {
+  --primary: #268bd2;
+  --primary-dark: #1e6ea6;
+  --primary-light: #4ba3dd;
+  --accent: #cb4b16;
+  --success: #859900;
+  --warning: #b58900;
+  --danger: #dc322f;
+  --bg-primary: #fdf6e3;
+  --bg-secondary: #eee8d5;
+  --bg-tertiary: #e4ddc8;
+  --text-primary: #073642;
+  /* Darkened base01 — Solarized's own #586e75 is 4.39:1 on base2, just under AA. */
+  --text-secondary: #47606c;
+  --border: #d3cbb7;
+  --shadow: rgba(101, 123, 131, 0.25);
+  --success-tint: rgba(133, 153, 0, 0.15);
+  --danger-tint: rgba(220, 50, 47, 0.15);
+  --primary-tint: rgba(38, 139, 210, 0.15);
+}
+
+/* ========== NIGHT OWL THEME ========== */
+[data-theme="night-owl"] {
+  --primary: #82aaff;
+  --primary-dark: #5f7fd9;
+  --primary-light: #a3c0ff;
+  --accent: #c792ea;
+  --success: #addb67;
+  --warning: #ffcb8b;
+  --danger: #ef5350;
+  --bg-primary: #011627;
+  --bg-secondary: #0b2942;
+  --bg-tertiary: #14395c;
+  --text-primary: #d6deeb;
+  --text-secondary: #8ba7c7;
+  --border: #1d3b53;
+  --shadow: rgba(0, 0, 0, 0.6);
+  --success-tint: rgba(173, 219, 103, 0.15);
+  --danger-tint: rgba(239, 83, 80, 0.15);
+  --primary-tint: rgba(130, 170, 255, 0.15);
+}
+
+/* ========== SEPIA THEME (warm, reading-friendly) ========== */
+[data-theme="sepia"] {
+  --primary: #8c5a2b;
+  --primary-dark: #6d4520;
+  --primary-light: #a8743f;
+  --accent: #b04a3a;
+  --success: #5c7a3a;
+  --warning: #a67c00;
+  --danger: #b04a3a;
+  --bg-primary: #f4ecd8;
+  --bg-secondary: #ece0c8;
+  --bg-tertiary: #e2d3b3;
+  --text-primary: #433422;
+  --text-secondary: #6b573d;
+  --border: #d0bfa0;
+  --shadow: rgba(107, 87, 61, 0.25);
+  --success-tint: rgba(92, 122, 58, 0.15);
+  --danger-tint: rgba(176, 74, 58, 0.15);
+  --primary-tint: rgba(140, 90, 43, 0.15);
+}
+
+/* ========== FEDORA THEME (this tool's home distro) ========== */
+[data-theme="fedora"] {
+  --primary: #51a2da;
+  --primary-dark: #3c6eb4;
+  --primary-light: #7ab8e3;
+  --accent: #74c0e3;
+  --success: #7cc86b;
+  --warning: #e5a832;
+  --danger: #e05555;
+  --bg-primary: #10171f;
+  --bg-secondary: #1a2633;
+  --bg-tertiary: #243447;
+  --text-primary: #e8eef5;
+  --text-secondary: #9db4cc;
+  --border: #2f4762;
+  --shadow: rgba(0, 0, 0, 0.55);
+  --success-tint: rgba(124, 200, 107, 0.15);
+  --danger-tint: rgba(224, 85, 85, 0.15);
+  --primary-tint: rgba(81, 162, 218, 0.15);
+}
+
+/* ========== PLASMA THEME (KDE violet) ========== */
+[data-theme="plasma"] {
+  --primary: #9b7fe8;
+  --primary-dark: #7a5fd0;
+  --primary-light: #b49cf2;
+  --accent: #3daee9;
+  --success: #6ccf7f;
+  --warning: #e8c15a;
+  --danger: #ed6a5e;
+  --bg-primary: #14101f;
+  --bg-secondary: #1e1830;
+  --bg-tertiary: #2a2142;
+  --text-primary: #eae4f7;
+  --text-secondary: #a99cc7;
+  --border: #383052;
+  --shadow: rgba(0, 0, 0, 0.55);
+  --success-tint: rgba(108, 207, 127, 0.15);
+  --danger-tint: rgba(237, 106, 94, 0.15);
+  --primary-tint: rgba(155, 127, 232, 0.15);
+}
+
+/* ========== THERMAL THEME (ember heat-map) ========== */
+[data-theme="thermal"] {
+  --primary: #ff7a45;
+  --primary-dark: #d95b2c;
+  --primary-light: #ff9a6b;
+  --accent: #ffd166;
+  --success: #9acd68;
+  --warning: #ffb347;
+  --danger: #ff4d4d;
+  --bg-primary: #140d0a;
+  --bg-secondary: #201410;
+  --bg-tertiary: #2e1c15;
+  --text-primary: #f5e9e2;
+  --text-secondary: #c9a898;
+  --border: #40281e;
+  --shadow: rgba(0, 0, 0, 0.6);
+  --success-tint: rgba(154, 205, 104, 0.15);
+  --danger-tint: rgba(255, 77, 77, 0.15);
+  --primary-tint: rgba(255, 122, 69, 0.15);
+}
+
+/* ========== PORCELAIN THEME (cool light) ========== */
+[data-theme="porcelain"] {
+  --primary: #1f6f6d;
+  --primary-dark: #15514f;
+  --primary-light: #2f8b89;
+  --accent: #8a4f9e;
+  --success: #2e7d32;
+  --warning: #9a6700;
+  --danger: #c0392b;
+  --bg-primary: #f7f9fa;
+  --bg-secondary: #eef2f4;
+  --bg-tertiary: #e2e9ec;
+  --text-primary: #1c2b33;
+  --text-secondary: #4b626e;
+  --border: #cfdade;
+  --shadow: rgba(75, 98, 110, 0.25);
+  --success-tint: rgba(46, 125, 50, 0.12);
+  --danger-tint: rgba(192, 57, 43, 0.12);
+  --primary-tint: rgba(31, 111, 109, 0.12);
+}
+
 /* ========== MATRIX THEME (terminal green) ========== */
 [data-theme="matrix"] {
   --primary: #00b32d;
@@ -1364,4 +1533,188 @@ h1, h2, h3, h4, p, ul {
   font-weight: 600;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
+}
+
+/* ========== COMMAND PALETTE & HELP OVERLAY ==========
+ * Built entirely from the palette tokens above — no literal colors — so all 32
+ * themes style these surfaces for free, exactly like the theme cards do. The
+ * effects axis already zeroes transitions via its universal selector, so
+ * reduced-motion needs no special case here. */
+.command-palette,
+.help-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.command-palette[hidden],
+.help-overlay[hidden] {
+  display: none;
+}
+
+.command-palette-backdrop,
+.help-overlay-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--shadow);
+}
+
+.command-palette-panel,
+.help-overlay-panel {
+  position: relative;
+  margin-top: 10vh;
+  width: min(680px, 92vw);
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 40px var(--shadow);
+  overflow: hidden;
+}
+
+.command-palette-input {
+  width: 100%;
+  padding: var(--control-pad-y) var(--control-pad-x);
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: calc(1em * var(--font-scale));
+  outline: none;
+}
+
+.command-palette-input:focus {
+  border-bottom-color: var(--primary);
+}
+
+.command-palette-list {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-xs) 0;
+  overflow-y: auto;
+}
+
+.command-palette-item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: var(--space-sm);
+  align-items: baseline;
+  padding: var(--control-pad-y) var(--control-pad-x);
+  cursor: pointer;
+}
+
+.command-palette-item.selected {
+  background: var(--primary-tint);
+  /* A left rule as well as a tint: on the monochrome and no-color themes the
+   * tint alone is invisible, and the selected row must still be identifiable. */
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.command-palette-item:hover {
+  background: var(--bg-tertiary);
+}
+
+.command-palette-title {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.command-palette-title mark {
+  background: transparent;
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.command-palette-description {
+  color: var(--text-secondary);
+  font-size: 0.85em;
+  /* The description is supporting detail — never let it push the key off-panel. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-palette-key,
+.help-overlay-list kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-family: monospace;
+  font-size: 0.8em;
+  white-space: nowrap;
+}
+
+.command-palette-empty {
+  padding: var(--space-lg);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.command-palette-footer {
+  display: flex;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--control-pad-x);
+  border-top: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 0.75em;
+}
+
+/* --- Help overlay ------------------------------------------------------- */
+
+.help-overlay-panel {
+  padding: var(--space-lg);
+  overflow-y: auto;
+}
+
+.help-overlay-title {
+  margin: 0 0 var(--space-md);
+  color: var(--text-primary);
+}
+
+.help-overlay-category {
+  margin: var(--space-md) 0 var(--space-xs);
+  color: var(--primary);
+  font-size: 0.9em;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.help-overlay-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-xs) var(--space-md);
+  margin: 0;
+}
+
+.help-overlay-list dt {
+  margin: 0;
+}
+
+.help-overlay-list dd {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.help-overlay-close {
+  margin-top: var(--space-lg);
+  align-self: flex-start;
+  padding: var(--control-pad-y) var(--control-pad-x);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.help-overlay-close:hover {
+  background: var(--primary);
+  color: var(--bg-primary);
 }

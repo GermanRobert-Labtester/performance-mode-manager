@@ -58,12 +58,14 @@ test('RecoveryManager bounds exponential backoff', async () => {
   assert.ok(delays.length >= 1);
 });
 
-test('RecoveryManager serializes concurrent runs for the same key', async () => {
+test('RecoveryManager shares concurrent runs for the same key', async () => {
   const manager = new RecoveryManager({ retries: 0, timeoutMs: 200, circuitThreshold: 2, circuitCooldownMs: 5000 });
   let inFlight = 0;
   let maxInFlight = 0;
+  let execCount = 0;
   const work = () => manager.run('shared', async () => {
     inFlight += 1;
+    execCount += 1;
     maxInFlight = Math.max(maxInFlight, inFlight);
     await new Promise(resolve => setTimeout(resolve, 20));
     inFlight -= 1;
@@ -71,8 +73,9 @@ test('RecoveryManager serializes concurrent runs for the same key', async () => 
   });
   const results = await Promise.allSettled([work(), work(), work()]);
   assert.equal(maxInFlight, 1);
+  assert.equal(execCount, 1, 'Should only execute the work function once when shared');
   assert.equal(results.filter(result => result.status === 'rejected').length, 3);
-  assert.equal(manager.getCircuitState('shared').open, true);
+  assert.equal(manager.getCircuitState('shared').open, false, 'Circuit should not open from a single shared failure');
 });
 
 test('RecoveryManager does not retry permanent permission errors', async () => {

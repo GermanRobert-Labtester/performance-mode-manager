@@ -136,6 +136,44 @@ test('queued input lines are consumed by ask() instead of dropped', () => {
     'ask() must drain the queue before waiting on new input');
 });
 
+test('every GUI navigation action points at a tab that exists', () => {
+  // The palette navigates by switching to action.guiTab. A typo there would be
+  // a palette entry that opens nothing, which is precisely the failure mode the
+  // registry is supposed to make impossible.
+  const html = read('branches/gui/enhanced-index.html');
+  for (const action of ACTIONS) {
+    if (!action.guiTab) continue;
+    assert.ok(action.surfaces.includes('gui'), `${action.id} has a guiTab but is not a GUI action`);
+    assert.ok(html.includes(`data-tab="${action.guiTab}"`),
+      `${action.id} points at tab "${action.guiTab}", which has no button in the GUI`);
+    // The initially-visible panel carries "tab-content active", so match a prefix.
+    assert.match(html, new RegExp(`<div id="${action.guiTab}" class="tab-content[ "]`),
+      `${action.id} points at tab "${action.guiTab}", which has no panel in the GUI`);
+  }
+});
+
+test('every non-navigation GUI action has a handler in the renderer', () => {
+  const source = read('branches/gui/gui-renderer.js');
+  const handlers = new Set([...source.matchAll(/'([a-z][\w.]+)': \(\) =>/g)].map(m => m[1]));
+  for (const action of ACTIONS) {
+    if (!action.surfaces.includes('gui') || action.guiTab) continue;
+    assert.ok(handlers.has(action.id),
+      `${action.id} is offered in the GUI palette but nothing runs it`);
+  }
+});
+
+test('the command palette styles itself from theme tokens, never literal colors', () => {
+  // The palette must work across all 32 themes. A hardcoded hex would look
+  // correct on the dark theme and wrong on the other 31 — the exact bug the
+  // token system exists to prevent.
+  const css = read('branches/gui/gui-themes.css');
+  const start = css.indexOf('/* ========== COMMAND PALETTE & HELP OVERLAY');
+  assert.ok(start > 0, 'command palette CSS block is missing');
+  const block = css.slice(start);
+  const literals = block.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\([^)]*\)/g) ?? [];
+  assert.deepEqual(literals, [], `command palette CSS must use var(--token), found: ${literals.join(', ')}`);
+});
+
 test('GUI settings tab exists with theme, appearance, behavior, and language sections', () => {
   const html = read('branches/gui/enhanced-index.html');
   assert.ok(html.includes('data-tab="settings"'), 'settings tab button missing');

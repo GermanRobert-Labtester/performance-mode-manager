@@ -3,10 +3,12 @@
 // invoker is dead code. These three lists (preload allowlist, preload bridge
 // methods, main handlers) must agree.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
-const main = readFileSync(new URL('../branches/gui/main.js', import.meta.url), 'utf8');
+const ipcDir = new URL('../branches/gui/ipc/', import.meta.url);
+const ipcFiles = readdirSync(ipcDir).filter(f => f.endsWith('.js')).map(file => readFileSync(new URL(file, ipcDir), 'utf8'));
+const main = ipcFiles.join('\n');
 const preload = readFileSync(new URL('../branches/gui/preload.cjs', import.meta.url), 'utf8');
 
 function matchAllGroup(source, regex) {
@@ -17,8 +19,9 @@ function matchAllGroup(source, regex) {
 // MONITOR_METHODS loop.
 const handled = matchAllGroup(main, /ipcMain\.handle\('([^']+)'/g);
 const monitorArray = /const MONITOR_METHODS = \[([^\]]+)\]/.exec(main);
-assert.ok(monitorArray, 'MONITOR_METHODS array should be present in main.js');
-for (const name of monitorArray[1].matchAll(/'([^']+)'/g)) handled.add(name[1]);
+if (monitorArray) {
+  for (const name of monitorArray[1].matchAll(/'([^']+)'/g)) handled.add(name[1]);
+}
 
 // Preload: the ALLOWED_CHANNELS allowlist and the invoke('x') bridge methods.
 const allowlistBlock = /const ALLOWED_CHANNELS = new Set\(\[([\s\S]*?)\]\)/.exec(preload);

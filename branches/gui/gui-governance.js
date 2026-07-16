@@ -127,7 +127,12 @@ export class GovernanceView {
       ]);
       this.data = data;
       this.snapshots = snapshots;
-      if (!this.selectedPid && data?.processes?.ranked?.[0]?.pid) {
+      if (this.selectedPid && data?.processes?.ranked) {
+        const stillExists = data.processes.ranked.some(p => p.pid === this.selectedPid);
+        if (!stillExists) {
+          this.selectedPid = data.processes.ranked[0]?.pid ?? null;
+        }
+      } else if (!this.selectedPid && data?.processes?.ranked?.[0]?.pid) {
         this.selectedPid = data.processes.ranked[0].pid;
       }
     } catch (error) {
