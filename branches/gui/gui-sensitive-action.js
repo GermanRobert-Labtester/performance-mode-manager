@@ -97,7 +97,8 @@ export class SensitiveActionFlow {
 
         gateButton.addEventListener('click', async () => {
           gateButton.disabled = true;
-          const auth = await this.authSession.authenticateFresh();
+          // Gate 1 always prompts; gate 2 reuses the soft password cache when valid (default 15s).
+          const auth = await this.authSession.authenticate({ force: gateNumber === 1 });
           if (cancelled) return;
           if (!auth.ok) {
             cleanup({ success: false, error: auth.error || 'Authentication failed or was cancelled.' });

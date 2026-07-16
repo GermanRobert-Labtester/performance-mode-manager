@@ -46,7 +46,10 @@ export function parseOsc11Response(text: unknown): ParsedBackground | null {
   let b: number;
   const rgb = OSC11_RGB.exec(text);
   if (rgb) {
-    [r, g, b] = [rgb[1], rgb[2], rgb[3]].map(channelTo8Bit) as [number, number, number];
+    const [rVal, gVal, bVal] = [rgb[1], rgb[2], rgb[3]].map(channelTo8Bit);
+    r = rVal;
+    g = gVal;
+    b = bVal;
   } else {
     const hex = OSC11_HEX.exec(text);
     if (!hex) return null;

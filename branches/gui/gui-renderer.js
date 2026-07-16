@@ -163,7 +163,13 @@ class GUIRenderer {
       getPowertopEstimates: () => recovery.run('powertop-estimates', () => window.api.getPowertopEstimates(), { retries: 1 })
     });
     this.sensitiveActionFlow = new SensitiveActionFlow({
-      authSession: { authenticateFresh: () => window.api.authenticateFresh() }
+      authSession: {
+        authenticate: (opts) => window.api.authenticate({ tabId: this.currentAuthTab, ...opts }),
+        // Gate 1 of sensitive flow should still force a password; gate 2 can soft-reuse.
+        authenticateFresh: (opts) => window.api.authenticate(
+          opts && opts.force === false ? {} : { force: true },
+        ),
+      }
     });
     this.kernelParams = new KernelParamsView({
       getKnownParams: () => recovery.run('kernel-params', () => window.api.getKnownKernelParams(), { retries: 1 }),
@@ -201,7 +207,7 @@ class GUIRenderer {
       installRyzenadjService: (id) => window.api.installRyzenadjService(id),
       applyAmdGpuDpmLevel: (payload) => window.api.applyAmdGpuDpmLevel(payload),
       applyKernelParam: (key, value) => window.api.applyKernelParam(key, value),
-      authenticateFresh: () => window.api.authenticateFresh(),
+      authenticateFresh: () => window.api.authenticate({ force: true, tabId: this.currentAuthTab }), authenticate: () => window.api.authenticate({ tabId: this.currentAuthTab }),
       runBenchmark: () => window.api.runBenchmark(),
       notify: (message, type) => this.showNotification(message, type),
     });
@@ -214,7 +220,7 @@ class GUIRenderer {
       captureFirmwareValidation: (mode) => window.api.captureFirmwareValidation(mode),
       setBatteryChargeThreshold: (percent) => window.api.setBatteryChargeThreshold(percent),
       applyFirmwareUpdate: (id) => window.api.applyFirmwareUpdate(id),
-      authenticateFresh: () => window.api.authenticateFresh(),
+      authenticateFresh: () => window.api.authenticate({ force: true, tabId: this.currentAuthTab }), authenticate: () => window.api.authenticate({ tabId: this.currentAuthTab }),
       notify: (message, type) => this.showNotification(message, type),
     });
     this.psi = new PsiView({
@@ -222,7 +228,7 @@ class GUIRenderer {
       savePsiTriggers: (triggers) => window.api.savePsiTriggers(triggers),
       updatePsiBaseline: () => window.api.updatePsiBaseline(),
       applyPsiRemediation: (action) => window.api.applyPsiRemediation(action),
-      authenticateFresh: () => window.api.authenticateFresh(),
+      authenticateFresh: () => window.api.authenticate({ force: true, tabId: this.currentAuthTab }), authenticate: () => window.api.authenticate({ tabId: this.currentAuthTab }),
       notify: (message, type) => this.showNotification(message, type),
     });
     this.memory = new MemoryView({
@@ -231,14 +237,14 @@ class GUIRenderer {
       applyOomProtection: (svc, lvl) => window.api.applyOomProtection(svc, lvl),
       applyRecommendedSwappiness: (v) => window.api.applyRecommendedSwappiness(v),
       applyMinFreeKbytes: (v) => window.api.applyMinFreeKbytes(v),
-      authenticateFresh: () => window.api.authenticateFresh(),
+      authenticateFresh: () => window.api.authenticate({ force: true, tabId: this.currentAuthTab }), authenticate: () => window.api.authenticate({ tabId: this.currentAuthTab }),
       notify: (message, type) => this.showNotification(message, type),
     });
     this.security = new SecurityView({
       getSecuritySnapshot: () => recovery.run('security-mac', () => window.api.getSecuritySnapshot(), { retries: 1 }),
       applyRestorecon: (path) => window.api.applyRestorecon(path),
       applySetsebool: (name, val) => window.api.applySetsebool(name, val),
-      authenticateFresh: () => window.api.authenticateFresh(),
+      authenticateFresh: () => window.api.authenticate({ force: true, tabId: this.currentAuthTab }), authenticate: () => window.api.authenticate({ tabId: this.currentAuthTab }),
       notify: (message, type) => this.showNotification(message, type),
     });
     this.stability = new StabilityView({
@@ -250,7 +256,7 @@ class GUIRenderer {
       applyProcessIonice: (pid, cls, lvl) => window.api.applyProcessIonice(pid, cls, lvl),
       applyCpulimit: (pid, pct) => window.api.applyCpulimit(pid, pct),
       setSystemdWatchdog: (r, b) => window.api.setSystemdWatchdog(r, b),
-      authenticateFresh: () => window.api.authenticateFresh(),
+      authenticateFresh: () => window.api.authenticate({ force: true, tabId: this.currentAuthTab }), authenticate: () => window.api.authenticate({ tabId: this.currentAuthTab }),
       notify: (message, type) => this.showNotification(message, type),
     });
     this.health = new HealthView({
@@ -263,7 +269,7 @@ class GUIRenderer {
       installMotdScript: (script) => window.api.installMotdScript(script),
       cleanPackageCache: (cat) => window.api.cleanPackageCache(cat),
       applyDnsOverTls: (provider) => window.api.applyDnsOverTls(provider),
-      authenticateFresh: () => window.api.authenticateFresh(),
+      authenticateFresh: () => window.api.authenticate({ force: true, tabId: this.currentAuthTab }), authenticate: () => window.api.authenticate({ tabId: this.currentAuthTab }),
       notify: (message, type) => this.showNotification(message, type),
     });
     this.codex = new CodexView({
@@ -328,7 +334,7 @@ class GUIRenderer {
       applySchedulerTunable: (key, value) => window.api.applySchedulerTunable(key, value),
       runKconfigTuneStep: () => window.api.runKconfigTuneStep(),
       getServiceSecurityDetail: (unit) => window.api.getServiceSecurityDetail(unit),
-      authenticateFresh: () => window.api.authenticateFresh(),
+      authenticateFresh: () => window.api.authenticate({ force: true, tabId: this.currentAuthTab }), authenticate: () => window.api.authenticate({ tabId: this.currentAuthTab }),
       notify: (message, type) => this.showNotification(message, type),
     });
     this.appearance.init();
@@ -366,6 +372,7 @@ class GUIRenderer {
     this.setupEventListeners();
     this.setupScrollPolish();
     this.setupSettingsSubTabs();
+    this.setupDeveloperSettings();
     this.startSafetyHeartbeat();
     this.subscribePsiTriggers();
     this.subscribeSafetyRecovery();
@@ -413,6 +420,230 @@ class GUIRenderer {
         if ((event.deltaY < 0 && atTop) || (event.deltaY > 0 && atBottom)) return;
       }, { passive: true, signal });
     }
+  }
+
+
+
+  async setupDeveloperSettings() {
+    this.developerModeEnabled = false;
+    this.sudoCachePresetId = '15s';
+    this.sudoCacheScope = 'per-tab';
+    this._sudoPresets = [
+      { id: '15s', ms: 15000, label: '15 seconds — recommended', color: 'yellow' },
+      { id: '30s', ms: 30000, label: '30 seconds — moderate risk', color: 'orange' },
+      { id: '45s', ms: 45000, label: '45 seconds — HIGH RISK', color: 'red' },
+      { id: '60s', ms: 60000, label: '1 minute — EXTREMELY DANGEROUS', color: 'red' },
+    ];
+    try {
+      const snap = await window.api.getDeveloperSettings?.();
+      this.applyDeveloperSettingsSnapshot(snap);
+    } catch {
+      this.developerModeEnabled = false;
+    }
+    this.applyDeveloperModeUi();
+    this.bindDeveloperSettingsControls();
+  }
+
+  applyDeveloperSettingsSnapshot(snap) {
+    if (!snap) return;
+    this.developerModeEnabled = snap.developerModeEnabled === true;
+    this.sudoCachePresetId = snap.sudoCachePresetId || '15s';
+    this.sudoCacheScope = snap.sudoCacheScope === 'app-wide' ? 'app-wide' : 'per-tab';
+    if (Array.isArray(snap.presets) && snap.presets.length) {
+      this._sudoPresets = snap.presets.map((p) => ({
+        id: p.id,
+        ms: p.ms,
+        label: `${p.label}${p.risk === 'recommended' ? ' — recommended' : p.risk === 'extreme' ? ' — EXTREMELY DANGEROUS' : p.risk === 'high' ? ' — HIGH RISK' : ''}`,
+        color: p.color,
+        note: p.note,
+        disabled: p.disabled === true,
+      }));
+    }
+  }
+
+  bindDeveloperSettingsControls() {
+    const { signal } = this.listeners || {};
+    const box = document.getElementById('developer-mode-enabled');
+    const panel = document.getElementById('sudo-cache-policy-panel');
+    const slider = document.getElementById('sudo-cache-slider');
+    const appWide = document.getElementById('sudo-cache-appwide');
+    const label = document.getElementById('sudo-cache-active-label');
+    const note = document.getElementById('sudo-cache-danger-note');
+
+    const syncUi = () => {
+      if (box) box.checked = this.developerModeEnabled;
+      if (panel) panel.hidden = !this.developerModeEnabled;
+      const idx = Math.max(0, this._sudoPresets.findIndex((p) => p.id === this.sudoCachePresetId));
+      const preset = this._sudoPresets[idx] || this._sudoPresets[0];
+      if (slider) {
+        slider.value = String(idx);
+        slider.disabled = !this.developerModeEnabled;
+      }
+      if (appWide) {
+        appWide.checked = this.sudoCacheScope === 'app-wide';
+        appWide.disabled = !this.developerModeEnabled;
+      }
+      if (label && preset) {
+        label.textContent = preset.label;
+        label.className = `sudo-cache-active-label auth-cache-${preset.color || 'yellow'}`;
+      }
+      if (note) {
+        note.textContent = preset?.note || '';
+        note.hidden = !preset?.note || preset.color === 'yellow';
+      }
+      // Gray out 45s/1m ticks when app-wide
+      document.querySelectorAll('.sudo-cache-labels span').forEach((el, i) => {
+        const p = this._sudoPresets[i];
+        const blocked = this.sudoCacheScope === 'app-wide' && p && p.disabled;
+        el.classList.toggle('sudo-cache-disabled', Boolean(blocked));
+      });
+    };
+
+    syncUi();
+
+    box?.addEventListener('change', async () => {
+      const enabled = box.checked === true;
+      if (enabled) {
+        const ok = window.confirm(
+          'Enable developer settings?\n\n'
+          + 'USE WITH CAUTION. This unlocks high-risk features.\n'
+          + 'You will be asked for your password TWICE.\n'
+          + 'You use these features at your own risk.',
+        );
+        if (!ok) {
+          box.checked = false;
+          return;
+        }
+      }
+      try {
+        this.showNotification(enabled
+          ? 'Authenticate twice to enable developer settings…'
+          : 'Disabling developer settings…', 'info');
+        const res = await window.api.setDeveloperMode({ enabled, tabId: 'settings' });
+        if (!res?.success && enabled) {
+          box.checked = false;
+          this.showNotification(res?.error || 'Developer settings not enabled (password checks required).', 'error');
+          return;
+        }
+        this.applyDeveloperSettingsSnapshot(res);
+        syncUi();
+        this.applyDeveloperModeUi();
+        this.showNotification(
+          this.developerModeEnabled
+            ? 'Developer settings enabled — high-risk features unlocked.'
+            : 'Developer settings disabled — high-risk features locked. Sudo cache reset to 15s / per-tab.',
+          this.developerModeEnabled ? 'warning' : 'info',
+        );
+      } catch (error) {
+        box.checked = this.developerModeEnabled;
+        this.showNotification(error?.message || 'Could not save developer settings', 'error');
+      }
+    }, { signal });
+
+    slider?.addEventListener('change', async () => {
+      if (!this.developerModeEnabled) return;
+      const idx = Number(slider.value) || 0;
+      const preset = this._sudoPresets[idx] || this._sudoPresets[0];
+      if (this.sudoCacheScope === 'app-wide' && (preset.id === '45s' || preset.id === '60s')) {
+        this.showNotification('45s and 1 minute caches cannot be used application-wide.', 'warning');
+        syncUi();
+        return;
+      }
+      if (preset.id === '45s' || preset.id === '60s') {
+        const warn = preset.id === '60s'
+          ? 'EXTREMELY DANGEROUS: cache password for 1 full minute?\nYou will need extra password confirmation(s). Prefer 15s for security.'
+          : 'HIGH RISK: cache password for 45 seconds?\nA password confirmation is required. Prefer 15s for security.';
+        if (!window.confirm(warn)) {
+          syncUi();
+          return;
+        }
+      }
+      try {
+        const res = await window.api.setSudoCachePolicy({
+          presetId: preset.id,
+          scope: this.sudoCacheScope,
+          tabId: 'settings',
+        });
+        if (!res?.success) {
+          this.showNotification(res?.error || 'Could not change sudo cache duration', 'error');
+          syncUi();
+          return;
+        }
+        this.applyDeveloperSettingsSnapshot(res);
+        syncUi();
+        this.showNotification(`Sudo password cache set to ${preset.label}`, preset.color === 'red' ? 'warning' : 'info');
+      } catch (error) {
+        this.showNotification(error?.message || 'Sudo cache policy failed', 'error');
+        syncUi();
+      }
+    }, { signal });
+
+    appWide?.addEventListener('change', async () => {
+      if (!this.developerModeEnabled) return;
+      const enable = appWide.checked === true;
+      if (enable) {
+        const ok = window.confirm(
+          'Enable application-wide sudo cache?\n\n'
+          + 'Password reuse will apply across tabs (not just the current tab).\n'
+          + 'Only 15s and 30s are allowed application-wide.\n'
+          + 'You will be asked for your password TWICE.',
+        );
+        if (!ok) {
+          appWide.checked = false;
+          return;
+        }
+      }
+      try {
+        let presetId = this.sudoCachePresetId;
+        if (enable && (presetId === '45s' || presetId === '60s')) presetId = '15s';
+        const res = await window.api.setSudoCachePolicy({
+          presetId,
+          scope: enable ? 'app-wide' : 'per-tab',
+          tabId: 'settings',
+        });
+        if (!res?.success) {
+          appWide.checked = this.sudoCacheScope === 'app-wide';
+          this.showNotification(res?.error || 'Could not change cache scope', 'error');
+          return;
+        }
+        this.applyDeveloperSettingsSnapshot(res);
+        syncUi();
+        this.showNotification(
+          enable ? 'Application-wide sudo cache enabled (15s/30s only).' : 'Per-tab sudo cache restored (safer).',
+          enable ? 'warning' : 'info',
+        );
+      } catch (error) {
+        appWide.checked = this.sudoCacheScope === 'app-wide';
+        this.showNotification(error?.message || 'Scope change failed', 'error');
+      }
+    }, { signal });
+  }
+
+  applyDeveloperModeUi() {
+    const unlocked = this.developerModeEnabled === true;
+    const lockedTabs = new Set([
+      'kernel-params', 'advanced', 'linux-deep', 'linux-v4', 'linux-v5', 'linux-v6', 'linux-v7',
+      'codex', 'automation',
+    ]);
+    document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
+      const tab = btn.dataset.tab;
+      if (!lockedTabs.has(tab)) {
+        btn.hidden = false;
+        btn.removeAttribute('data-dev-locked');
+        return;
+      }
+      if (unlocked) {
+        btn.hidden = false;
+        btn.removeAttribute('data-dev-locked');
+      } else {
+        btn.hidden = true;
+        btn.setAttribute('data-dev-locked', 'true');
+        if (btn.classList.contains('active') || btn.getAttribute('aria-selected') === 'true') {
+          const settingsBtn = document.querySelector('.tab-btn[data-tab="settings"]');
+          if (settingsBtn) this.switchTab('settings', settingsBtn);
+        }
+      }
+    });
   }
 
   setupSettingsSubTabs() {
@@ -958,6 +1189,9 @@ class GUIRenderer {
   }
 
   switchTab(tab, target) {
+    this.currentAuthTab = tab;
+    window.api.setAuthContextTab?.(tab).catch(() => {});
+
     forEachSafe(document.querySelectorAll('.tab-btn'), b => {
       const active = b === target;
       b.classList.toggle('active', active);

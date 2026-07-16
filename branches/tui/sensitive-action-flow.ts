@@ -28,6 +28,9 @@ export async function runSensitiveActionFlow(tui, authSession, descriptor, run) 
   const proceed = (await tui.ask(`${tui.theme.primary}> ${reset}`)).toLowerCase();
   if (proceed !== 'y') return { success: false, cancelledByUser: true };
 
+  // Gate 1: always require a password (starts the soft-cache window).
+  // Gate 2: reuses that password while the soft-auth cache is valid — one
+  // password for the whole sensitive flow, still with two deliberate waits.
   for (const gateNumber of [1, 2]) {
     tui.clear();
     tui.printHeader();
@@ -35,12 +38,21 @@ export async function runSensitiveActionFlow(tui, authSession, descriptor, run) 
     descriptor.dangerLines.forEach(line => console.log(line));
     console.log('');
     await waitSeconds(tui, gateNumber === 1 ? GATE1_MS : GATE2_MS);
-    console.log(`${dim}Authenticating (${gateNumber} of 2)...${reset}`);
-    const auth = await authSession.authenticateFresh();
+    const force = gateNumber === 1;
+    console.log(
+      force
+        ? `${dim}Authenticating (password required)...${reset}`
+        : `${dim}Confirming privilege (reuses soft password cache if still valid)...${reset}`,
+    );
+    const auth = await authSession.authenticate({ force });
     if (!auth.ok) {
       tui.showError(`Authentication failed: ${auth.error || 'cancelled'}`);
       await tui.pause();
       return { success: false, error: auth.error || 'Authentication failed or was cancelled.' };
+    }
+    if (auth.cached) {
+      const sec = Math.ceil((auth.remainingMs ?? 0) / 1000);
+      console.log(`${dim}Using cached authentication (~${sec}s remaining).${reset}`);
     }
   }
 

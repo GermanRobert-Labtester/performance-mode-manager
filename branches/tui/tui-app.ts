@@ -87,6 +87,7 @@ import { showKernelParamsMixin } from './screens/kernelparams.js';
 import { showDependenciesMixin } from './screens/dependencies.js';
 import { showCustomModeMixin } from './screens/custommode.js';
 import { showSettingsMixin } from './screens/settings.js';
+import { isDeveloperFeatureAllowed } from '../shared/qol/developer-settings.js';
 import { showConfigPortabilityMixin } from './screens/config-portability.js';
 import { showCodexMixin } from './screens/codex.js';
 import { showLinuxDeepMixin } from './screens/linux-deep.js';
@@ -998,6 +999,17 @@ class PerformanceModeTUI {
   // palette, the help overlay and the key handler all dispatch through one path
   // — the drift that used to exist between printMenu, showHelp and the switch
   // below is now structurally impossible for anything in this map.
+
+  async guardDeveloperNav(actionId) {
+    await this.ensureDeveloperSettingsLoaded?.();
+    if (isDeveloperFeatureAllowed({ developerModeEnabled: this.developerModeEnabled }, actionId)) {
+      return true;
+    }
+    this.showWarning('Developer settings are off. Enable them in Settings (9 → d) to use high-risk features.');
+    await this.delay(1400);
+    return false;
+  }
+
   actionHandlers() {
     if (this._actionHandlers) return this._actionHandlers;
     this._actionHandlers = new Map([
@@ -1014,21 +1026,21 @@ class PerformanceModeTUI {
       ['nav.amd', () => this.showAmd()],
       ['nav.firmware', () => this.showFirmware()],
       ['nav.systemAdmin', () => this.showSystemOps()],
-      ['nav.kernelParams', () => this.showKernelParams()],
+      ['nav.kernelParams', async () => { if (await this.guardDeveloperNav('nav.kernelParams')) return this.showKernelParams(); }],
       ['nav.dependencies', () => this.showDependencies()],
       ['nav.health', () => this.showHealth()],
       ['nav.stability', () => this.showStability()],
       ['nav.memory', () => this.showMemory()],
       ['nav.security', () => this.showSecurity()],
       ['nav.psi', () => this.showPsi()],
-      ['nav.advanced', () => this.showAdvanced()],
-      ['nav.codex', () => this.showCodex()],
-      ['nav.linuxDeep', () => this.showLinuxDeep()],
+      ['nav.advanced', async () => { if (await this.guardDeveloperNav('nav.advanced')) return this.showAdvanced(); }],
+      ['nav.codex', async () => { if (await this.guardDeveloperNav('nav.codex')) return this.showCodex(); }],
+      ['nav.linuxDeep', async () => { if (await this.guardDeveloperNav('nav.linuxDeep')) return this.showLinuxDeep(); }],
       ['nav.linuxV3', () => this.showLinuxV3()],
-      ['nav.linuxV4', () => this.showLinuxV4()],
-      ['nav.linuxV5', () => this.showLinuxV5()],
-      ['nav.linuxV6', () => this.showLinuxV6()],
-      ['nav.linuxV7', () => this.showLinuxV7()],
+      ['nav.linuxV4', async () => { if (await this.guardDeveloperNav('nav.linuxV4')) return this.showLinuxV4(); }],
+      ['nav.linuxV5', async () => { if (await this.guardDeveloperNav('nav.linuxV5')) return this.showLinuxV5(); }],
+      ['nav.linuxV6', async () => { if (await this.guardDeveloperNav('nav.linuxV6')) return this.showLinuxV6(); }],
+      ['nav.linuxV7', async () => { if (await this.guardDeveloperNav('nav.linuxV7')) return this.showLinuxV7(); }],
       ['help.open', async () => { this.showHelp(); await this.pause(); }],
       ['palette.open', () => this.openPalette()],
       ['data.refresh', () => this.refreshData()],
@@ -1069,8 +1081,8 @@ class PerformanceModeTUI {
       ['safety.rollback', () => this.safetyRollback()],
       ['safety.simulate', () => this.showSafetyMenu()],
       ['safety.journal', () => this.safetyJournal()],
-      ['automation.open', () => this.showAutomationMenu()],
-      ['automation.preview', () => this.showAutomationMenu()],
+      ['automation.open', async () => { if (await this.guardDeveloperNav('nav.automation')) return this.showAutomationMenu(); }],
+      ['automation.preview', async () => { if (await this.guardDeveloperNav('nav.automation')) return this.showAutomationMenu(); }],
       ['glossary.open', () => this.showGlossary()],
       ['similarity.open', () => this.showHardwareSimilarity()],
       ['playbooks.open', () => this.showRecoveryPlaybooks()],

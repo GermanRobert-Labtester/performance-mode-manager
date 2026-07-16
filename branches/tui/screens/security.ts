@@ -95,7 +95,7 @@ export const showSecurityMixin = {
           await this.delay(1200);
           continue;
         }
-        const auth = await sensitiveAuth.authenticateFresh();
+        const auth = await sensitiveAuth.authenticate();
         if (!auth?.ok) {
           this.showError('Authentication required');
           await this.delay(1200);

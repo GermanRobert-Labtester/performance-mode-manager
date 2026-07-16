@@ -125,7 +125,7 @@ export const showFirmwareMixin = {
       if (answer === 'r') continue;
 
       if (answer === 'e') {
-        const auth = await sensitiveAuth.authenticateFresh();
+        const auth = await sensitiveAuth.authenticate();
         if (auth.ok) {
           const result = await firmwareService.enableRefreshTimer(sensitiveAuth);
           if (result.success) this.showSuccess('fwupd-refresh.timer enabled');
@@ -178,7 +178,7 @@ export const showFirmwareMixin = {
 
       const upIdx = parseInt(answer, 10) - 1;
       if (updates[upIdx]) {
-        const auth = await sensitiveAuth.authenticateFresh();
+        const auth = await sensitiveAuth.authenticate();
         if (auth.ok) {
           const result = await firmwareService.applyFwupdDevice(updates[upIdx].id, sensitiveAuth);
           if (result.success) this.showSuccess('Firmware update started');

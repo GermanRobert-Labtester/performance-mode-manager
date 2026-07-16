@@ -1579,6 +1579,7 @@
             <button type="button" class="settings-subtab" data-settings-tab="behavior" role="tab" aria-selected="false" data-i18n="behavior">Behavior</button>
             <button type="button" class="settings-subtab" data-settings-tab="language" role="tab" aria-selected="false" data-i18n="language">Language</button>
             <button type="button" class="settings-subtab" data-settings-tab="config" role="tab" aria-selected="false" data-i18n="configExport">Config</button>
+            <button type="button" class="settings-subtab" data-settings-tab="developer" role="tab" aria-selected="false" data-i18n="developerSettings">Developer</button>
             <button type="button" class="settings-subtab" data-settings-tab="safety-link" role="tab" aria-selected="false" data-i18n="safety">Safety</button>
           </div>
           <div class="settings-sections">
@@ -1633,6 +1634,43 @@
                 <button type="button" class="seg-btn" data-pref-toggle="tooltipOverlayMode" data-pref-default="false"
                         title="Show tooltips on top of all content when space is tight" data-i18n="tooltipOverlay">Overlay</button>
               </div>
+            </div>
+          </section>
+
+          
+          
+          <section id="settings-panel-developer" class="settings-section settings-panel" data-settings-panel role="tabpanel" hidden>
+            <h3>🛠️ <span data-i18n="developerSettings">Developer settings</span></h3>
+            <div class="developer-caution" role="note">
+              <p><strong data-i18n="developerCautionTitle">Use with caution</strong></p>
+              <p data-i18n="developerCautionBody">This setting enables all developer options and high-risk features. You use these features at your own risk. Enabling requires two separate password authentications. Incorrect changes can affect system stability, boot, security, and data.</p>
+            </div>
+            <label class="developer-enable-row">
+              <input type="checkbox" id="developer-mode-enabled" />
+              <span data-i18n="developerEnableLabel">Enable developer settings</span>
+            </label>
+            <p class="monitor-hint" data-i18n="developerEnableHint">When enabled, high-risk tabs become available. Sudo cache options appear only after this is on.</p>
+
+            <div id="sudo-cache-policy-panel" class="sudo-cache-policy-panel" hidden>
+              <h3>⏱️ <span data-i18n="sudoCachePolicy">Sudo password cache</span></h3>
+              <p class="monitor-hint" data-i18n="sudoCacheDefaultHint">Default is 15 seconds (recommended). Duration always resets to 15s when the app restarts. Raising to 45s or 1 minute requires extra password checks.</p>
+              <div class="sudo-cache-slider-wrap">
+                <input type="range" id="sudo-cache-slider" min="0" max="3" step="1" value="0"
+                  aria-label="Sudo cache duration" />
+                <div class="sudo-cache-labels" aria-hidden="true">
+                  <span class="auth-cache-yellow">15s</span>
+                  <span class="auth-cache-orange">30s</span>
+                  <span class="auth-cache-red">45s</span>
+                  <span class="auth-cache-red">1m</span>
+                </div>
+                <p id="sudo-cache-active-label" class="sudo-cache-active-label auth-cache-yellow">15 seconds — recommended</p>
+                <p id="sudo-cache-danger-note" class="sudo-cache-danger-note" role="status"></p>
+              </div>
+              <label class="developer-enable-row" id="sudo-cache-appwide-row">
+                <input type="checkbox" id="sudo-cache-appwide" />
+                <span data-i18n="sudoCacheAppWide">Application-wide sudo cache (default: per-tab only)</span>
+              </label>
+              <p class="monitor-hint" data-i18n="sudoCacheAppWideHint">Per-tab (default): password reuse stays inside the current tab. Application-wide: one password can cover other tabs — only 15s/30s allowed; 45s and 1m stay grayed out. Enabling app-wide requires two password checks.</p>
             </div>
           </section>
 

@@ -2020,3 +2020,48 @@ h1, h2, h3, h4, p, ul {
 body[data-effects="reduced"] .progress-banner .progress-spinner {
   display: none;
 }
+
+/* Developer settings caution panel — theme tokens only (palette CSS scan reaches EOF). */
+.developer-caution {
+  border: 1px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin: 0.75rem 0 1rem;
+}
+.developer-enable-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-weight: 600;
+  margin: 0.5rem 0;
+}
+.tab-btn[data-dev-locked="true"] {
+  opacity: 0.45;
+}
+.tab-btn[data-dev-locked="true"]::after {
+  content: " 🔒";
+  font-size: 0.75em;
+}
+
+.sudo-cache-policy-panel { margin-top: 1.25rem; }
+.sudo-cache-slider-wrap { max-width: 28rem; margin: 0.75rem 0; }
+#sudo-cache-slider { width: 100%; accent-color: var(--warning); }
+.sudo-cache-labels {
+  display: flex; justify-content: space-between;
+  font-size: 0.85rem; margin-top: 0.25rem; font-weight: 600;
+}
+/* Risk ladder: recommended → moderate → high/extreme (semantic tokens). */
+.auth-cache-yellow { color: var(--warning); }
+.auth-cache-orange { color: var(--warning); filter: saturate(1.35) brightness(0.95); }
+.auth-cache-red { color: var(--danger); }
+.sudo-cache-active-label { font-weight: 700; margin: 0.5rem 0 0.25rem; }
+.sudo-cache-danger-note {
+  border-left: 3px solid var(--danger);
+  padding-left: 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+#sudo-cache-appwide:disabled + span,
+.sudo-cache-disabled { opacity: 0.45; }
+#sudo-cache-slider:disabled { opacity: 0.5; cursor: not-allowed; }

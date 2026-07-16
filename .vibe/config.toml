@@ -1,0 +1,319 @@
+default_agent = "vibeforge-dcr"
+experimental_bash_tool = true
+applied_migrations = [
+    "bash_read_only_defaults_v1",
+]
+active_model = "mistral-large"
+
+[[providers]]
+name = "mistral"
+api_base = "https://api.mistral.ai/v1"
+api_key_env_var = "MISTRAL_API_KEY"
+browser_auth_base_url = "https://console.mistral.ai"
+browser_auth_api_base_url = "https://console.mistral.ai/api"
+api_style = "openai"
+backend = "mistral"
+reasoning_field_name = "reasoning_content"
+project_id = ""
+region = ""
+
+[providers.extra_headers]
+
+[[providers]]
+name = "llamacpp"
+api_base = "http://127.0.0.1:8080/v1"
+api_key_env_var = ""
+api_style = "openai"
+backend = "generic"
+reasoning_field_name = "reasoning_content"
+project_id = ""
+region = ""
+
+[providers.extra_headers]
+
+[[models]]
+name = "mistral-vibe-cli-latest"
+provider = "mistral"
+alias = "mistral-medium-3.5"
+temperature = 1.0
+input_price = 1.5
+output_price = 7.5
+supports_images = true
+auto_compact_threshold = 200000
+
+[[models]]
+name = "mistral-large-latest"
+provider = "mistral"
+alias = "mistral-large"
+temperature = 0.2
+input_price = 2.0
+output_price = 6.0
+supports_images = true
+auto_compact_threshold = 200000
+
+[[models]]
+name = "devstral-small-latest"
+provider = "mistral"
+alias = "devstral-small-0.0temp-400k"
+temperature = 0.0
+input_price = 0.1
+output_price = 0.3
+supports_images = false
+auto_compact_threshold = 400000
+
+[[models]]
+name = "devstral-small-latest"
+provider = "mistral"
+alias = "devstral-small-0.05temp-400k"
+temperature = 0.05
+input_price = 0.1
+output_price = 0.3
+supports_images = false
+auto_compact_threshold = 400000
+
+[[models]]
+name = "devstral-small-latest"
+provider = "mistral"
+alias = "devstral-small-0.10temp-400k"
+temperature = 0.1
+input_price = 0.1
+output_price = 0.3
+supports_images = false
+auto_compact_threshold = 400000
+
+[[models]]
+name = "devstral-small-latest"
+provider = "mistral"
+alias = "devstral-small-0.15temp"
+temperature = 0.15
+input_price = 0.1
+output_price = 0.3
+supports_images = false
+auto_compact_threshold = 200000
+
+[[models]]
+name = "devstral-small-latest"
+provider = "mistral"
+alias = "devstral-small-0.20temp"
+temperature = 0.2
+input_price = 0.1
+output_price = 0.3
+supports_images = false
+auto_compact_threshold = 200000
+
+[[models]]
+name = "devstral-small-latest"
+provider = "mistral"
+alias = "devstral-small-0.25temp"
+temperature = 0.25
+input_price = 0.1
+output_price = 0.3
+supports_images = false
+auto_compact_threshold = 200000
+
+[[models]]
+name = "devstral-small-latest"
+provider = "mistral"
+alias = "devstral-small-0.30temp"
+temperature = 0.3
+input_price = 0.1
+output_price = 0.3
+supports_images = false
+auto_compact_threshold = 200000
+
+[[models]]
+name = "devstral-small-latest"
+provider = "mistral"
+alias = "devstral-small-0.35temp"
+temperature = 0.35
+input_price = 0.1
+output_price = 0.3
+supports_images = false
+auto_compact_threshold = 200000
+
+[[models]]
+name = "devstral-latest"
+provider = "mistral"
+alias = "devstral-large-0.0temp-400k"
+temperature = 0.0
+input_price = 0.4
+output_price = 2.0
+supports_images = false
+auto_compact_threshold = 400000
+
+[[models]]
+name = "devstral-latest"
+provider = "mistral"
+alias = "devstral-large-0.05temp-400k"
+temperature = 0.05
+input_price = 0.4
+output_price = 2.0
+supports_images = false
+auto_compact_threshold = 400000
+
+[[models]]
+name = "devstral-latest"
+provider = "mistral"
+alias = "devstral-large-0.10temp-400k"
+temperature = 0.1
+input_price = 0.4
+output_price = 2.0
+supports_images = false
+auto_compact_threshold = 400000
+
+[[models]]
+name = "devstral-latest"
+provider = "mistral"
+alias = "devstral-large-0.15temp"
+temperature = 0.15
+input_price = 0.4
+output_price = 2.0
+supports_images = false
+auto_compact_threshold = 200000
+
+[[models]]
+name = "devstral-latest"
+provider = "mistral"
+alias = "devstral-large-0.20temp"
+temperature = 0.2
+input_price = 0.4
+output_price = 2.0
+supports_images = false
+auto_compact_threshold = 200000
+
+[[models]]
+name = "devstral-latest"
+provider = "mistral"
+alias = "devstral-large-0.25temp"
+temperature = 0.25
+input_price = 0.4
+output_price = 2.0
+supports_images = false
+auto_compact_threshold = 200000
+
+[[models]]
+name = "devstral-latest"
+provider = "mistral"
+alias = "devstral-large-0.30temp"
+temperature = 0.3
+input_price = 0.4
+output_price = 2.0
+supports_images = false
+auto_compact_threshold = 200000
+
+[[models]]
+name = "devstral-latest"
+provider = "mistral"
+alias = "devstral-large-0.35temp"
+temperature = 0.35
+input_price = 0.4
+output_price = 2.0
+supports_images = false
+auto_compact_threshold = 200000
+
+[[transcribe_providers]]
+name = "mistral"
+api_base = "wss://api.mistral.ai"
+api_key_env_var = "MISTRAL_API_KEY"
+client = "mistral"
+
+[[transcribe_models]]
+name = "voxtral-mini-transcribe-realtime-2602"
+provider = "mistral"
+alias = "voxtral-realtime"
+sample_rate = 16000
+encoding = "pcm_s16le"
+language = "en"
+target_streaming_delay_ms = 500
+
+[[tts_providers]]
+name = "mistral"
+api_base = "https://api.mistral.ai"
+api_key_env_var = "MISTRAL_API_KEY"
+client = "mistral"
+
+[[tts_models]]
+name = "voxtral-mini-tts-latest"
+provider = "mistral"
+alias = "voxtral-tts"
+voice = "gb_jane_neutral"
+response_format = "wav"
+
+[project_context]
+default_commit_count = 5
+timeout_seconds = 2.0
+
+[experiments]
+enable = true
+api_host = "https://experiments.mistral.services/"
+client_key = "sdk-OE8yJgTXZY6tj"
+
+[trust]
+trusted_paths = [
+    "performance-mode-manager/branched-performance-mode-manager",
+]
+
+[logging]
+level = "info"
+
+[session]
+max_history = 1000
+
+[tools.bash]
+allowlist = [
+    "/home/robertsrff/.vibe/*",
+    "basename",
+    "cat",
+    "cd",
+    "comm",
+    "cp",
+    "cut",
+    "date",
+    "diff",
+    "dirname",
+    "du",
+    "echo",
+    "file",
+    "find",
+    "find .vibe -type f -exec ls -lh {} \\;",
+    "fmt",
+    "fold",
+    "git add",
+    "git commit",
+    "git diff",
+    "git log",
+    "git status",
+    "grep",
+    "head",
+    "join",
+    "less",
+    "ls",
+    "md5sum",
+    "mkdir",
+    "more",
+    "nl",
+    "npm run lint",
+    "od",
+    "paste",
+    "pwd",
+    "readlink",
+    "rm",
+    "sha1sum",
+    "sha256sum",
+    "shasum",
+    "sort",
+    "stat",
+    "sum",
+    "tac",
+    "tail",
+    "timeout",
+    "tr",
+    "tree",
+    "true",
+    "uname",
+    "uniq",
+    "vibe",
+    "wc",
+    "which",
+    "whoami",
+]

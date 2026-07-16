@@ -961,5 +961,14 @@
   "linuxV7QueryRequired": "Enter a question first",
   "linuxV7ExplainDone": "Explanation ready — see notification",
   "linuxV7ExplainFailed": "Could not explain",
-  "linuxV7NoMatches": "No features match the current filter"
+  "linuxV7NoMatches": "No features match the current filter",
+  "developerSettings": "Developer",
+  "developerCautionTitle": "Use with caution",
+  "developerCautionBody": "This setting enables all developer options and high-risk features. You use these features at your own risk. Enabling requires two separate password authentications. Incorrect changes can affect system stability, boot, security, and data.",
+  "developerEnableLabel": "Enable developer settings",
+  "developerEnableHint": "When enabled, high-risk tabs (Kernel Params, Advanced, Linux Deep/V4–V7, Codex, Automation) become available. Sudo cache options appear only after this is on.",
+  "sudoCachePolicy": "Sudo password cache",
+  "sudoCacheDefaultHint": "Default is 15 seconds (recommended). Duration always resets to 15s when the app restarts. Raising to 45s or 1 minute requires extra password checks.",
+  "sudoCacheAppWide": "Application-wide sudo cache (default: per-tab only)",
+  "sudoCacheAppWideHint": "Per-tab (default): password reuse stays inside the current tab. Application-wide: one password can cover other tabs — only 15s/30s allowed; 45s and 1m stay grayed out. Enabling app-wide requires two password checks."
 }

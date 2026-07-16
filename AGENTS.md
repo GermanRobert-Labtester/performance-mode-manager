@@ -6,7 +6,24 @@ without shared memory of each other's work. **This file is the single source of 
 "what's already done" — check it and the actual source before re-implementing anything.**
 If you finish notable work, update this file so the next agent doesn't redo it.
 
-Last updated: 2026-07-16. Suite **2215** green. Partial TS: TUI + tests; GUI/shared remain JS.
+Last updated: 2026-07-16. Suite **2229** green. Partial TS: TUI + tests; GUI/shared remain JS.
+
+**Developer settings + sudo soft-cache policy (2026-07-16):** Do not re-implement.
+- **Persist only** `developerModeEnabled` in `~/.config/performance-mode-manager/developer-settings.json`.
+  Sudo cache duration + scope are **session-only** and always reset to **15s / per-tab** on every app start.
+- **Enable developer mode:** two force password auths (`authenticateForceSteps(2)`). Disabling snaps
+  cache policy back to 15s/per-tab and clears soft caches. If left enabled on exit, stays enabled on
+  relaunch; cache slider still resets to 15s and needs re-auth to raise.
+- **Sudo cache slider (dev settings only):** 15s (yellow, recommended) → 30s (orange) → 45s (red, 1 force
+  auth) → 1m (red, 2 force auths from 15/30, or +1 from 45s). Danger copy explains why 45s/1m are risky.
+- **Scope:** default **per-tab** (one password does not cover other tabs). **App-wide** needs two force
+  auths; only 15s/30s allowed app-wide — 45s/1m grayed out / rejected.
+- **Medium-risk actions** (service stop/kill/pause, system management): soft `authenticate()` reuses
+  cache within the current tab (or app-wide if enabled). High-risk dual gates still force gate 1.
+- **Modules:** `branches/shared/qol/developer-settings.js`, `branches/shared/tuning/sensitive-auth.js`
+  (`setAuthPolicy`, `tabCaches`, `setCurrentTab`), GUI IPC `developerSettings.js` + preload channels,
+  GUI Settings → Developer panel (`gui-renderer.js` slider/app-wide), TUI settings `d`/`c`/`w`.
+- **Tests:** `tests/sensitive-auth.test.ts`, `tests/developer-settings.test.ts`.
 
 **Deep matrix test architecture (2026-07-16):** ~900 named invariant tests under
 `tests/*-matrix.test.js` + `tests/silent-failure-shape-guards.test.js` +

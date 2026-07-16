@@ -92,7 +92,7 @@ export const showAmdMixin = {
 
       const profileMap = { g: 'gaming', b: 'battery', c: 'compile' };
       if (profileMap[answer]) {
-        const auth = await sensitiveAuth.authenticateFresh();
+        const auth = await sensitiveAuth.authenticate();
         if (!auth.ok) {
           this.showWarning('Authentication cancelled');
           await this.delay(800);
@@ -106,7 +106,7 @@ export const showAmdMixin = {
       }
 
       if (answer === 's' && scenario?.profileId) {
-        const auth = await sensitiveAuth.authenticateFresh();
+        const auth = await sensitiveAuth.authenticate();
         if (!auth.ok) {
           this.showWarning('Authentication cancelled');
           await this.delay(800);
@@ -124,7 +124,7 @@ export const showAmdMixin = {
           ? (await this.ask(`${dim}Mode (active/passive/guided): ${reset}`)).trim().toLowerCase()
           : answer;
         if (['active', 'passive', 'guided'].includes(mode)) {
-          const auth = await sensitiveAuth.authenticateFresh();
+          const auth = await sensitiveAuth.authenticate();
           if (!auth.ok) {
             this.showWarning('Authentication cancelled');
             await this.delay(800);
@@ -144,7 +144,7 @@ export const showAmdMixin = {
           : answer;
         const card = gpu[0]?.card;
         if (card && ['auto', 'low', 'high'].includes(level)) {
-          const auth = await sensitiveAuth.authenticateFresh();
+          const auth = await sensitiveAuth.authenticate();
           if (!auth.ok) {
             this.showWarning('Authentication cancelled');
             await this.delay(800);

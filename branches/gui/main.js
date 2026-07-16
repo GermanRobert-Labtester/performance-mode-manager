@@ -73,6 +73,7 @@ import registerLinuxV4 from './ipc/linuxV4.js';
 import registerLinuxV5 from './ipc/linuxV5.js';
 import registerLinuxV6 from './ipc/linuxV6.js';
 import registerLinuxV7 from './ipc/linuxV7.js';
+import registerDeveloperSettings from './ipc/developerSettings.js';
 import { asLinuxDeepQuery } from '../shared/ipc-validators/linuxDeep.js';
 import { asLinuxV3Query } from '../shared/ipc-validators/linuxV3.js';
 import { asLinuxV4Query } from '../shared/ipc-validators/linuxV4.js';
@@ -291,6 +292,7 @@ const registrars = [
   registerLinuxV5,
   registerLinuxV6,
   registerLinuxV7,
+  registerDeveloperSettings,
 ];
 
 for (const reg of registrars) {

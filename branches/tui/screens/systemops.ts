@@ -83,7 +83,7 @@ export const showSystemOpsMixin = {
       if (answer === 'r') continue;
 
       if (answer === 'c') {
-        const auth = await sensitiveAuth.authenticateFresh();
+        const auth = await sensitiveAuth.authenticate();
         if (auth.ok) {
           const result = await etcConfig.commitEtcSnapshot('tui', sensitiveAuth);
           if (result.success) this.showSuccess(`Etc snapshot: ${result.copied} files`);
@@ -94,7 +94,7 @@ export const showSystemOpsMixin = {
       }
 
       if (answer === 'd') {
-        const auth = await sensitiveAuth.authenticateFresh();
+        const auth = await sensitiveAuth.authenticate();
         if (auth.ok) {
           const result = await dracutTuning.applyOptimizedConf(sensitiveAuth);
           if (result.success) this.showSuccess(`Dracut config: ${result.omitCount} modules omitted`);
@@ -105,7 +105,7 @@ export const showSystemOpsMixin = {
       }
 
       if (answer === 'i') {
-        const auth = await sensitiveAuth.authenticateFresh();
+        const auth = await sensitiveAuth.authenticate();
         if (auth.ok) {
           const result = await dracutTuning.regenerateInitramfs(sensitiveAuth);
           if (result.success) this.showSuccess(`Initramfs regen for ${result.kernel}`);
@@ -126,7 +126,7 @@ export const showSystemOpsMixin = {
         const idx = Number.parseInt(answer.slice(1), 10) - 1;
         const unit = security[idx]?.unit;
         if (unit) {
-          const auth = await sensitiveAuth.authenticateFresh();
+          const auth = await sensitiveAuth.authenticate();
           if (auth.ok) {
             const result = await systemdHardening.applyOverride(unit, sensitiveAuth);
             if (result.success) this.showSuccess(`Hardening drop-in: ${result.path}`);
@@ -141,7 +141,7 @@ export const showSystemOpsMixin = {
         const idx = Number.parseInt(answer.slice(1), 10) - 1;
         const entry = cron[idx];
         if (entry) {
-          const auth = await sensitiveAuth.authenticateFresh();
+          const auth = await sensitiveAuth.authenticate();
           if (auth.ok) {
             const result = await cronMigration.applyMigration(entry.id, sensitiveAuth);
             if (result.success) this.showSuccess(`Migrated to ${result.timerPath}`);

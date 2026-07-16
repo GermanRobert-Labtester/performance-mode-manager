@@ -961,5 +961,14 @@
   "linuxV7QueryRequired": "Query required",
   "linuxV7ExplainDone": "Done",
   "linuxV7ExplainFailed": "Failed",
-  "linuxV7NoMatches": "No matches"
+  "linuxV7NoMatches": "No matches",
+  "developerSettings": "المطور",
+  "developerCautionTitle": "استخدم بحذر",
+  "developerCautionBody": "يمكّن هذا الإعداد خيارات المطوّر والميزات عالية المخاطر. الاستخدام على مسؤوليتك الخاصة. يتطلب التمكين مصادقتين بكلمة المرور.",
+  "developerEnableLabel": "تمكين إعدادات المطوّر",
+  "developerEnableHint": "عند التمكين تظهر علامات التبويب عالية المخاطر. خيارات ذاكرة التخزين المؤقت لـ sudo تظهر فقط بعد التمكين.",
+  "sudoCachePolicy": "ذاكرة التخزين المؤقت لكلمة مرور sudo",
+  "sudoCacheDefaultHint": "الافتراضي 15 ثانية (موصى به). تُعاد المدة إلى 15 ثانية عند إعادة تشغيل التطبيق. رفعها إلى 45 ثانية أو دقيقة يتطلب مصادقة إضافية.",
+  "sudoCacheAppWide": "ذاكرة sudo على مستوى التطبيق (الافتراضي: لكل تبويب فقط)",
+  "sudoCacheAppWideHint": "لكل تبويب (افتراضي): إعادة استخدام كلمة المرور داخل التبويب الحالي فقط. على مستوى التطبيق: كلمة مرور واحدة عبر التبويبات — 15/30 ثانية فقط؛ 45 ثانية ودقيقة تبقى معطّلة. التمكين يتطلب مصادقتين."
 }

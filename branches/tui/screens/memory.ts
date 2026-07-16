@@ -80,7 +80,7 @@ export const showMemoryMixin = {
       }
 
       if (answer === 'm' && mem?.minFree?.recommended) {
-        const auth = await sensitiveAuth.authenticateFresh();
+        const auth = await sensitiveAuth.authenticate();
         if (!auth?.ok) {
           this.showError('Authentication required');
           await this.delay(1200);
@@ -94,7 +94,7 @@ export const showMemoryMixin = {
       }
 
       if (answer === 'w') {
-        const auth = await sensitiveAuth.authenticateFresh();
+        const auth = await sensitiveAuth.authenticate();
         if (!auth?.ok) {
           this.showError('Authentication required');
           await this.delay(1200);

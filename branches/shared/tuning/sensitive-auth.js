@@ -16,6 +16,11 @@ import path from 'path';
 // the wrapper's generous maxBuffer.
 const NO_TIMEOUT = Object.freeze({ timeout: 0 });
 
+/** Default soft-cache window (maximum safety). Raised only in-session via
+ *  developer settings; always resets to 15s on application start. */
+export const AUTH_CACHE_MS = 15_000;
+export const AUTH_CACHE_DEFAULT_MS = 15_000;
+
 const ASKPASS_CANDIDATES = [
   '/usr/bin/ksshaskpass',
   '/usr/bin/ssh-askpass',
@@ -107,8 +112,22 @@ async function pathExists(candidate) {
 }
 
 export class SensitiveAuthSession {
-  constructor() {
+  constructor({ authCacheMs = AUTH_CACHE_DEFAULT_MS } = {}) {
     this.askpassPath = undefined; // undefined = not probed, null = none found
+    /** @type {number} soft-cache window for medium-risk actions */
+    this.authCacheMs = Number.isFinite(authCacheMs) && authCacheMs > 0
+      ? Math.floor(authCacheMs)
+      : AUTH_CACHE_DEFAULT_MS;
+    /** @type {'per-tab' | 'app-wide'} */
+    this.authCacheScope = 'per-tab';
+    /** @type {string} active GUI tab / TUI screen id for per-tab cache */
+    this.currentTabId = 'default';
+    /** App-wide soft cache expiry (epoch ms) */
+    this.authValidUntil = 0;
+    /** @type {Map<string, { validUntil: number, mechanism: string | null }>} */
+    this.tabCaches = new Map();
+    /** @type {string | null} */
+    this.lastMechanism = null;
   }
 
   async getAskpassPath() {
@@ -124,6 +143,75 @@ export class SensitiveAuthSession {
     return this.askpassPath;
   }
 
+  /**
+   * Apply session policy from developer settings (never persisted across restarts).
+   * @param {{ cacheMs?: number, scope?: 'per-tab'|'app-wide', tabId?: string }} policy
+   */
+  setAuthPolicy(policy = {}) {
+    if (Number.isFinite(policy.cacheMs) && policy.cacheMs > 0) {
+      this.authCacheMs = Math.floor(policy.cacheMs);
+    }
+    if (policy.scope === 'app-wide' || policy.scope === 'per-tab') {
+      // Changing scope invalidates existing soft caches for safety.
+      if (policy.scope !== this.authCacheScope) this.clearAuthCache();
+      this.authCacheScope = policy.scope;
+    }
+    if (typeof policy.tabId === 'string' && policy.tabId.trim()) {
+      this.currentTabId = policy.tabId.trim();
+    }
+  }
+
+  setCurrentTab(tabId) {
+    if (typeof tabId === 'string' && tabId.trim()) {
+      this.currentTabId = tabId.trim();
+    }
+  }
+
+  _tabKey(tabId) {
+    return (typeof tabId === 'string' && tabId.trim()) ? tabId.trim() : this.currentTabId || 'default';
+  }
+
+  isAuthCacheValid(tabId, now = Date.now()) {
+    if (this.authCacheScope === 'app-wide') {
+      return now < this.authValidUntil;
+    }
+    const entry = this.tabCaches.get(this._tabKey(tabId));
+    return Boolean(entry && now < entry.validUntil);
+  }
+
+  authCacheRemainingMs(tabId, now = Date.now()) {
+    if (this.authCacheScope === 'app-wide') {
+      return Math.max(0, this.authValidUntil - now);
+    }
+    const entry = this.tabCaches.get(this._tabKey(tabId));
+    return entry ? Math.max(0, entry.validUntil - now) : 0;
+  }
+
+  markAuthSuccess(mechanism, tabId, now = Date.now()) {
+    const until = now + this.authCacheMs;
+    this.lastMechanism = mechanism ?? this.lastMechanism;
+    if (this.authCacheScope === 'app-wide') {
+      this.authValidUntil = until;
+      return;
+    }
+    this.tabCaches.set(this._tabKey(tabId), {
+      validUntil: until,
+      mechanism: this.lastMechanism,
+    });
+  }
+
+  clearAuthCache() {
+    this.authValidUntil = 0;
+    this.tabCaches.clear();
+  }
+
+  /** Reset session policy to maximum safety (call on every application start). */
+  resetSessionSafetyDefaults() {
+    this.authCacheMs = AUTH_CACHE_DEFAULT_MS;
+    this.authCacheScope = 'per-tab';
+    this.clearAuthCache();
+  }
+
   async execSudo(args, env) {
     return execFileAsync('sudo', args, {
       ...NO_TIMEOUT,
@@ -135,42 +223,196 @@ export class SensitiveAuthSession {
     return execFileAsync('pkexec', args, NO_TIMEOUT);
   }
 
-  // Forces a fresh authentication — invalidates any cached sudo credential
-  // first, so gate 1 and gate 2 are each a real, distinct authentication,
-  // never a cached pass-through.
-  async authenticateFresh() {
+  /**
+   * Non-interactive probe: true if sudo still has a live credential timestamp.
+   */
+  async probeSudoCached() {
+    try {
+      await this.execSudo(['-n', '-v']);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Soft authentication. Reuses password within authCacheMs for the current
+   * scope (per-tab by default, or app-wide when enabled in developer settings).
+   *
+   * @param {{ force?: boolean, tabId?: string }} [options]
+   */
+  async authenticate({ force = false, tabId } = {}) {
+    if (tabId) this.setCurrentTab(tabId);
+    const activeTab = this._tabKey(tabId);
+
+    if (force) return this.authenticateFresh({ tabId: activeTab });
+
+    const askpass = await this.getAskpassPath();
+
+    if (this.isAuthCacheValid(activeTab)) {
+      if (askpass) {
+        if (await this.probeSudoCached()) {
+          return {
+            ok: true,
+            mechanism: this.lastMechanism || 'sudo',
+            cached: true,
+            remainingMs: this.authCacheRemainingMs(activeTab),
+            scope: this.authCacheScope,
+            tabId: activeTab,
+            cacheMs: this.authCacheMs,
+          };
+        }
+        // OS timestamp gone for this session
+        if (this.authCacheScope === 'app-wide') this.authValidUntil = 0;
+        else this.tabCaches.delete(activeTab);
+      } else if (this.lastMechanism === 'pkexec') {
+        return {
+          ok: true,
+          mechanism: 'pkexec',
+          cached: true,
+          remainingMs: this.authCacheRemainingMs(activeTab),
+          scope: this.authCacheScope,
+          tabId: activeTab,
+          cacheMs: this.authCacheMs,
+        };
+      } else if (this.authCacheScope === 'app-wide') {
+        this.authValidUntil = 0;
+      } else {
+        this.tabCaches.delete(activeTab);
+      }
+    }
+
+    // Soft path: never sudo -k — only prompt when needed.
+    if (askpass) {
+      if (await this.probeSudoCached()) {
+        this.markAuthSuccess('sudo', activeTab);
+        return {
+          ok: true,
+          mechanism: 'sudo',
+          cached: true,
+          remainingMs: this.authCacheRemainingMs(activeTab),
+          scope: this.authCacheScope,
+          tabId: activeTab,
+          cacheMs: this.authCacheMs,
+        };
+      }
+      try {
+        await this.execSudo(['-A', '-v'], { SUDO_ASKPASS: askpass });
+        this.markAuthSuccess('sudo', activeTab);
+        return {
+          ok: true,
+          mechanism: 'sudo',
+          cached: false,
+          scope: this.authCacheScope,
+          tabId: activeTab,
+          cacheMs: this.authCacheMs,
+        };
+      } catch (error) {
+        if (this.authCacheScope === 'app-wide') this.authValidUntil = 0;
+        else this.tabCaches.delete(activeTab);
+        return { ok: false, mechanism: 'sudo', error: error?.message || String(error) };
+      }
+    }
+
+    try {
+      await this.execPkexec(['/usr/bin/true']);
+      this.markAuthSuccess('pkexec', activeTab);
+      return {
+        ok: true,
+        mechanism: 'pkexec',
+        cached: false,
+        scope: this.authCacheScope,
+        tabId: activeTab,
+        cacheMs: this.authCacheMs,
+      };
+    } catch (error) {
+      if (this.authCacheScope === 'app-wide') this.authValidUntil = 0;
+      else this.tabCaches.delete(activeTab);
+      return { ok: false, mechanism: 'pkexec', error: error?.message || String(error) };
+    }
+  }
+
+  /**
+   * Force a fresh password (sudo -k). On success, starts/refreshes soft cache
+   * for the active tab / app-wide scope.
+   * @param {{ tabId?: string }} [options]
+   */
+  async authenticateFresh({ tabId } = {}) {
+    if (tabId) this.setCurrentTab(tabId);
+    const activeTab = this._tabKey(tabId);
     const askpass = await this.getAskpassPath();
     if (askpass) {
       try {
         await this.execSudo(['-k']);
         await this.execSudo(['-A', '-v'], { SUDO_ASKPASS: askpass });
-        return { ok: true, mechanism: 'sudo' };
+        this.markAuthSuccess('sudo', activeTab);
+        return {
+          ok: true,
+          mechanism: 'sudo',
+          cached: false,
+          scope: this.authCacheScope,
+          tabId: activeTab,
+          cacheMs: this.authCacheMs,
+        };
       } catch (error) {
+        if (this.authCacheScope === 'app-wide') this.authValidUntil = 0;
+        else this.tabCaches.delete(activeTab);
         return { ok: false, mechanism: 'sudo', error: error?.message || String(error) };
       }
     }
     try {
       await this.execPkexec(['/usr/bin/true']);
-      return { ok: true, mechanism: 'pkexec' };
+      this.markAuthSuccess('pkexec', activeTab);
+      return {
+        ok: true,
+        mechanism: 'pkexec',
+        cached: false,
+        scope: this.authCacheScope,
+        tabId: activeTab,
+        cacheMs: this.authCacheMs,
+      };
     } catch (error) {
+      if (this.authCacheScope === 'app-wide') this.authValidUntil = 0;
+      else this.tabCaches.delete(activeTab);
       return { ok: false, mechanism: 'pkexec', error: error?.message || String(error) };
     }
   }
 
-  // Runs the real privileged command. Reuses gate 2's still-valid sudo
-  // cache when an askpass helper is available (no further prompt); falls
-  // back to pkexec (one more native prompt) otherwise.
-  async runPrivileged(command, args) {
+  /**
+   * Run N force authentications (used to enable developer mode / raise cache risk).
+   * @param {number} count
+   * @param {{ tabId?: string }} [options]
+   */
+  async authenticateForceSteps(count = 1, options = {}) {
+    const n = Math.max(1, Math.min(5, Number(count) || 1));
+    let last = { ok: false, error: 'No authentication attempted' };
+    for (let i = 0; i < n; i += 1) {
+      last = await this.authenticateFresh(options);
+      if (!last.ok) return { ...last, stepsCompleted: i, stepsRequired: n };
+    }
+    return { ...last, stepsCompleted: n, stepsRequired: n };
+  }
+
+  // Soft-authenticate for current tab/scope, then run privileged command.
+  async runPrivileged(command, args, options = {}) {
     const check = validatePrivilegedInvocation(command, args);
     if (!check.ok) {
       return { success: false, stdout: '', stderr: check.error };
+    }
+    const preAuth = await this.authenticate({ tabId: options.tabId });
+    if (!preAuth.ok) {
+      return {
+        success: false,
+        stdout: '',
+        stderr: preAuth.error || 'Authentication failed or was cancelled.',
+      };
     }
     const askpass = await this.getAskpassPath();
     try {
       const { stdout, stderr } = askpass
         ? await this.execSudo([check.command, ...check.args])
         : await this.execPkexec([check.command, ...check.args]);
-      return { success: true, stdout, stderr };
+      return { success: true, stdout, stderr, auth: preAuth };
     } catch (error) {
       return {
         success: false,

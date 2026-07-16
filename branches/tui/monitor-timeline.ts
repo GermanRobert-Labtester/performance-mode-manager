@@ -2,7 +2,7 @@
 // Fully typed pure rendering helpers (nocheck disabled).
 import { formatPercent } from '../shared/format.js';
 
-const SPARK_GLYPHS = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'] as const;
+const SPARK_GLYPHS: readonly string[] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 const METRIC_LABELS: Record<string, string> = {
   cpu: 'CPU', ram: 'RAM', gpu: 'GPU', temp: 'Temp',
 };

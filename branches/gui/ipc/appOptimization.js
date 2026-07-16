@@ -2,7 +2,7 @@ export function register(ipcMain, deps) {
   const { appOptimization, sensitiveAuth, asAppOptimisationRule, asAppOptimisationRuleId, asSystemdServiceUnit, asPid, safeIpc, ipcError } = deps;
 
   async function withAuth(run) {
-    const auth = await sensitiveAuth.authenticateFresh();
+    const auth = await sensitiveAuth.authenticate();
     if (!auth?.ok) return { success: false, needsAuth: true, error: 'Authentication required' };
     return run(sensitiveAuth);
   }
