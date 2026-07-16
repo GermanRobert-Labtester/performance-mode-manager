@@ -1,6 +1,6 @@
 // Asks the terminal what colour its background is (OSC 11), so the TUI can
 // default to a readable palette instead of assuming dark.
-// Fully typed pure-ish module (nocheck disabled).
+// Fully typed pure-ish module.
 
 export const DEFAULT_DARK = true;
 const DEFAULT_TIMEOUT_MS = 100;

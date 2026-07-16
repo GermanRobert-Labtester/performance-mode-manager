@@ -1,5 +1,5 @@
 // Terminal breakpoint arithmetic for monitor layout reflow.
-// Pure function — no I/O, no escape codes. Fully typed (nocheck disabled).
+// Pure function — no I/O, no escape codes. Fully typed.
 
 export const DEFAULT_COLUMNS = 80;
 export const DEFAULT_ROWS = 24;

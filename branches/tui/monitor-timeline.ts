@@ -1,5 +1,5 @@
 // Metric sparkline + kernel-event correlation rows for the TUI monitor.
-// Fully typed pure rendering helpers (nocheck disabled).
+// Fully typed pure rendering helpers.
 import { formatPercent } from '../shared/format.js';
 
 const SPARK_GLYPHS: readonly string[] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
