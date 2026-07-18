@@ -42,6 +42,7 @@ export class WatchdogRollbackService {
     this._running = true;
     this._lastHeartbeat = this.now();
     this._timer = setInterval(() => this._poll().catch(() => {}), this.thresholds.pollMs);
+    this._timer.unref?.();
   }
 
   stop() {

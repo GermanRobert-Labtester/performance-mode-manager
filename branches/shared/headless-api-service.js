@@ -67,6 +67,10 @@ export class HeadlessApiService {
     const MAX_PENDING = 64 * 1024;
     this.server = net.createServer(socket => {
       socket.setEncoding('utf8');
+      // A client that vanishes mid-request (Ctrl-C'd script, crashed status bar)
+      // surfaces as ECONNRESET; without a listener that one event would take the
+      // whole daemon down.
+      socket.on('error', () => socket.destroy());
       let pending = '';
       socket.on('data', data => {
         pending += data;
@@ -87,8 +91,8 @@ export class HeadlessApiService {
             continue;
           }
           this.handle(request)
-            .then(result => socket.write(`${JSON.stringify(reply(request.id, result))}\n`))
-            .catch(error => socket.write(`${JSON.stringify(reply(request.id, null, error.message))}\n`));
+            .then(result => { if (!socket.destroyed) socket.write(`${JSON.stringify(reply(request.id, result))}\n`); })
+            .catch(error => { if (!socket.destroyed) socket.write(`${JSON.stringify(reply(request.id, null, error.message))}\n`); });
         }
       });
     });

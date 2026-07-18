@@ -120,6 +120,26 @@ function normalizeContext(raw) {
   };
 }
 
+/**
+ * Race an optional heavy collector against a deadline, resolving `{}` on
+ * timeout so the diagnosis pipeline never stalls. Promise.race does not
+ * cancel losers, so the timer is cleared once settled and unref'd —
+ * otherwise every successful run would log a false "timed out" warning
+ * up to `ms` later and hold the event loop open (matches the pattern in
+ * perf/async.js withTimeout). Exported for tests.
+ */
+export function snapshotWithTimeout(promise, ms, label, warn = logWarn) {
+  let timer;
+  const deadline = new Promise(resolve => {
+    timer = setTimeout(() => {
+      warn(`Diagnosis snapshot timed out: ${label}`);
+      resolve({});
+    }, ms);
+    timer.unref?.();
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
 function isFinding(item) {
   return item
     && typeof item === 'object'
@@ -224,15 +244,7 @@ export class DiagnosisService {
       let linuxV7Snapshot = {};
       // Heavy optional collectors must not stall the diagnosis pipeline forever.
       // Core intelligence/governance still drive most rules; deep/v3/v4/v5 enrich risk.
-      const withTimeout = (promise, ms, label) => Promise.race([
-        promise,
-        new Promise(resolve => {
-          setTimeout(() => {
-            logWarn(`Diagnosis snapshot timed out: ${label}`);
-            resolve({});
-          }, ms);
-        }),
-      ]);
+      const withTimeout = snapshotWithTimeout;
       try {
         [intelligence, governanceSnapshot, platformHealthSnapshot, linuxSurfaceSnapshot, linuxWideSnapshot, linuxDeepSnapshot, linuxV3Snapshot, linuxV4Snapshot, linuxV5Snapshot, linuxV6Snapshot, linuxV7Snapshot] = await Promise.all([
           systemIntelligence.getSystemIntelligence({

@@ -175,3 +175,28 @@ test('nav.linuxV5 is registered for both tui and gui', () => {
   assert.ok(action.surfaces.includes('gui'));
   assert.equal(action.guiTab, 'linux-v5');
 });
+
+test('shared backend never imports from gui/ or tui/ (dependency direction)', () => {
+  const sharedRoot = path.join(root, 'branches', 'shared');
+  const offenders = [];
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (/\.(js|ts|cjs|mjs)$/.test(entry.name)) {
+        const source = readFileSync(full, 'utf8');
+        if (/from\s+['"][^'"]*\.\.\/(gui|tui)\//.test(source)
+          || /import\s*\(\s*['"][^'"]*\.\.\/(gui|tui)\//.test(source)) {
+          offenders.push(path.relative(root, full));
+        }
+      }
+    }
+  };
+  walk(sharedRoot);
+  assert.deepEqual(
+    offenders,
+    [],
+    `shared/ must not depend on frontend code; move the helper into shared/ instead: ${offenders.join(', ')}`,
+  );
+});

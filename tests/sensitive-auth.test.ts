@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   AUTH_CACHE_MS,
   SensitiveAuthSession,
+  validatePrivilegedInvocation,
 } from '../branches/shared/tuning/sensitive-auth.js';
 
 test('AUTH_CACHE_MS defaults to 15 seconds (maximum safety)', () => {
@@ -214,6 +215,48 @@ test('runPrivileged rejects dangerous shell -c payloads', async () => {
   assert.equal(bad.success, false);
   const oom = await session.runPrivileged('sh', ['-c', 'echo 100 > /proc/1/oom_score_adj']);
   assert.equal(oom.success, true);
+});
+
+test('shell -c shape allowlist accepts the three real internal scripts', () => {
+  // etc-config-service.js commitEtcSnapshot mirror
+  const etcMirror = [
+    "mkdir -p '/home/user/.config/performance-mode-manager/etc-repo'",
+    "cp -a --parents /etc/sysctl.d '/home/user/.config/performance-mode-manager/etc-repo/' 2>/dev/null || true",
+  ].join(' && ');
+  assert.equal(validatePrivilegedInvocation('bash', ['-c', etcMirror]).ok, true);
+
+  // kernel-cmdline-service.js buildDebianGrubScript (add + remove forms)
+  const grubAdd = 'sed -i -E \'s/(GRUB_CMDLINE_LINUX="[^"]*)\\s*mitigations(=[^\\s"]*)?\\s*/\\1 /\' /etc/default/grub'
+    + ' && sed -i -E \'s/^GRUB_CMDLINE_LINUX="(.*)"/GRUB_CMDLINE_LINUX="\\1 mitigations=off"/\' /etc/default/grub'
+    + ' && update-grub';
+  assert.equal(validatePrivilegedInvocation('bash', ['-c', grubAdd]).ok, true);
+
+  // psi-tuning-service.js zram compact loop (fixed shape, contains ; in for-loop)
+  const zram = 'for d in /sys/block/zram*/compact; do [ -w "$d" ] && echo 1 > "$d"; done';
+  assert.equal(validatePrivilegedInvocation('bash', ['-c', zram]).ok, true);
+});
+
+test('shell -c shape allowlist rejects scripts outside the known shapes', () => {
+  for (const script of [
+    'rm -rf /',
+    'useradd -o -u 0 backdoor',
+    'mkdir -p /tmp/x && rm -rf /etc',
+    'cp /etc/shadow /tmp/leak; chmod 777 /tmp/leak',
+    'sed -i s/x/y/ /etc/passwd\nrm -rf /',
+    'echo 100 > /etc/passwd',
+    // First-token checks alone would pass this; bare expansion must be rejected.
+    'mkdir -p /tmp/x && cp -a $HOME /tmp/x',
+  ]) {
+    const result = validatePrivilegedInvocation('sh', ['-c', script]);
+    assert.equal(result.ok, false, `expected rejection: ${script}`);
+    assert.match(result.error, /shape not allowlisted/);
+  }
+  // Command substitution is rejected earlier, for fixed shapes and chains alike.
+  for (const script of ['mkdir -p $(rm -rf /etc)', 'cp -a `reboot` /tmp/']) {
+    const result = validatePrivilegedInvocation('sh', ['-c', script]);
+    assert.equal(result.ok, false, `expected rejection: ${script}`);
+    assert.match(result.error, /command substitution/);
+  }
 });
 
 

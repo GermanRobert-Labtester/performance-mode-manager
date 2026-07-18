@@ -33,3 +33,51 @@ test('headless API is local, newline-delimited, and allowlists actions', async (
     assert.deepEqual(reply, { id: 'one', ok: true, result: { cpu: 4 } });
   } finally { await api.stop(); await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+test('headless API survives a socket error from a client that vanished mid-request', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pmm-headless-reset-'));
+  const socketPath = path.join(dir, 'pmm.sock');
+  const optimizer = { getSnapshot: async () => ({ rules: [] }), startWatcher: async () => ({ success: true }), stopWatcher: () => ({ success: true }), applyLiveRule: async () => ({ success: true }) };
+  const api = new HeadlessApiService({
+    socketPath,
+    stats: async () => ({ cpu: 1 }),
+    psi: async () => ({ level: 'ok' }),
+    optimizer,
+  });
+  try {
+    try {
+      await api.start();
+    } catch (error) {
+      if (error?.code === 'EPERM') return; // sandbox without AF_UNIX listeners
+      throw error;
+    }
+
+    // Grab the daemon's side of the connection so the kernel-reported failure
+    // (ECONNRESET/EPIPE when a script is Ctrl-C'd mid-request) can be raised
+    // deterministically instead of racing real close timing.
+    const serverSocket = new Promise(resolve => api.server.once('connection', resolve));
+    const abrupt = net.createConnection(socketPath);
+    abrupt.once('error', () => {});
+    await new Promise((resolve, reject) => {
+      abrupt.once('connect', resolve);
+      abrupt.once('error', reject);
+      setTimeout(() => reject(new Error('connect timeout')), 2000).unref();
+    });
+    const daemonSide = await serverSocket;
+    abrupt.destroy();
+
+    // Without an 'error' listener this emit throws ERR_UNHANDLED_ERROR — the
+    // event that, raised by libuv in production, would crash the daemon.
+    const reset = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+    daemonSide.emit('error', reset);
+
+    // The daemon must still be alive and serving.
+    const reply = await new Promise((resolve, reject) => {
+      const client = net.createConnection(socketPath);
+      client.setEncoding('utf8'); client.once('error', reject);
+      client.once('data', text => { client.end(); resolve(JSON.parse(text)); });
+      client.once('connect', () => client.write('{"id":"two","method":"GET","path":"/status"}\n'));
+    });
+    assert.deepEqual(reply, { id: 'two', ok: true, result: { cpu: 1 } });
+  } finally { await api.stop(); await fs.rm(dir, { recursive: true, force: true }); }
+});

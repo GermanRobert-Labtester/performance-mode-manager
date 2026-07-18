@@ -10,10 +10,7 @@ You now have a **complete multi-version performance optimization system** for Fe
 ## ⚡ Quick Start (60 Seconds)
 
 ```bash
-cd /home/robertsrff/performance-mode-manager
-
-# Update package config
-cp package-branched.json package.json
+cd /home/robertsrff/performance-mode-manager/branched-performance-mode-manager
 
 # Install
 npm install

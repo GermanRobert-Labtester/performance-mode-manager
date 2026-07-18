@@ -63,6 +63,7 @@ export class PsiTriggerService {
     if (this.running) return;
     this.running = true;
     this.timer = setInterval(() => { this.tick(); }, SAMPLE_INTERVAL_MS);
+    this.timer.unref?.();
     this.tick();
   }
 

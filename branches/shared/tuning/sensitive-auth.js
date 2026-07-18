@@ -53,6 +53,33 @@ export function normalizePrivilegedCommand(command) {
 }
 
 /**
+ * Leading commands permitted in generic internal `sh|bash -c` chains — the
+ * /etc snapshot mirror (mkdir/cp) and the Debian grub editor (sed/update-grub),
+ * plus `true` for `|| true` tails. Everything else must match a fixed known
+ * shape (oom_score_adj echo, zram compact loop) or is rejected.
+ */
+const SHELL_CHAIN_COMMANDS = Object.freeze(new Set([
+  'mkdir', 'cp', 'sed', 'update-grub', 'true',
+]));
+
+function isAllowedShellChain(script) {
+  // Generic chains are single-line && / || sequences; newlines and semicolons
+  // only appear in the fixed known shapes handled before this check.
+  if (/[\r\n;]/.test(script)) return false;
+  // No expansion of any kind. $( and backticks are already rejected for every
+  // script upstream; this additionally blocks bare variable expansion
+  // ($HOME-style), which first-word checks would let through as an argument.
+  // The real chains (mkdir/cp mirror, sed/update-grub) are pure literals; the
+  // one script that uses "$d" is a fixed shape matched before this check.
+  if (/[$`]/.test(script)) return false;
+  const segments = script.split(/&&|\|\|/);
+  return segments.every(segment => {
+    const first = segment.trim().split(/\s+/, 1)[0];
+    return Boolean(first) && SHELL_CHAIN_COMMANDS.has(first);
+  });
+}
+
+/**
  * Validate privileged argv. Returns { ok: true, command, args } or { ok: false, error }.
  */
 export function validatePrivilegedInvocation(command, args = []) {
@@ -88,13 +115,14 @@ export function validatePrivilegedInvocation(command, args = []) {
     if (/\b(curl|wget|python[0-9.]*|perl|ruby|nc|ncat|eval|base64)\b/i.test(script)) {
       return { ok: false, error: 'Shell script contains disallowed tooling' };
     }
-    // Known safe shapes + constrained internal scripts (sed/update-grub/cp with && ||).
+    // Known safe shapes, then constrained internal chains (sed/update-grub/cp
+    // joined by && / || only). The previous fallback predicate re-tested
+    // conditions already rejected above, so it accepted any script — meaning
+    // the shape allowlist never actually constrained anything.
     const isSimpleOom = /^echo -?\d+ > \/proc\/\d+\/oom_score_adj$/.test(script.trim());
     const isZram = /\/sys\/block\/zram\*\/compact/.test(script)
       && /echo 1 > "\$d"/.test(script);
-    const isInternalScript = !/\b(curl|wget|python|perl|ruby|nc|ncat|eval)\b/i.test(script)
-      && script.length <= 8192;
-    if (!isSimpleOom && !isZram && !isInternalScript) {
+    if (!isSimpleOom && !isZram && !isAllowedShellChain(script)) {
       return { ok: false, error: 'Shell script shape not allowlisted' };
     }
   }

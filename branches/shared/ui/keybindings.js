@@ -7,8 +7,8 @@
 // Config file: ~/.config/performance-mode-manager/keybindings.json
 //   { "monitor.open": "Ctrl+M", "app.quit": "q" }
 //
-// JSON rather than the originally-specified YAML: this repo ships exactly one
-// runtime dependency (ps-tree) and a YAML parser is not worth a second.
+// JSON rather than the originally-specified YAML: this repo keeps runtime
+// dependencies to a bare minimum and a YAML parser is not worth adding one.
 
 const MODIFIERS = new Set(['ctrl', 'shift', 'alt']);
 

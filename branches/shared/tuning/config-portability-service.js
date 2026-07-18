@@ -7,8 +7,8 @@
 //          not a config format, so importing it back is not offered rather than
 //          half-supported.
 //
-// JSON only, deliberately: this repo ships exactly one runtime dependency
-// (ps-tree), and a YAML parser is not worth a second one.
+// JSON only, deliberately: this repo keeps runtime dependencies to a bare
+// minimum, and a YAML parser is not worth adding one.
 //
 // Pure: this module builds and parses strings. It never touches the filesystem,
 // so it is testable without one and either frontend can own its own I/O.

@@ -1,7 +1,7 @@
 {
   "name": "performance-mode-manager-branched",
   "version": "0.20.6-alpha.1005.1",
-  "description": "Performance Mode Manager \u2014 0.20.6 Alpha RE_DESIGN-1005.1 (GUI JS/Electron + TUI TypeScript/tsx)",
+  "description": "Performance Mode Manager — 0.20.6 Alpha RE_DESIGN-1005.1 (GUI JS/Electron + TUI TypeScript/tsx)",
   "main": "branches/gui/main.js",
   "type": "module",
   "scripts": {
@@ -37,7 +37,6 @@
     "typescript-eslint": "^8.64.0"
   },
   "dependencies": {
-    "ps-tree": "^1.1.1",
     "tsx": "^4.23.1"
   },
   "keywords": [

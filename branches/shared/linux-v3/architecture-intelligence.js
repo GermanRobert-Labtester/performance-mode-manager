@@ -9,7 +9,7 @@ import actionLog from '../audit/action-log-service.js';
 import undoService from '../qol/undo-service.js';
 import { listNamedProfiles, NAMED_PROFILES } from '../qol/named-profiles.js';
 import { DEFAULT_SOCKET } from '../headless-api-service.js';
-import { chartAccessibleSummary } from '../../gui/a11y.js';
+import { chartAccessibleSummary } from '../ui/a11y-text.js';
 import { chooseRoute } from '../monitoring/notify-service.js';
 import { PLAYBOOKS, matchPlaybooks } from '../recovery/playbook-library.js';
 import { collectSessionData } from '../qol/session-export.js';

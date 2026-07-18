@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  ALLOWED_ELECTRON_PERMISSIONS,
   DENIED_ELECTRON_PERMISSIONS,
   DISABLED_BLINK_FEATURES,
   PERMISSIONS_POLICY,
@@ -13,6 +14,24 @@ import {
 test('shouldDenyPermission blocks privileged Web APIs', () => {
   for (const permission of ['bluetooth', 'usb', 'serial', 'hid', 'nfc', 'unknown']) {
     assert.equal(shouldDenyPermission(permission), true, `expected ${permission} to be denied`);
+  }
+});
+
+test('shouldDenyPermission denies by default, including permissions newer than the deny list', () => {
+  for (const permission of ['idle-detection', 'keyboardLock', 'speaker-selection', 'storage-access', 'some-future-permission', '', null, undefined]) {
+    assert.equal(shouldDenyPermission(permission), true, `expected ${String(permission)} to be denied`);
+  }
+});
+
+test('clipboard write is allowed for the Copy buttons while clipboard read stays denied', () => {
+  assert.equal(shouldDenyPermission('clipboard-sanitized-write'), false);
+  assert.equal(shouldDenyPermission('clipboard-read'), true);
+});
+
+test('allow and deny lists never overlap', () => {
+  for (const permission of ALLOWED_ELECTRON_PERMISSIONS) {
+    assert.ok(!DENIED_ELECTRON_PERMISSIONS.has(permission),
+      `${permission} is both allowed and denied; the deny list wins and would break the feature relying on it`);
   }
 });
 

@@ -5,10 +5,7 @@
 ## 🚀 30-Second Setup
 
 ```bash
-cd /home/robertsrff/performance-mode-manager
-
-# Copy the new package config
-cp package-branched.json package.json
+cd /home/robertsrff/performance-mode-manager/branched-performance-mode-manager
 
 # Install dependencies
 npm install

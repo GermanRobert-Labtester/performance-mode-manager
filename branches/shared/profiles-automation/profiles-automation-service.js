@@ -274,6 +274,7 @@ export class ProfilesAutomationService {
     this.timer = setInterval(() => {
       this.tick().catch(() => {});
     }, this.pollMs);
+    this.timer.unref?.();
   }
 
   stop() {

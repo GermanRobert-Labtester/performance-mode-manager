@@ -22,9 +22,17 @@ export const DENIED_ELECTRON_PERMISSIONS = Object.freeze(new Set([
   'window-management',
   'fileSystem',
   'clipboard-read',
-  'clipboard-sanitized-write',
   'mediaKeySystem',
   'unknown'
+]));
+
+// The only Web-platform permission the app itself needs: the Copy buttons
+// (Codex exports, command palette, governance report) call
+// navigator.clipboard.writeText, which Chromium gates behind
+// 'clipboard-sanitized-write'. Reading the clipboard stays denied — writing a
+// string the user just asked to copy is not a privacy surface, reading is.
+export const ALLOWED_ELECTRON_PERMISSIONS = Object.freeze(new Set([
+  'clipboard-sanitized-write'
 ]));
 
 export const DISABLED_BLINK_FEATURES = Object.freeze([
@@ -56,8 +64,14 @@ export const PERMISSIONS_POLICY = Object.freeze([
   'xr-spatial-tracking=()'
 ].join(', '));
 
+// Deny by default: a permission name this build has never heard of (Chromium
+// adds new ones regularly) must not slip through just because it postdates the
+// deny list. The deny list stays load-bearing so a permission can never be
+// granted by merely adding it to the allow list without removing it here too.
 export function shouldDenyPermission(permission) {
-  return DENIED_ELECTRON_PERMISSIONS.has(String(permission ?? ''));
+  const name = String(permission ?? '');
+  if (DENIED_ELECTRON_PERMISSIONS.has(name)) return true;
+  return !ALLOWED_ELECTRON_PERMISSIONS.has(name);
 }
 
 export function buildContentSecurityPolicy() {
