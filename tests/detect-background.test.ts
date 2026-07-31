@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // OSC 11 terminal-background detection for the TUI.
 //
 // The parser carries the trap worth testing hardest: xterm answers OSC 11
@@ -9,7 +8,13 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
-import { parseOsc11Response, queryTerminalBackground, DEFAULT_DARK } from '../branches/tui/detect-background.js';
+import {
+  parseOsc11Response,
+  queryTerminalBackground,
+  DEFAULT_DARK,
+  type TerminalInput,
+  type TerminalOutput,
+} from '../branches/tui/detect-background.js';
 
 // --- Response parsing ------------------------------------------------------
 
@@ -64,8 +69,8 @@ test('returns null for garbage rather than throwing', () => {
 test('the dark verdict tracks perceived luminance, not the raw average', () => {
   // Pure green is the classic case: a flat mean calls it dark, but a green
   // background is bright to look at and needs the light palette.
-  assert.equal(parseOsc11Response('\x1b]11;rgb:0000/ffff/0000\x1b\\').dark, false);
-  assert.equal(parseOsc11Response('\x1b]11;rgb:0000/0000/ffff\x1b\\').dark, true);
+  assert.equal(parseOsc11Response('\x1b]11;rgb:0000/ffff/0000\x1b\\')?.dark, false);
+  assert.equal(parseOsc11Response('\x1b]11;rgb:0000/0000/ffff\x1b\\')?.dark, true);
 });
 
 // --- Querying --------------------------------------------------------------
@@ -77,21 +82,42 @@ test('the dark verdict tracks perceived luminance, not the raw average', () => {
 //
 // `flowing`: null = never consumed (a fresh process.stdin), false =
 // explicitly paused, true = already being read.
-function fakeStdin({ isTTY = true, flowing = null } = {}) {
-  const stdin = new EventEmitter();
-  stdin.isTTY = isTTY;
-  stdin.isRaw = false;
-  stdin.readableFlowing = flowing;
-  stdin.setRawMode = (raw) => { stdin.isRaw = raw; };
-  stdin.resume = () => { stdin.readableFlowing = true; };
-  stdin.pause = () => { stdin.readableFlowing = false; };
-  stdin.isPaused = () => stdin.readableFlowing === false;
-  stdin.setEncoding = () => {};
+interface FakeTerminalInput extends TerminalInput {
+  isTTY: boolean;
+  isRaw: boolean;
+  readableFlowing: boolean | null;
+  emit(event: string, ...args: unknown[]): boolean;
+  listenerCount(event: string): number;
+}
+
+function fakeStdin({ isTTY = true, flowing = null }: {
+  isTTY?: boolean;
+  flowing?: boolean | null;
+} = {}): FakeTerminalInput {
+  const stdin = Object.assign(new EventEmitter(), {
+    isTTY,
+    isRaw: false,
+    readableFlowing: flowing,
+    setRawMode(raw: boolean): void { stdin.isRaw = raw; },
+    resume(): void { stdin.readableFlowing = true; },
+    pause(): void { stdin.readableFlowing = false; },
+    isPaused(): boolean { return stdin.readableFlowing === false; },
+    setEncoding(): void {},
+  });
   return stdin;
 }
 
-function fakeStdout() {
-  return { isTTY: true, written: [], write(chunk) { this.written.push(chunk); return true; } };
+interface FakeTerminalOutput extends TerminalOutput {
+  isTTY: boolean;
+  written: string[];
+}
+
+function fakeStdout(): FakeTerminalOutput {
+  return {
+    isTTY: true,
+    written: [],
+    write(chunk: string): boolean { this.written.push(chunk); return true; },
+  };
 }
 
 test('a terminal that answers reports its real background', async () => {
@@ -119,7 +145,7 @@ test('a terminal that never answers falls back to dark without hanging', async (
 });
 
 test('the timeout is reported so it can be logged as a notice', async () => {
-  const notices = [];
+  const notices: string[] = [];
   const result = await queryTerminalBackground({
     stdin: fakeStdin(), stdout: fakeStdout(), timeoutMs: 30, logNotice: msg => notices.push(msg)
   });

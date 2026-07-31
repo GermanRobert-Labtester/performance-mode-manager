@@ -1,18 +1,19 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'fs/promises';
 import os from 'os';
-import { writePrivilegedFile } from '../branches/shared/tuning/privileged-file-write.js';
+import {
+  sanitizePrivilegedContent,
+  writePrivilegedFile,
+} from '../branches/shared/tuning/privileged-file-write.js';
 
 test('writePrivilegedFile copies via argv and never embeds content in a shell script', async () => {
-  const calls = [];
+  const calls: { cmd: string; args: readonly string[]; body?: string }[] = [];
   const auth = {
-    async runPrivileged(cmd, args) {
-      calls.push({ cmd, args });
+    async runPrivileged(cmd: string, args: readonly string[]) {
       // Capture payload before helper deletes the temp tree.
-      const body = await fs.readFile(args[1], 'utf8');
-      calls[calls.length - 1].body = body;
+      const body = await fs.readFile(String(args[1]), 'utf8');
+      calls.push({ cmd, args, body });
       return { success: true, stdout: '', stderr: '' };
     }
   };
@@ -37,9 +38,9 @@ test('writePrivilegedFile rejects unsafe destinations', async () => {
 });
 
 test('writePrivilegedFile mkdirParent uses mkdir -p before cp', async () => {
-  const calls = [];
+  const calls: { cmd: string; args: readonly string[] }[] = [];
   const auth = {
-    async runPrivileged(cmd, args) {
+    async runPrivileged(cmd: string, args: readonly string[]) {
       calls.push({ cmd, args });
       return { success: true };
     }
@@ -50,4 +51,19 @@ test('writePrivilegedFile mkdirParent uses mkdir -p before cp', async () => {
   assert.equal(calls[0].cmd, 'mkdir');
   assert.deepEqual(calls[0].args, ['-p', '--', '/etc/systemd/system/foo.service.d']);
   assert.equal(calls[1].cmd, 'cp');
+});
+
+test('writePrivilegedFile strips NULs and normalizes CR/LF before write (SEC-03)', async () => {
+  assert.equal(sanitizePrivilegedContent('a\0b\r\nc\rd'), 'ab\nc\nd');
+
+  let body = '';
+  const auth = {
+    async runPrivileged(cmd: string, args: readonly string[]) {
+      if (cmd === 'cp') body = await fs.readFile(String(args[1]), 'utf8');
+      return { success: true, stdout: '', stderr: '' };
+    },
+  };
+  const result = await writePrivilegedFile(auth, '/proc/sys/vm/swappiness', '60\r\n\0extra');
+  assert.equal(result.success, true);
+  assert.equal(body, '60\nextra');
 });

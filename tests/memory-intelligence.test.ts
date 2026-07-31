@@ -1,8 +1,8 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   parseZramctlOutput,
+  parseSizeToken,
   parseProcSwaps,
   parseMemoryPsi,
   detectZswapZramConflict,
@@ -16,9 +16,28 @@ const SAMPLE_ZRAM = `NAME       DISKSIZE  DATA  COMPR ALGORITHM STREAMS ZERO-PAG
 test('parseZramctlOutput extracts compression metrics', () => {
   const devices = parseZramctlOutput(SAMPLE_ZRAM);
   assert.equal(devices.length, 1);
-  assert.equal(devices[0].algorithm, 'zstd');
-  assert.ok(devices[0].compRatio > 3);
-  assert.ok(devices[0].memorySavedBytes > 0);
+  assert.equal(devices[0]?.algorithm, 'zstd');
+  assert.ok((devices[0]?.compRatio ?? 0) > 3);
+  assert.ok((devices[0]?.memorySavedBytes ?? 0) > 0);
+  assert.equal(
+    devices[0]?.memorySavedBytes,
+    (parseSizeToken('3.3G') ?? 0) - (parseSizeToken('831.7M') ?? 0),
+  );
+});
+
+test('parseZramctlOutput supports the default compact column layout', () => {
+  const devices = parseZramctlOutput(
+    'NAME ALGORITHM DISKSIZE DATA COMPR TOTAL STREAMS MOUNTPOINT\n'
+      + '/dev/zram0 zstd 4G 1G 256M 300M 4 [SWAP]',
+  );
+  assert.equal(devices[0]?.algorithm, 'zstd');
+  assert.equal(devices[0]?.diskBytes, 4 * 1024 ** 3);
+  assert.equal(devices[0]?.compRatio, null);
+});
+
+test('parseSizeToken accepts IEC unit spelling and rejects malformed decimals', () => {
+  assert.equal(parseSizeToken('2MiB'), 2 * 1024 ** 2);
+  assert.equal(parseSizeToken('1.2.3G'), null);
 });
 
 test('detectZswapZramConflict flags competing swap layers', () => {
@@ -33,9 +52,9 @@ test('detectZswapZramConflict flags competing swap layers', () => {
 
 test('zramVmTuningRecommendation suggests zram-optimal vm settings', () => {
   const rec = zramVmTuningRecommendation({ zramActive: true, swappiness: 60, pageCluster: 3 });
-  assert.equal(rec.issues.length, 2);
-  assert.equal(rec.issues[0].recommended, 180);
-  assert.equal(rec.issues[1].recommended, 0);
+  assert.equal(rec?.issues.length, 2);
+  assert.equal(rec?.issues[0]?.recommended, 180);
+  assert.equal(rec?.issues[1]?.recommended, 0);
 });
 
 test('parseMemoryPsi and classifyMemoryPressure detect warnings', () => {
@@ -47,5 +66,5 @@ test('parseMemoryPsi and classifyMemoryPressure detect warnings', () => {
 
 test('parseProcSwaps marks zram entries', () => {
   const swaps = parseProcSwaps('Filename\tType\tSize\tUsed\tPriority\n/dev/zram0\tpartition\t8388604\t3640988\t100');
-  assert.equal(swaps[0].isZram, true);
+  assert.equal(swaps[0]?.isZram, true);
 });

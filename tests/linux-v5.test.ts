@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -12,6 +11,7 @@ import { linuxV5RiskRule } from '../branches/shared/diagnosis/rules/linux-v5-ris
 import { asLinuxV5Query } from '../branches/shared/ipc-validators/linuxV5.js';
 import { collectLvmDmIntelligence } from '../branches/shared/linux-v5/lvm-dm-intelligence.js';
 import { collectNetfsIntelligence } from '../branches/shared/linux-v5/netfs-intelligence.js';
+import type { RuntimeFeature } from '../branches/shared/linux-deep/helpers.js';
 
 test('feature catalog has 240 entries across 24 subsystems', () => {
   assert.equal(LINUX_V5_FEATURES.length, 240);
@@ -66,9 +66,11 @@ test('asLinuxV5Query validates input', () => {
 
 test('collectLvmDmIntelligence returns features 1–10', async () => {
   const out = await collectLvmDmIntelligence();
+  const features: Readonly<Record<number, RuntimeFeature | undefined>> = out.features;
   for (let id = 1; id <= 10; id += 1) {
-    assert.ok(out.features[id], `missing feature ${id}`);
-    assert.equal(typeof out.features[id].status, 'string');
+    const feature = features[id];
+    assert.ok(feature, `missing feature ${id}`);
+    assert.equal(typeof feature.status, 'string');
   }
 });
 
@@ -94,14 +96,19 @@ test('linuxV5RiskRule navigates to nav.linuxV5 on elevated risk', () => {
     },
   });
   assert.equal(findings.length, 1);
-  assert.equal(findings[0].suggestedFix.target, 'nav.linuxV5');
+  assert.equal(findings[0].suggestedFix?.target, 'nav.linuxV5');
 });
 
 test('getLinuxV5Snapshot returns 240 features', async () => {
-  const snap = await getLinuxV5Snapshot();
+  const snap = await getLinuxV5Snapshot() as {
+    catalog: { total: number; implemented: number };
+    features: Record<string, { status?: string }>;
+    crossSubsystem?: { health?: unknown };
+    modules?: unknown[];
+  };
   assert.equal(snap.catalog.total, 240);
   assert.equal(snap.catalog.implemented, 240);
-  assert.equal(Object.keys(snap.features ?? {}).length, 240);
+  assert.equal(Object.keys(snap.features).length, 240);
   assert.ok(snap.features[1]);
   assert.ok(snap.features[240]);
   assert.ok(snap.crossSubsystem?.health);

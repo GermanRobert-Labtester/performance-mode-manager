@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -62,9 +61,9 @@ test('asLinuxV7Query validates', () => {
 
 test('collectors emit expected ranges', async () => {
   const a = await collectProcSyscallIntelligence();
-  for (let id = 1; id <= 10; id += 1) assert.ok(a.features[id], id);
+  for (let id = 1; id <= 10; id += 1) assert.ok(a.features[id], String(id));
   const b = await collectContainersPkgIntelligence();
-  for (let id = 191; id <= 200; id += 1) assert.ok(b.features[id], id);
+  for (let id = 191; id <= 200; id += 1) assert.ok(b.features[id], String(id));
 });
 
 test('getLinuxV7Snapshot returns full catalog', async () => {
@@ -91,5 +90,5 @@ test('linuxV7RiskRule navigates on tracing warning', () => {
     },
   });
   assert.ok(f.length >= 1);
-  assert.equal(f[0].suggestedFix.target, 'nav.linuxV7');
+  assert.equal(f[0].suggestedFix?.target, 'nav.linuxV7');
 });

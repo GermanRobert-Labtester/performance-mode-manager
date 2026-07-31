@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validatePluginModule, PLUGIN_ABI_VERSION } from '../branches/shared/codex/plugin-interface.js';
@@ -28,7 +27,8 @@ import {
 } from '../branches/shared/codex/timer-conflict-intelligence.js';
 import {
   findDependencyCycles, detectStartupDeadlocks, parseSystemdAnalyzeBlame,
-  buildServiceTree, renderServiceTreeAscii,
+  buildDependencyGraph, buildServiceTree, markCriticalPathNodes, parseSystemdUnitDeps,
+  renderServiceTreeAscii,
 } from '../branches/shared/codex/service-graph-intelligence.js';
 import {
   classifyBondHealth, classifySocketPressure, buildDnsLatencyHistogram, enrichSocketsWithPids,
@@ -37,6 +37,7 @@ import {
 import {
   buildCommunityExportPayload, buildHardwareFingerprint, predictImpact as predictImpactDb,
   recordImpactEntry as recordImpactDb,
+  type ImpactDb,
 } from '../branches/shared/codex/impact-database.js';
 import {
   buildCrashActions, collectCrashSources, extractJournalLineTimestamp, matchKernelOops, extractOopsFrames,
@@ -86,7 +87,7 @@ test('classifyIioChannel detects illuminance', () => {
 test('buildIioDevice surfaces lux from illuminance channel', () => {
   const dev = buildIioDevice({
     name: 'ltr308',
-    channels: [{ name: 'illuminance', type: 'illuminance', value: 420 }],
+    channels: [{ name: 'illuminance', type: 'illuminance', raw: 420, value: 420 }],
   });
   assert.equal(dev.illuminanceLux, 420);
   assert.equal(dev.hasAmbientLight, true);
@@ -105,6 +106,7 @@ test('parseSensorAliasesToml reads chip sections', () => {
 // --- Clock ---
 test('parseChronycTracking extracts offset in milliseconds', () => {
   const t = parseChronycTracking('System time     : 0.000150 seconds slow of NTP time\nStratum         : 2\n');
+  assert.ok(t.offsetMs != null);
   assert.ok(Math.abs(t.offsetMs - 0.15) < 0.01);
 });
 
@@ -150,8 +152,8 @@ test('parseSystemdDeclaredLimits maps LimitNOFILE to proc limits', () => {
 
 test('compareUnitDeclaredLimits flags soft mismatches', () => {
   const mismatches = compareUnitDeclaredLimits(
-    { 'Max open files': { soft: 1024 } },
-    { 'Max open files': { soft: 524288 } },
+    { 'Max open files': { soft: 1024, hard: 1024 } },
+    { 'Max open files': { soft: 524288, hard: 524288 } },
   );
   assert.equal(mismatches.length, 1);
 });
@@ -163,7 +165,14 @@ test('diffSysctlBaseline marks unexpected changes', () => {
 });
 
 test('classifySysctlDrift escalates with unexpected count', () => {
-  const changed = Array.from({ length: 6 }, (_, i) => ({ unexpected: true, key: `k${i}` }));
+  const changed = Array.from({ length: 6 }, (_, i) => ({
+    key: `k${i}`,
+    before: '0',
+    after: '1',
+    expected: false,
+    unexpected: true,
+    source: null,
+  }));
   assert.equal(classifySysctlDrift(changed).level, 'warning');
 });
 
@@ -185,7 +194,14 @@ test('parseAuditRules classifies watch rules', () => {
 
 test('suggestRuleReorder flags high-frequency rules far down the list', () => {
   const ranked = rankRulesByFrequency(
-    [{ raw: '-a always,exit -S open', position: 50, syscall: 'open' }],
+    [{
+      raw: '-a always,exit -S open',
+      deleteRule: false,
+      watchPath: null,
+      syscall: 'open',
+      type: 'syscall',
+      position: 50,
+    }],
     { open: 5000 }
   );
   assert.ok(suggestRuleReorder(ranked).length >= 1);
@@ -194,7 +210,7 @@ test('suggestRuleReorder flags high-frequency rules far down the list', () => {
 // --- Perf ---
 test('parsePerfStatLine computes IPC from instructions and cycles', () => {
   const m = parsePerfStatLine('1,000,000 instructions # 0.50 IPC\n2,000,000 cycles\n');
-  assert.ok(m.ipc > 0);
+  assert.ok((m.ipc ?? 0) > 0);
 });
 
 test('classifyPmuMetrics warns on low IPC', () => {
@@ -225,8 +241,8 @@ test('calendarToMinuteBucket parses daily calendar', () => {
 
 test('detectTimerOverlaps finds co-firing timers without jitter', () => {
   const conflicts = detectTimerOverlaps([
-    { unit: 'a.timer', onCalendar: '*-*-* 03:00:00', randomizedDelaySec: '0' },
-    { unit: 'b.timer', onCalendar: '*-*-* 03:00:00', randomizedDelaySec: null },
+    { unit: 'a.timer', onCalendar: '*-*-* 03:00:00', onBootSec: null, randomizedDelaySec: '0', persistent: null, nextElapse: null },
+    { unit: 'b.timer', onCalendar: '*-*-* 03:00:00', onBootSec: null, randomizedDelaySec: null, persistent: null, nextElapse: null },
   ]);
   assert.equal(conflicts.length, 1);
   assert.ok(suggestTimerFixes(conflicts)[0].fix.includes('RandomizedDelaySec'));
@@ -234,9 +250,9 @@ test('detectTimerOverlaps finds co-firing timers without jitter', () => {
 
 // --- Service graph ---
 test('findDependencyCycles detects A->B->A', () => {
-  const graph = new Map([
-    ['a.service', { parents: ['b.service'], children: [] }],
-    ['b.service', { parents: ['a.service'], children: [] }],
+  const graph = buildDependencyGraph([
+    { name: 'a.service', active: true, durationMs: 0, timeoutStartSec: null, deps: { ...parseSystemdUnitDeps(''), after: ['b.service'] } },
+    { name: 'b.service', active: true, durationMs: 0, timeoutStartSec: null, deps: { ...parseSystemdUnitDeps(''), after: ['a.service'] } },
   ]);
   assert.ok(findDependencyCycles(graph).length >= 1);
 });
@@ -246,7 +262,7 @@ test('detectStartupDeadlocks reports near-timeout services', () => {
     failed: [],
     stalledJobs: [],
     cycles: [],
-    units: [{ name: 'slow.service', active: true, durationMs: 8500, timeoutStartSec: 10 }],
+    units: [{ name: 'slow.service', active: true, durationMs: 8500, timeoutStartSec: 10, deps: parseSystemdUnitDeps('') }],
   });
   assert.ok(issues.some(i => i.type === 'near_timeout'));
 });
@@ -258,11 +274,13 @@ test('parseSystemdAnalyzeBlame parses blame durations', () => {
 });
 
 test('buildServiceTree renders critical path markers in ascii', () => {
-  const graph = new Map([
-    ['graphical.target', { name: 'graphical.target', children: ['foo.service'], durationMs: 0, deps: {} }],
-    ['foo.service', { name: 'foo.service', children: [], durationMs: 120, onCriticalPath: true, deps: {} }],
+  const graph = buildDependencyGraph([
+    { name: 'graphical.target', active: true, durationMs: 0, timeoutStartSec: null, deps: parseSystemdUnitDeps('') },
+    { name: 'foo.service', active: true, durationMs: 120, timeoutStartSec: null, deps: { ...parseSystemdUnitDeps(''), after: ['graphical.target'] } },
   ]);
+  markCriticalPathNodes(graph, ['foo.service']);
   const tree = buildServiceTree(graph);
+  assert.ok(tree);
   const lines = renderServiceTreeAscii(tree);
   assert.ok(lines.some(l => l.includes('foo.service')));
 });
@@ -312,20 +330,22 @@ test('parseCoredumpctlList parses tabular output', () => {
 });
 
 test('buildCrashActions surfaces recommendation for matched oops', () => {
+  const match = matchKernelOops(['oom_kill_process', 'out_of_memory'], '6.11.0');
+  assert.equal(match.matched, true);
   const actions = buildCrashActions({
-    match: { matched: true, pattern: { id: 'oom-killer', action: 'Tune memory' }, recommendation: 'Tune memory' },
+    match,
   });
   assert.ok(actions.some(a => a.id === 'apply-suggested'));
 });
 
 // --- Thermal ---
 test('buildFreqHistogram buckets MHz samples', () => {
-  const hist = buildFreqHistogram([{ mhz: 3500 }, { mhz: 3600 }, { mhz: 3550 }]);
+  const hist = buildFreqHistogram([3500, 3600, 3550]);
   assert.ok(hist.some(b => b.pct > 0));
 });
 
 test('detectStuckCoreCores flags cores stuck at low frequency', () => {
-  const hist = buildFreqHistogram(Array.from({ length: 10 }, () => ({ mhz: 800 })));
+  const hist = buildFreqHistogram(Array.from({ length: 10 }, () => 800));
   const stuck = detectStuckCoreCores({ 0: hist });
   assert.equal(stuck.length, 1);
 });
@@ -362,7 +382,7 @@ test('buildHardwareFingerprint includes cpuFamily', () => {
 });
 
 test('recordImpactEntry caps growth', () => {
-  let db = { entries: [] };
+  let db: ImpactDb = { entries: [] };
   for (let i = 0; i < 3; i += 1) db = recordImpactDb(db, { optimisationId: 'test', metrics: {} });
   assert.equal(db.entries.length, 3);
 });
@@ -402,7 +422,7 @@ test('parseJournalIsoTimestamps parses short-iso journal lines', () => {
 test('buildAnsiblePlaybook emits sysctl tasks', () => {
   const pb = buildAnsiblePlaybook([{ type: 'sysctl', key: 'vm.swappiness', value: '10' }]);
   assert.equal(pb.tasks.length, 1);
-  assert.ok(pb.tasks[0]['ansible.posix.sysctl']);
+  assert.ok((pb.tasks[0] as Record<string, unknown>)['ansible.posix.sysctl']);
 });
 
 test('buildShellExport emits sysctl commands', () => {
@@ -431,7 +451,13 @@ test('parsePsiPressure reads avg10 from pressure file text', () => {
 
 test('enrichSocketsWithPids attaches pid from inode map', () => {
   const map = new Map([['42', { pid: 100, comm: 'nginx' }]]);
-  const enriched = enrichSocketsWithPids([{ inode: '42', state: '0A' }], map);
+  const enriched = enrichSocketsWithPids([{
+    local: '0100007F:0050',
+    remote: '00000000:0000',
+    inode: '42',
+    state: '0A',
+    stateLabel: 'LISTEN',
+  }], map);
   assert.equal(enriched[0].pid, 100);
   assert.equal(enriched[0].comm, 'nginx');
 });
@@ -442,7 +468,7 @@ test('parseBondPartnerMac extracts permanent addresses', () => {
 });
 
 test('correlateTimerPsi escalates when PSI I/O is high', () => {
-  const conflicts = [{ units: ['a.timer', 'b.timer'], reason: 'overlap', severity: 'warning' }];
+  const conflicts = [{ bucket: 180, units: ['a.timer', 'b.timer'], reason: 'overlap', severity: 'warning' as const }];
   const out = correlateTimerPsi(conflicts, 25);
   assert.equal(out[0].severity, 'critical');
   assert.equal(out[0].psiEvidence, true);
@@ -511,7 +537,7 @@ test('hardest: crash aggregator merges sources and oops match', async () => {
   assert.ok('oopsMatch' in crashes);
 });
 
-test('hardest: thermal correlation runs multi-sample freq loop', async () => {
+test('hardest: thermal correlation runs multi-sample freq loop', { timeout: 20_000 }, async () => {
   const service = new CodexDiagnosticsService({
     monitor: { getProcesses: async () => [] },
     plugins: { loadPlugins: async () => [], pollAll: async () => [] },
@@ -521,7 +547,7 @@ test('hardest: thermal correlation runs multi-sample freq loop', async () => {
   assert.ok(thermal.freqSeries.length >= 12);
   assert.ok(thermal.lastCorrelation);
   assert.ok('journalHits' in thermal.lastCorrelation);
-}, { timeout: 20_000 });
+});
 
 test('hardest: impact database wired in self-improvement snapshot', async () => {
   const service = new CodexDiagnosticsService({
@@ -534,6 +560,7 @@ test('hardest: impact database wired in self-improvement snapshot', async () => 
 });
 
 test('hardest: plugin service exposes catalog and install/remove', async () => {
+  const sha256 = 'a'.repeat(64);
   const service = new CodexDiagnosticsService({
     plugins: { loadPlugins: async () => [], pollAll: async () => [] },
     pluginRepo: {
@@ -546,7 +573,7 @@ test('hardest: plugin service exposes catalog and install/remove', async () => {
   const plugins = await service.getPluginSnapshot();
   assert.equal(plugins.installed.length, 1);
   assert.equal(plugins.catalog.length, 1);
-  const install = await service.installPlugin({ id: 'demo', url: 'https://x/p.js' });
+  const install = await service.installPlugin({ id: 'demo', url: 'https://x/p.js', sha256 });
   assert.equal(install.success, true);
   const blocked = await service.installPlugin({ id: 'demo', url: 'http://evil/p.js' });
   assert.equal(blocked.success, false);
@@ -555,7 +582,7 @@ test('hardest: plugin service exposes catalog and install/remove', async () => {
 });
 
 // --- Live service smoke ---
-test('getCodexSnapshot returns structured sections on this machine', async () => {
+test('getCodexSnapshot returns structured sections on this machine', { timeout: 60_000 }, async () => {
   const service = new CodexDiagnosticsService({
     plugins: { loadPlugins: async () => [], pollAll: async () => [] },
     pluginRepo: {
@@ -586,4 +613,4 @@ test('getCodexSnapshot returns structured sections on this machine', async () =>
   assert.ok('mac' in snap.linuxSurface || 'error' in snap.linuxSurface);
   assert.ok(snap.linuxWide);
   assert.ok('subsystems' in snap.linuxWide || 'error' in snap.linuxWide);
-}, { timeout: 60_000 });
+});

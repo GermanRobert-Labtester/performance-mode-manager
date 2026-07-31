@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -31,7 +30,7 @@ test('progressToken maps pace to semantic tokens', () => {
 test('buildProgressView emits step label and indeterminate flag', () => {
   const view = buildProgressView({ step: 3, totalSteps: 7, description: 'Refreshing fwupd' });
   assert.equal(view.stepLabel, 'Step 3 of 7');
-  assert.ok(view.fraction > 0.4 && view.fraction < 0.5);
+  assert.ok(view.fraction != null && view.fraction > 0.4 && view.fraction < 0.5);
   assert.equal(view.indeterminate, false);
   const ind = buildProgressView({ description: 'Working' });
   assert.equal(ind.indeterminate, true);

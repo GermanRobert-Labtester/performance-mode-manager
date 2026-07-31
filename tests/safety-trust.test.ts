@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'fs/promises';
@@ -16,7 +15,6 @@ import { SettingsTransactionEngine } from '../branches/shared/safety/settings-tr
 import { recoverInterruptedTransactions } from '../branches/shared/safety/startup-recovery.js';
 import { simulateProfile } from '../branches/shared/safety/profile-simulation.js';
 import { JsonDb } from '../branches/shared/storage/json-db.js';
-import { MockKernelInterface } from '../branches/shared/testing/kernel-interface.js';
 
 test('risk classification taxonomy covers fix types', () => {
   assert.ok(RISK_CLASSES.includes('potentially_destabilizing'));
@@ -63,6 +61,7 @@ test('settings transaction begin captures preview and risks', async () => {
     fixes: [{ type: 'applySetting', params: { key: 'swappiness', value: 30 } }],
   });
   assert.equal(begin.success, true);
+  assert.ok(begin.transaction);
   assert.ok(begin.transaction.snapshot);
   assert.ok(begin.transaction.preview.commands.length >= 1);
   assert.ok(begin.transaction.risks[0].risk);
@@ -73,13 +72,29 @@ test('startup recovery rolls back interrupted applying transaction', async () =>
   const db = new JsonDb({ dir, tables: { safety_transactions: [] } });
   const journal = new AuditJournal({ file: path.join(dir, 'journal.jsonl') });
   const engine = new SettingsTransactionEngine({ db, journal, applyFn: async () => ({ success: true }) });
+  // Must satisfy transactionRow + isPreChangeSnapshot used by SettingsTransactionEngine.getOpen().
   await db.writeTable('safety_transactions', [{
     id: 'txn-1-test',
     label: 'interrupted',
     status: 'applying',
     startedAt: Date.now(),
     fixes: [],
-    snapshot: { id: '1', label: 'snap', capturedAt: Date.now(), tunables: {}, sysctls: {}, governors: {}, services: [], cgroups: [], kernel: {} },
+    userConfirmed: false,
+    results: [],
+    risks: [],
+    preview: { commands: [] },
+    snapshot: {
+      id: '1',
+      label: 'snap',
+      capturedAt: Date.now(),
+      profileKey: null,
+      tunables: {},
+      sysctls: {},
+      governors: {},
+      services: [],
+      cgroups: [],
+      kernel: { release: 'test', cmdline: '', uname: 'Linux test x86_64' },
+    },
   }]);
   const recovery = await recoverInterruptedTransactions(engine, { journal });
   assert.equal(recovery.recovered, 1);
@@ -88,16 +103,20 @@ test('startup recovery rolls back interrupted applying transaction', async () =>
 });
 
 test('profile simulation returns diffs without writes', async () => {
-  const kernel = new MockKernelInterface({
-    sysctls: { 'vm.swappiness': '60' },
-  });
   const monitor = {
     readSwappiness: async () => 60,
   };
-  const tuning = { getCurrentProfileKey: () => 'balanced' };
+  let applyCalls = 0;
+  const tuning = {
+    getCurrentProfileKey: () => 'balanced',
+    applyProfile: () => {
+      applyCalls += 1;
+    },
+  };
   const sim = await simulateProfile('performance', { monitor, tuning });
   assert.equal(sim.success, true);
+  assert.ok(sim.settingChanges && sim.commands);
   assert.ok(sim.settingChanges.length >= 0);
   assert.ok(sim.commands.length >= 1);
-  assert.equal(kernel.writeCount ?? 0, 0);
+  assert.equal(applyCalls, 0);
 });

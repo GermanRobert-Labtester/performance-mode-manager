@@ -3,7 +3,7 @@
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "lib": ["ES2022"],
+    "lib": ["ES2022", "DOM"],
     "types": ["node"],
     "allowJs": false,
     "strict": false,
@@ -20,6 +20,7 @@
   "include": [
     "branches/tui/**/*.ts",
     "tests/**/*.ts",
+    "scripts/**/*.ts",
     "types/**/*.d.ts"
   ],
   "exclude": [

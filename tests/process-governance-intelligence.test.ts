@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -51,12 +50,14 @@ test('rankProcessesByImpact flags hidden-tax processes', () => {
   ]);
   assert.equal(ranked[0].pid, 1);
   const hidden = ranked.find(row => row.pid === 2);
+  assert.ok(hidden);
   assert.ok(hidden.impactScore >= HIDDEN_TAX_SCORE_MIN);
   assert.equal(hidden.hiddenTax, true);
 });
 
 test('parseFlatpakListLine and aggregateFlatpakSandboxMetrics sort by impact', () => {
   const app = parseFlatpakListLine('org.mozilla.firefox\tsystem\tactive');
+  assert.ok(app);
   assert.equal(app.appId, 'org.mozilla.firefox');
   assert.equal(app.active, true);
   const sandboxes = aggregateFlatpakSandboxMetrics([

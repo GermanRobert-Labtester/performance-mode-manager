@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TuningService } from '../branches/shared/tuning/tuning-service.js';
@@ -34,20 +33,23 @@ test('direct PID termination rejects applications outside the allowlist', async 
 
   const result = await tuning.killProcess(4242);
   assert.equal(result.success, false);
+  assert.ok(typeof result.error === 'string');
   assert.match(result.error, /allowed desktop-application list/);
 });
 
 test('profile service transitions restore services that were originally active', async () => {
   const tuning = service();
   const active = new Map([['bluetooth', true], ['cups', false]]);
-  const stopped = [];
-  const started = [];
-  tuning.isServiceActive = async name => active.get(name) ?? false;
+  const stopped: string[] = [];
+  const started: string[] = [];
+  tuning.isServiceActive = async name => typeof name === 'string' ? active.get(name) ?? false : false;
   tuning.stopService = async name => {
+    if (typeof name !== 'string') return { success: false, error: 'Invalid service name' };
     stopped.push(name);
     return { success: true };
   };
   tuning.startService = async name => {
+    if (typeof name !== 'string') return { success: false, error: 'Invalid service name' };
     started.push(name);
     return { success: true };
   };
@@ -82,7 +84,7 @@ test('applyProfile rejects a missing profile object', async () => {
   const tuning = service();
   const result = await tuning.applyProfile(null, 'custom');
   assert.equal(result.success, false);
-  assert.match(result.error, /required/i);
+  assert.match(result.error ?? '', /required/i);
 });
 
 test('applyProfile rejects unknown profile keys before mutation', async () => {
@@ -90,7 +92,7 @@ test('applyProfile rejects unknown profile keys before mutation', async () => {
   const profile = { services: [], processes: [], settings: {} };
   const result = await tuning.applyProfile(profile, 'not-a-real-profile');
   assert.equal(result.success, false);
-  assert.match(result.error, /Unknown profile key/);
+  assert.match(result.error ?? '', /Unknown profile key/);
 });
 
 test('a profile is not reported active when its state cannot be saved', async () => {

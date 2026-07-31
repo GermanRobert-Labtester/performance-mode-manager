@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MonitorService } from '../branches/shared/monitoring/monitor-service.js';
@@ -11,7 +10,17 @@ test('extended monitoring reuses the filesystem sample for the root disk card', 
   service.readNetworkThroughput = async () => ({ rxBytesPerSec: 0, txBytesPerSec: 0 });
   service.readUptime = async () => 1;
   service.readLoadAverage = async () => ({ one: 0, five: 0, fifteen: 0 });
-  service.readCpuDetails = async () => null;
+  service.readCpuDetails = async () => ({
+    governor: null,
+    curFreqMhz: null,
+    minFreqMhz: null,
+    maxFreqMhz: null,
+    turbo: null,
+    modelName: null,
+    coreCount: null,
+    epp: null,
+    eppAvailable: [],
+  });
   service.readMemDetails = async () => null;
   service.readAllDisks = async () => {
     allDiskReads += 1;

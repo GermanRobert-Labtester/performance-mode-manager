@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { GovernanceService } from '../branches/shared/monitoring/governance-service.js';
@@ -20,7 +19,7 @@ test('getProcessImpactRanking marks hidden-tax candidates when score is high', a
   for (const proc of ranking.ranked) {
     assert.ok(Number.isFinite(proc.impactScore));
     if (proc.hiddenTax) {
-      assert.ok(proc.cpu <= 5);
+      assert.ok(proc.cpu != null && proc.cpu <= 5);
       assert.ok(proc.impactScore >= 25);
     }
   }

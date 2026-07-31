@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -10,7 +9,7 @@ import {
 test('parseSysctlFile reads key=value pairs', () => {
   const entries = parseSysctlFile('vm.swappiness = 180\n# comment\nnet.core.rmem_max=212992', '/etc/sysctl.d/99-test.conf');
   assert.equal(entries.length, 2);
-  assert.equal(entries[0].key, 'vm.swappiness');
+  assert.equal(entries[0]?.key, 'vm.swappiness');
 });
 
 test('mergeSysctlSources detects file conflicts', () => {

@@ -1,29 +1,37 @@
 {
   "name": "performance-mode-manager-branched",
   "version": "0.20.6-alpha.1005.1",
-  "description": "Performance Mode Manager — 0.20.6 Alpha RE_DESIGN-1005.1 (GUI JS/Electron + TUI TypeScript/tsx)",
-  "main": "branches/gui/main.js",
+  "description": "Performance Mode Manager — 0.20.6 Alpha RE_DESIGN-1005.1 (TypeScript/Electron GUI + TypeScript TUI)",
+  "main": "build/branches/gui/main.js",
   "type": "module",
   "scripts": {
     "start": "npm run start:gui",
-    "start:gui": "electron branches/gui/main.js",
+    "start:gui": "npm run build:gui:dev && electron build/branches/gui/main.js",
     "start:tui": "tsx branches/tui/tui-app.ts",
-    "start:headless": "node branches/shared/headless-api.js",
+    "start:headless": "tsx branches/shared/headless-api.ts",
     "start:both": "npm run start:gui & npm run start:tui",
-    "start:gui-sudo": "sudo -E node ./node_modules/electron/cli.js --no-sandbox branches/gui/main.js",
+    "start:gui-sudo": "npm run build:gui:dev && sudo -E node ./node_modules/electron/cli.js --no-sandbox build/branches/gui/main.js",
     "start:tui-sudo": "sudo -E env \"PATH=$PATH\" tsx branches/tui/tui-app.ts",
-    "dev:gui": "electron branches/gui/main.js",
+    "dev:gui": "npm run start:gui",
     "dev:tui": "tsx branches/tui/tui-app.ts",
     "test": "tsx --test 'tests/**/*.test.ts'",
     "test:verification": "tsx --test tests/action-verification.test.ts tests/qol-features.test.ts tests/audit-framework.test.ts tests/recovery-helpers.test.ts",
-    "recover": "node branches/shared/recovery/emergency-recover.js --recover",
+    "recover": "tsx branches/shared/recovery/emergency-recover.ts --recover",
     "verify": "./VERIFY.sh",
-    "build:gui": "electron-builder",
-    "lint": "eslint \"branches/tui/**/*.ts\" \"tests/**/*.ts\" \"branches/shared/**/*.js\" \"branches/gui/**/*.{js,cjs}\"",
-    "format": "prettier --write \"branches/tui/**/*.{ts,js}\" \"tests/**/*.{ts,js}\" \"branches/shared/**/*.js\" \"branches/gui/**/*.{js,cjs,css,html,json}\"",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "format:check": "prettier --check \"branches/tui/**/*.ts\" \"tests/**/*.ts\"",
-    "typecheck:tui": "tsc --noEmit -p tsconfig.json"
+    "build:gui:clean": "tsx scripts/gui-build-files.ts clean",
+    "build:gui:compile": "tsc -p tsconfig.build.json",
+    "build:gui:assets": "tsx scripts/gui-build-files.ts copy",
+    "build:gui:dev": "npm run build:gui:compile && npm run build:gui:assets",
+    "build:gui:prepare": "npm run build:gui:clean && npm run build:gui:compile && npm run build:gui:assets",
+    "build:gui": "npm run build:gui:prepare && electron-builder",
+    "lint": "eslint \"branches/tui/**/*.ts\" \"tests/**/*.ts\" \"branches/shared/**/*.ts\" \"branches/gui/**/*.{ts,cts}\" \"scripts/**/*.ts\"",
+    "format": "prettier --write \"branches/tui/**/*.ts\" \"tests/**/*.ts\" \"branches/shared/**/*.ts\" \"branches/gui/**/*.{ts,cts,css,html,json}\" \"scripts/**/*.ts\"",
+    "check:no-js": "node --import tsx scripts/check-no-javascript.ts",
+    "typecheck": "tsc --noEmit --incremental false -p tsconfig.build.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.tui.json",
+    "check:gofmt": "bash -c 'out=$(gofmt -l go-backend go-tui 2>/dev/null); if [ -n \"$out\" ]; then echo \"gofmt needed:\"; echo \"$out\"; exit 1; fi'",
+    "validate": "npm run check:no-js && npm run typecheck && npm run lint && npm run check:gofmt",
+    "format:check": "prettier --check \"branches/**/*.ts\" \"tests/**/*.ts\"",
+    "typecheck:tui": "tsc --noEmit -p tsconfig.tui.json"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
@@ -33,7 +41,7 @@
     "electron-builder": "^24.6.0",
     "eslint": "^8.50.0",
     "prettier": "^3.0.0",
-    "typescript": "5.7",
+    "typescript": "^6.0.2",
     "typescript-eslint": "^8.64.0"
   },
   "dependencies": {
@@ -51,19 +59,24 @@
   "build": {
     "appId": "com.performancemodemanager.app",
     "files": [
-      "branches/**/*",
-      "bin/**/*",
-      "types/**/*",
+      "build/**/*",
+      "!build/**/*.map",
+      "assets/icon.png",
       "package.json",
-      "tsconfig.json",
-      "AGENTS.md",
       "README.md"
     ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
     "linux": {
       "target": [
         "rpm"
       ],
       "category": "System",
+      "icon": "icon.png"
+    },
+    "rpm": {
       "depends": [
         "ksshaskpass"
       ]
@@ -71,5 +84,9 @@
   },
   "engines": {
     "node": ">=18"
+  },
+  "allowScripts": {
+    "electron@28.3.3": true,
+    "esbuild@0.28.1": true
   }
 }

@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -15,6 +14,10 @@ import {
   flatpakAppIdFromPath,
   pickOomdKillCandidate,
   buildTriggerKernelString,
+  buildSparklineSeries,
+  thresholdPctToKernelTrigger,
+  normalizePsiBaseline,
+  normalizePsiTrigger,
 } from '../branches/shared/monitoring/psi-intelligence.js';
 
 const SAMPLE_PSI = `some avg10=2.50 avg60=1.00 avg300=0.50 total=12345
@@ -22,8 +25,8 @@ full avg10=0.80 avg60=0.40 avg300=0.10 total=678`;
 
 test('parsePressureFile parses some and full averages', () => {
   const psi = parsePressureFile(SAMPLE_PSI);
-  assert.equal(psi.some.avg10, 2.5);
-  assert.equal(psi.full.avg60, 0.4);
+  assert.equal(psi.some?.avg10, 2.5);
+  assert.equal(psi.full?.avg60, 0.4);
 });
 
 test('classifyPsiStall uses 1% warn and 5% critical thresholds', () => {
@@ -113,11 +116,21 @@ test('pickOomdKillCandidate skips protected compositor', () => {
     { pid: 1, name: 'kwin_wayland', memoryMb: 500 },
     { pid: 2, name: 'tracker-miner', memoryMb: 800, cpu: 2 },
   ], []);
-  assert.equal(candidate.pid, 2);
+  assert.equal(candidate?.pid, 2);
 });
 
 test('buildTriggerKernelString formats kernel trigger line', () => {
   assert.equal(buildTriggerKernelString('some', 50000, 1000000), 'some 50000 1000000');
+  assert.equal(thresholdPctToKernelTrigger('some', 5, 1000000), 'some 50000 1000000');
+  assert.equal(thresholdPctToKernelTrigger('some', 101, 1000000), null);
+});
+
+test('buildSparklineSeries reads the persisted history system envelope', () => {
+  const history = [
+    { at: 1, system: { memory: { some: { avg10: 1.5 } } } },
+    { at: 2, system: { memory: { some: { avg10: 2.5 } } } },
+  ];
+  assert.deepEqual(buildSparklineSeries(history, 'memory'), [1.5, 2.5]);
 });
 
 test('buildPsiReportSection includes resource lines', () => {
@@ -129,4 +142,21 @@ test('buildPsiReportSection includes resource lines', () => {
   const md = buildPsiReportSection({ system, history: [], anomalies: [] });
   assert.match(md, /Pressure Stall Information/);
   assert.match(md, /cpu:/);
+});
+
+test('PSI persisted boundary normalizers reject malformed records', () => {
+  assert.equal(normalizePsiTrigger({
+    resource: 'memory', metric: 'some', thresholdPct: 5, action: 'shell', enabled: true,
+  }), null);
+  assert.equal(normalizePsiTrigger({
+    resource: 'memory', metric: 'some', thresholdPct: 101, action: 'notify', enabled: true,
+  }), null);
+  assert.deepEqual(normalizePsiTrigger({
+    id: 'mem', resource: 'memory', metric: 'some', thresholdPct: 5,
+    action: 'notify', enabled: false, cooldownSec: 100_000,
+  }), {
+    id: 'mem', resource: 'memory', metric: 'some', thresholdPct: 5,
+    windowLabel: undefined, action: 'notify', cooldownSec: 86_400, enabled: false,
+  });
+  assert.equal(normalizePsiBaseline({ metrics: [{ resource: 'memory' }] }), null);
 });

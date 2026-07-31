@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 /**
  * Silent-failure shape guards: collectors must never return boolean statuses,
  * empty narratives, or omit recommendations arrays. These bugs made diagnostics
@@ -20,8 +19,9 @@ test('makeFeature rejects being used with boolean-like by always storing string 
 
 test('guidanceFeature sets guidanceOnly data flag', () => {
   const f = guidanceFeature('info', { x: 1 }, 'narrative text here', []);
-  assert.equal(f.data.guidanceOnly, true);
-  assert.equal(f.data.mutating, false);
+  assert.ok(f.data !== null && typeof f.data === 'object');
+  assert.equal(Reflect.get(f.data, 'guidanceOnly'), true);
+  assert.equal(Reflect.get(f.data, 'mutating'), false);
 });
 
 test('emptyCollector has available false and empty features', () => {
@@ -53,7 +53,9 @@ test('V4 snapshot has zero boolean statuses', async () => {
 });
 
 test('V5 snapshot crossSubsystem.health.counts keys are status strings only', async () => {
-  const snap = await getLinuxV5Snapshot();
+  const snap = await getLinuxV5Snapshot() as {
+    crossSubsystem?: { health?: { counts?: Record<string, unknown> } };
+  };
   const counts = snap.crossSubsystem?.health?.counts ?? {};
   for (const key of Object.keys(counts)) {
     assert.equal(typeof key, 'string');

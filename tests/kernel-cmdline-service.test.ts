@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -70,13 +69,18 @@ test('resolveParamSource identifies grubby source on Fedora', () => {
   const src = resolveParamSource('amdgpu.dcdebugmask', {
     booted: 'amdgpu.dcdebugmask=0x10',
     pending: 'amdgpu.dcdebugmask=0x10',
-    backend: { backend: 'grubby' },
+    backend: {
+      backend: 'grubby',
+      cmdlinePath: '/etc/kernel/cmdline',
+      distroFamily: 'fedora',
+    },
   });
   assert.equal(src.source, 'grubby/kernel-cmdline');
 });
 
 test('KNOWN_KERNEL_PARAMS entries include categories', () => {
   const i2c = KNOWN_KERNEL_PARAMS.find(p => p.key === 'i2c_designware.disable_runtime_pm');
+  assert.ok(i2c);
   assert.equal(i2c.category, 'io');
 });
 

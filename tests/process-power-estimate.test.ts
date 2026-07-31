@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { computeGpuBusyPercents, estimateProcessPower } from '../branches/shared/monitoring/process-power-estimate.js';
@@ -36,6 +35,7 @@ test('estimateProcessPower apportions CPU power by CPU% share', () => {
   const result = estimateProcessPower({ processes, totalPowerW: 8, totalGpuPowerW: 0 });
   const a = result.find(r => r.pid === 1);
   const b = result.find(r => r.pid === 2);
+  assert.ok(a && b);
   assert.equal(a.estCpuPowerW, 6); // 30/40 * 8
   assert.equal(b.estCpuPowerW, 2); // 10/40 * 8
 });
@@ -53,6 +53,7 @@ test('estimateProcessPower reports a real 0 (not null) when a sensor exists but 
   ];
   const result = estimateProcessPower({ processes, gpuBusyPercents: { 2: 100 }, totalPowerW: 5, totalGpuPowerW: 10 });
   const a = result.find(r => r.pid === 1);
+  assert.ok(a);
   assert.equal(a.estGpuPowerW, 0);
   assert.notEqual(a.estGpuPowerW, null);
 });

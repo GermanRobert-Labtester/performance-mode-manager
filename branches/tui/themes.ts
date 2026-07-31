@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // TUI color themes — palettes mirror the GUI themes in gui-themes.css.
 //
 // Colors are stored as hex and converted to ANSI at render time. Terminals that
@@ -21,20 +20,35 @@ const STYLE_WARNING = BOLD + '\x1b[33m'; // Bold yellow
 const STYLE_SUCCESS = BOLD + '\x1b[32m'; // Bold green
 const STYLE_INFO = BOLD + '\x1b[36m'; // Bold cyan
 
+export type ColorMode = 'truecolor' | 'ansi256' | 'none';
+
 // Terminals lie about color support in different ways, so check the two signals
 // that are actually reliable and let NO_COLOR / FORCE_COLOR override both.
-export function detectColorSupport(env = process.env, stream = process.stdout) {
-  if (env.NO_COLOR !== undefined) return 'none';
-  if (env.FORCE_COLOR === '0') return 'none';
-  if (env.FORCE_COLOR === '3') return 'truecolor';
-  if (!stream.isTTY && env.FORCE_COLOR === undefined) return 'none';
+function forceColorMode(force: string | undefined): ColorMode | null {
+  if (force === '0') return 'none';
+  if (force === '3') return 'truecolor';
+  return null;
+}
+
+function envColorMode(env: Record<string, string | undefined>): ColorMode | null {
   if (env.COLORTERM === 'truecolor' || env.COLORTERM === '24bit') return 'truecolor';
   if (/-256(color)?$/i.test(env.TERM ?? '')) return 'ansi256';
   if (env.TERM === 'dumb') return 'none';
-  return 'ansi256';
+  return null;
 }
 
-function hexToRgb(hex) {
+export function detectColorSupport(
+  env: Record<string, string | undefined> = process.env,
+  stream: { isTTY?: boolean } = process.stdout,
+): ColorMode {
+  if (env.NO_COLOR !== undefined) return 'none';
+  const forced = forceColorMode(env.FORCE_COLOR);
+  if (forced) return forced;
+  if (!stream.isTTY && env.FORCE_COLOR === undefined) return 'none';
+  return envColorMode(env) ?? 'ansi256';
+}
+
+function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const clean = hex.replace('#', '');
   return {
     r: parseInt(clean.slice(0, 2), 16),
@@ -44,13 +58,13 @@ function hexToRgb(hex) {
 }
 
 // Map an 8-bit channel onto the 6 levels of the xterm color cube.
-function channelToCubeIndex(value) {
+function channelToCubeIndex(value: number): number {
   if (value < 48) return 0;
   if (value < 115) return 1;
   return Math.min(5, Math.round((value - 35) / 40));
 }
 
-function rgbToAnsi256(r, g, b) {
+function rgbToAnsi256(r: number, g: number, b: number): number {
   // Near-grays land in the dedicated 24-step grayscale ramp, which is much
   // finer than anything the 6x6x6 cube can express.
   if (Math.abs(r - g) < 8 && Math.abs(g - b) < 8) {
@@ -61,16 +75,56 @@ function rgbToAnsi256(r, g, b) {
   return 16 + 36 * channelToCubeIndex(r) + 6 * channelToCubeIndex(g) + channelToCubeIndex(b);
 }
 
-export function hexToAnsi(hex, mode) {
+export function hexToAnsi(hex: string, mode: ColorMode): string {
   if (mode === 'none') return '';
   const { r, g, b } = hexToRgb(hex);
   if (mode === 'truecolor') return `\x1b[38;2;${r};${g};${b}m`;
   return `\x1b[38;5;${rgbToAnsi256(r, g, b)}m`;
 }
 
+/** Source palette: hex colours plus grouping metadata, as written by hand
+ * here and by users in their theme files. */
+export interface ThemePalette {
+  readonly name: string;
+  readonly dark: boolean;
+  readonly noColor?: boolean;
+  readonly primary: string;
+  readonly secondary: string;
+  readonly accent: string;
+  readonly success: string;
+  readonly warning: string;
+  readonly error: string;
+  readonly info: string;
+  readonly text: string;
+  readonly muted: string;
+}
+
+/** A palette resolved for one colour mode: semantic keys hold escape
+ * sequences, plus the attribute codes and the raw primary hex. */
+export interface TuiTheme {
+  key: string;
+  name: string;
+  dark: boolean;
+  mode: ColorMode;
+  primary: string;
+  secondary: string;
+  accent: string;
+  success: string;
+  warning: string;
+  error: string;
+  info: string;
+  text: string;
+  muted: string;
+  primaryHex: string;
+  danger: string;
+  reset: string;
+  bold: string;
+  dim: string;
+}
+
 // Palette definitions. `dark` marks whether the theme expects a dark terminal
 // background — used to pick sensible defaults and to group them in the picker.
-const PALETTES = {
+const PALETTES: Readonly<Record<string, ThemePalette>> = {
   dark: {
     name: 'Dark', dark: true,
     primary: '#3b82f6', secondary: '#64748b', accent: '#f59e0b',
@@ -275,36 +329,46 @@ const PALETTES = {
 // Exported because user theme files are written against exactly this
 // vocabulary; theme-loader.js validates against it and a test pins the two
 // together so they cannot drift apart.
-export const SEMANTIC_KEYS = [
+export const SEMANTIC_KEYS: readonly (keyof ThemePalette & keyof TuiTheme)[] = [
   'primary', 'secondary', 'accent', 'success',
   'warning', 'error', 'info', 'text', 'muted'
 ];
 
-function buildTheme(key, palette, mode) {
+function buildTheme(key: string, palette: ThemePalette, mode: ColorMode): TuiTheme {
   // A no-color theme must stay readable, so it keeps bold/dim (which are
   // attributes, not colors) while emitting no color escapes at all.
-  const effectiveMode = palette.noColor ? 'none' : mode;
-  const theme = { key, name: palette.name, dark: palette.dark, mode: effectiveMode };
-
-  for (const semantic of SEMANTIC_KEYS) {
-    theme[semantic] = hexToAnsi(palette[semantic], effectiveMode);
-  }
-
-  // The semantic keys above are pre-converted to escape sequences, but the
-  // monitor's styles need to blend a raw color with the palette, so keep the
-  // source hex around for them.
-  theme.primaryHex = palette.primary;
-  // Destructive-action highlight: alias of error so every palette gets one.
-  theme.danger = theme.error;
-  theme.reset = RESET;
-  theme.bold = BOLD;
-  theme.dim = DIM;
-  return theme;
+  const effectiveMode: ColorMode = palette.noColor ? 'none' : mode;
+  const convert = (hex: string): string => hexToAnsi(hex, effectiveMode);
+  const error = convert(palette.error);
+  return {
+    key,
+    name: palette.name,
+    dark: palette.dark,
+    mode: effectiveMode,
+    primary: convert(palette.primary),
+    secondary: convert(palette.secondary),
+    accent: convert(palette.accent),
+    success: convert(palette.success),
+    warning: convert(palette.warning),
+    error,
+    info: convert(palette.info),
+    text: convert(palette.text),
+    muted: convert(palette.muted),
+    // The semantic keys above are pre-converted to escape sequences, but the
+    // monitor's styles need to blend a raw color with the palette, so keep the
+    // source hex around for them.
+    primaryHex: palette.primary,
+    // Destructive-action highlight: alias of error so every palette gets one.
+    danger: error,
+    reset: RESET,
+    bold: BOLD,
+    dim: DIM,
+  };
 }
 
 // Themes are rebuilt whenever color support changes so a single palette source
 // can serve truecolor, 256-color, and no-color terminals alike.
-export function buildThemes(mode = detectColorSupport()) {
+export function buildThemes(mode: ColorMode = detectColorSupport()): Record<string, TuiTheme> {
   return Object.fromEntries(
     Object.entries(PALETTES).map(([key, palette]) => [key, buildTheme(key, palette, mode)])
   );
@@ -317,7 +381,7 @@ export function buildThemes(mode = detectColorSupport()) {
 export const THEME_KEYS = Object.keys(PALETTES);
 export const THEMES = buildThemes();
 
-const userThemeKeys = [];
+const userThemeKeys: string[] = [];
 
 /**
  * Merge validated user palettes (see shared/ui/theme-loader.js) into the
@@ -328,8 +392,11 @@ const userThemeKeys = [];
  * @param {string} [mode] - colour support mode
  * @returns {string[]} the keys actually registered
  */
-export function registerUserThemes(palettes, mode = detectColorSupport()) {
-  const added = [];
+export function registerUserThemes(
+  palettes: Readonly<Record<string, ThemePalette>> | null | undefined,
+  mode: ColorMode = detectColorSupport(),
+): string[] {
+  const added: string[] = [];
   for (const [key, palette] of Object.entries(palettes ?? {})) {
     if (Object.hasOwn(PALETTES, key)) continue;
     THEMES[key] = buildTheme(key, palette, mode);
@@ -358,7 +425,11 @@ export function allThemeKeys() {
  * @returns {object | null} null when the key or accent is unusable, so the
  *   caller keeps the unaccented theme rather than losing its palette.
  */
-export function withAccent(key, accentHex, mode = detectColorSupport()) {
+export function withAccent(
+  key: string,
+  accentHex: unknown,
+  mode: ColorMode = detectColorSupport(),
+): TuiTheme | null {
   if (typeof accentHex !== 'string' || !/^#[0-9a-f]{6}$/i.test(accentHex)) return null;
   const palette = PALETTES[key];
   if (!palette) return null;
@@ -369,20 +440,20 @@ export function withAccent(key, accentHex, mode = detectColorSupport()) {
 
 export class ProgressBar {
   width: number;
-  theme: Record<string, string>;
+  theme: TuiTheme;
 
-  constructor(width = 30, theme: Record<string, string> = THEMES.dark) {
+  constructor(width = 30, theme: TuiTheme = THEMES.dark) {
     this.width = width;
     this.theme = theme;
   }
 
   // The bar must re-read its theme when the user switches, otherwise it keeps
   // rendering the palette it was constructed with.
-  setTheme(theme) {
+  setTheme(theme: TuiTheme): void {
     this.theme = theme;
   }
 
-  render(value, max = 100, label = '') {
+  render(value: number, max = 100, label = ''): string {
     const safeValue = Number.isFinite(value) ? value : 0;
     const percent = Math.min(100, Math.max(0, (safeValue / max) * 100));
     const filled = Math.round((percent / 100) * this.width);
@@ -402,7 +473,7 @@ export class ProgressBar {
 
 }
 
-export function formatBytes(bytes) {
+export function formatBytes(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB'];
   let value = Number.isFinite(bytes) ? bytes : 0;
   let unitIndex = 0;
@@ -413,7 +484,7 @@ export function formatBytes(bytes) {
   return `${value.toFixed(1)}${units[unitIndex]}`;
 }
 
-export function formatTemp(celsius) {
+export function formatTemp(celsius: number): string {
   if (!Number.isFinite(celsius) || celsius <= 0) return '⚪';
   if (celsius > 80) return '🔴';
   if (celsius > 60) return '🟠';
@@ -422,32 +493,32 @@ export function formatTemp(celsius) {
 }
 
 // Enhanced text formatting functions
-export function formatHeader(text) {
+export function formatHeader(text: string): string {
   return STYLE_HEADER + text + RESET;
 }
 
-export function formatSubtle(text) {
+export function formatSubtle(text: string): string {
   return STYLE_SUBTLE + text + RESET;
 }
 
-export function formatWarning(text) {
+export function formatWarning(text: string): string {
   return STYLE_WARNING + text + RESET;
 }
 
-export function formatSuccess(text) {
+export function formatSuccess(text: string): string {
   return STYLE_SUCCESS + text + RESET;
 }
 
-export function formatInfo(text) {
+export function formatInfo(text: string): string {
   return STYLE_INFO + text + RESET;
 }
 
-export function formatServiceName(name, theme) {
+export function formatServiceName(name: string, theme: TuiTheme): string {
   return theme.primary + BOLD + name + RESET;
 }
 
-export function formatImpact(impact, theme) {
-  const colors = {
+export function formatImpact(impact: string, theme: TuiTheme): string {
+  const colors: Record<string, string> = {
     low: theme.success,
     medium: theme.warning,
     high: theme.error,

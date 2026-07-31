@@ -1,21 +1,20 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AppState } from '../branches/gui/app-state.js';
 import { updateHtml } from '../branches/gui/gui-dom.js';
 
-function memoryStorage(initial = {}) {
-  const values = new Map(Object.entries(initial));
+function memoryStorage(initial: Readonly<Record<string, string>> = {}) {
+  const values = new Map<string, string>(Object.entries(initial));
   return {
-    getItem: key => values.get(key) ?? null,
-    setItem: (key, value) => values.set(key, value),
-    value: key => values.get(key)
+    getItem: (key: string): string | null => values.get(key) ?? null,
+    setItem: (key: string, value: string): void => { values.set(key, value); },
+    value: (key: string): string | undefined => values.get(key)
   };
 }
 
 test('AppState batches updates and notifies selector subscribers once', () => {
   const store = new AppState({ count: 0, label: 'idle' }, { storage: null });
-  const changes = [];
+  const changes: unknown[][] = [];
   store.subscribe(state => state.count, (value, previous) => changes.push([previous, value]));
   store.batch(() => {
     store.set({ count: 1 });
@@ -35,7 +34,9 @@ test('AppState persists only allow-listed state', () => {
   });
   assert.equal(store.get().secret, 'no');
   store.set({ processView: 'ram', secret: 'still-no' });
-  assert.deepEqual(JSON.parse(storage.value('state')), { processView: 'ram' });
+  const persisted = storage.value('state');
+  assert.ok(persisted);
+  assert.deepEqual(JSON.parse(persisted), { processView: 'ram' });
 });
 
 test('AppState unsubscribe and destroy clear listeners', () => {
@@ -71,7 +72,7 @@ test('updateHtml skips unchanged DOM writes', () => {
 test('updateHtml blocks unsafe script and handler markup', () => {
   let writes = 0;
   const element = {
-    set innerHTML(_html) { writes += 1; }
+    set innerHTML(_html: string) { writes += 1; }
   };
   assert.equal(updateHtml(element, '<script>alert(1)</script>'), false);
   assert.equal(updateHtml(element, '<div onclick="evil()">x</div>'), false);

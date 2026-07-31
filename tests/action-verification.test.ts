@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import os from 'os';
@@ -14,13 +13,28 @@ import {
   VERIFICATION_CONTRACTS,
   POSTCONDITION_KINDS,
 } from '../branches/shared/verification/verification-contracts.js';
-import { capturePreActionSnapshot, restoreFromPreSnapshot } from '../branches/shared/verification/pre-action-snapshot.js';
-import { runVerification, evaluatePostcondition, STATUS } from '../branches/shared/verification/verification-runner.js';
-import { badgeForVerification, renderBadge, renderVerificationWidget, BADGES } from '../branches/shared/verification/verification-badges.js';
+import {
+  capturePreActionSnapshot,
+  restoreFromPreSnapshot,
+} from '../branches/shared/verification/pre-action-snapshot.js';
+import {
+  runVerification,
+  evaluatePostcondition,
+  STATUS,
+} from '../branches/shared/verification/verification-runner.js';
+import {
+  badgeForVerification,
+  renderBadge,
+  renderVerificationWidget,
+  BADGES,
+} from '../branches/shared/verification/verification-badges.js';
 import { SideEffectWatchdog } from '../branches/shared/verification/side-effect-watchdog.js';
 import DeferredVerificationService from '../branches/shared/verification/deferred-verification.js';
 import { ActionPipeline } from '../branches/shared/verification/action-pipeline.js';
-import { diffSnapshots, renderDiffMarkdown } from '../branches/shared/snapshots/snapshot-diff-service.js';
+import {
+  diffSnapshots,
+  renderDiffMarkdown,
+} from '../branches/shared/snapshots/snapshot-diff-service.js';
 
 async function tempDb() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pmm-verif-'));
@@ -42,14 +56,21 @@ async function tempDb() {
 test('verification contracts cover expected kinds and set_swappiness', () => {
   assert.ok(POSTCONDITION_KINDS.includes('sysctl_equals'));
   assert.ok(POSTCONDITION_KINDS.includes('benchmark_delta'));
-  const spec = getVerificationSpec('action.set_swappiness', { expected: '10', key: 'vm.swappiness' });
+  const spec = getVerificationSpec('action.set_swappiness', {
+    expected: '10',
+    key: 'vm.swappiness',
+  });
+  assert.ok(spec);
   assert.equal(spec.rollbackOnFail, true);
   assert.equal(spec.postconditions[0].expected, '10');
   assert.ok(Object.keys(VERIFICATION_CONTRACTS).length >= 4);
 });
 
 test('mapFixTypeToActionType maps applySetting to swappiness contract', () => {
-  const { actionType, spec } = mapFixTypeToActionType('applySetting', { key: 'vm.swappiness', value: '10' });
+  const { actionType, spec } = mapFixTypeToActionType('applySetting', {
+    key: 'vm.swappiness',
+    value: '10',
+  });
   assert.match(actionType, /sysctl|swappiness/);
   assert.ok(spec);
   assert.equal(spec.postconditions[0].kind, 'sysctl_equals');
@@ -63,18 +84,37 @@ test('pre-action snapshot captures sysctl and restore writes it back', async () 
   const snap = await capturePreActionSnapshot(
     { surface: ['vm.swappiness'] },
     { key: 'vm.swappiness' },
-    kernel
+    kernel,
   );
   assert.equal(snap.values['vm.swappiness'], '60');
   kernel.sysctl['vm.swappiness'] = '10';
   const restored = await restoreFromPreSnapshot(snap, kernel);
   assert.equal(kernel.sysctl['vm.swappiness'], '60');
-  assert.ok(restored.restored.some(r => r.key === 'vm.swappiness'));
+  assert.ok(restored.restored.some((r) => r.key === 'vm.swappiness'));
+});
+
+test('pre-action snapshot preserves a zero value instead of treating it as absent', async () => {
+  const kernel = new MockKernelInterface();
+  const snap = await capturePreActionSnapshot({ surface: [] }, { value: 0 }, kernel);
+  assert.equal(snap.values.epp, 0);
+});
+
+test('JSON persistence rejects table traversal and filters non-record rows', async () => {
+  const { db, dir } = await tempDb();
+  await assert.rejects(db.insert('../escape', {}), /Invalid JSON table name/);
+  await fs.writeFile(
+    path.join(dir, 'action_log.json'),
+    JSON.stringify([{ id: 'safe' }, null, ['not-a-row'], 42]),
+  );
+  assert.deepEqual(await db.readTable('action_log'), [{ id: 'safe' }]);
 });
 
 test('verification runner passes hard sysctl_equals', async () => {
   const kernel = new MockKernelInterface({ sysctl: { 'vm.swappiness': '10' } });
-  const spec = getVerificationSpec('action.set_swappiness', { expected: '10', key: 'vm.swappiness' });
+  const spec = getVerificationSpec('action.set_swappiness', {
+    expected: '10',
+    key: 'vm.swappiness',
+  });
   // suppress soft kernel error check by empty dmesg
   const result = await runVerification(spec, { kernel, params: { value: '10' }, dmesgSince: [] });
   assert.equal(result.passed, true);
@@ -84,7 +124,10 @@ test('verification runner passes hard sysctl_equals', async () => {
 
 test('verification runner fails when sysctl mismatches', async () => {
   const kernel = new MockKernelInterface({ sysctl: { 'vm.swappiness': '60' } });
-  const spec = getVerificationSpec('action.set_swappiness', { expected: '10', key: 'vm.swappiness' });
+  const spec = getVerificationSpec('action.set_swappiness', {
+    expected: '10',
+    key: 'vm.swappiness',
+  });
   const result = await runVerification(spec, { kernel, params: { value: '10' }, dmesgSince: [] });
   assert.equal(result.passed, false);
   assert.equal(result.badge, 'unverified');
@@ -98,22 +141,31 @@ test('evaluatePostcondition service_active', async () => {
     },
   });
   const r = await evaluatePostcondition(
-    { kind: 'service_active', unit: 'zram-generator.service', expected: 'active' },
-    { kernel, params: {} }
+    { kind: 'service_active', unit: 'zram-generator.service', expected: 'active', hard: true },
+    { kernel, params: {} },
   );
   assert.equal(r.status, STATUS.PASS);
 });
 
 test('badges render and map deferred/stress', () => {
   assert.equal(badgeForVerification({ passed: true, badge: 'verified' }), 'verified');
-  assert.equal(badgeForVerification({ passed: true, badge: 'verified' }, { deferred: true }), 'pending');
-  assert.equal(badgeForVerification({ passed: true, badge: 'verified' }, { stressTested: true }), 'stress_tested');
+  assert.equal(
+    badgeForVerification({ passed: true, badge: 'verified' }, { deferred: true }),
+    'pending',
+  );
+  assert.equal(
+    badgeForVerification({ passed: true, badge: 'verified' }, { stressTested: true }),
+    'stress_tested',
+  );
   assert.match(renderBadge('verified'), /Verified/);
   const lines = renderVerificationWidget({
-    results: [{ status: 'pass', message: 'ok' }, { status: 'partial', message: 'warn' }],
+    results: [
+      { status: 'pass', message: 'ok' },
+      { status: 'partial', message: 'warn' },
+    ],
     summary: 'done',
   });
-  assert.ok(lines.some(l => l.includes('✅')));
+  assert.ok(lines.some((l) => l.includes('✅')));
   assert.ok(BADGES.pending);
 });
 
@@ -135,7 +187,9 @@ test('side-effect watchdog detects dmesg error', async () => {
   const events = await wd.watch('test-action', {
     windowSec: 1,
     baseline,
-    onSideEffect: e => { seen = e; },
+    onSideEffect: (e) => {
+      seen = e;
+    },
   });
   assert.ok(events.length >= 1 || seen);
 });
@@ -146,12 +200,16 @@ test('deferred verification enqueues and processes', async () => {
     sysctl: { 'vm.swappiness': '10' },
   });
   const deferred = new DeferredVerificationService({ db, kernel, stabiliseSec: 0 });
-  const spec = getVerificationSpec('action.set_swappiness', { expected: '10', key: 'vm.swappiness' });
+  const spec = getVerificationSpec('action.set_swappiness', {
+    expected: '10',
+    key: 'vm.swappiness',
+  });
+  assert.ok(spec);
   await deferred.enqueue({
     actionId: 'a1',
     actionType: 'action.set_swappiness',
     spec,
-    preSnapshot: { values: {} },
+    preSnapshot: { capturedAt: Date.now(), values: {} },
     params: { value: '10' },
   });
   const pending = await deferred.listPending();
@@ -170,8 +228,10 @@ test('action pipeline executes, verifies, and logs', async () => {
   const pipeline = new ActionPipeline({
     kernel,
     log,
-    executeFn: async fix => {
-      kernel.sysctl[fix.params.key] = String(fix.params.value);
+    executeFn: async (fix) => {
+      const key = fix.params?.key;
+      if (typeof key !== 'string') throw new Error('Expected a string sysctl key');
+      kernel.sysctl[key] = String(fix.params?.value);
       return { success: true };
     },
   });
@@ -182,7 +242,7 @@ test('action pipeline executes, verifies, and logs', async () => {
   };
   const result = await pipeline.run(
     { type: 'applySetting', params: { key: 'vm.swappiness', value: '10', expected: '10' } },
-    { userConfirmed: true }
+    { userConfirmed: true },
   );
   assert.equal(kernel.sysctl['vm.swappiness'], '10');
   assert.ok(result.logId);
@@ -212,7 +272,7 @@ test('action pipeline rolls back on hard verification failure', async () => {
   });
   const result = await pipeline.run(
     { type: 'applySetting', params: { key: 'vm.swappiness', value: '10', expected: '10' } },
-    { userConfirmed: true }
+    { userConfirmed: true },
   );
   assert.equal(result.success, false);
   assert.ok(result.rollback || result.verification?.passed === false);

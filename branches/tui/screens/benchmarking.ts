@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // TUI screens for benchmarking and verification cluster.
 
 import benchmarkService from '../../shared/reporting/benchmark-service.js';
@@ -12,7 +11,9 @@ export const showBenchmarkingMixin = {
     if (run.suite?.cpu?.compositeOpsPerSec != null) {
       console.log(`  CPU:   ${Math.round(run.suite.cpu.compositeOpsPerSec)} ops/s`);
     }
-    if (run.comparison?.verdict) console.log(`  Verdict: ${run.comparison.verdict}`);
+    if (run.comparison && 'verdict' in run.comparison && typeof run.comparison.verdict === 'string') {
+      console.log(`  Verdict: ${run.comparison.verdict}`);
+    }
     await this.pause();
   },
 
@@ -21,9 +22,9 @@ export const showBenchmarkingMixin = {
     const run = await benchmarkService.runFullSuite('tui-full', { skipSlow: false });
     const s = run.suite ?? {};
     console.log(`  Composite: ${run.compositeScore ?? 'n/a'}`);
-    if (s.memory?.throughput?.mibPerSec != null) console.log(`  Memory: ${s.memory.throughput.mibPerSec.toFixed(1)} MiB/s`);
-    if (s.network?.meanLatencyMs != null) console.log(`  Network: ${s.network.meanLatencyMs.toFixed(1)} ms avg`);
-    if (s.storage?.readBwMib != null) console.log(`  Storage read: ${s.storage.readBwMib.toFixed(1)} MiB/s`);
+    if (typeof s.memory?.throughput?.mibPerSec === 'number') console.log(`  Memory: ${s.memory.throughput.mibPerSec.toFixed(1)} MiB/s`);
+    if (typeof s.network?.meanLatencyMs === 'number') console.log(`  Network: ${s.network.meanLatencyMs.toFixed(1)} ms avg`);
+    if (typeof s.storage?.readBwMib === 'number') console.log(`  Storage read: ${s.storage.readBwMib.toFixed(1)} MiB/s`);
     await this.pause();
   },
 
@@ -60,7 +61,7 @@ export const showBenchmarkingMixin = {
     console.log('\n✅ Verification benchmark\n');
     const run = await benchmarkService.runVerificationSuite('tui-verify');
     console.log(`  Score: ${run.compositeScore ?? 'n/a'}`);
-    if (run.suite?.thermalSoak?.deltaPct != null) {
+    if (typeof run.suite?.thermalSoak?.deltaPct === 'number') {
       console.log(`  Thermal soak delta: ${run.suite.thermalSoak.deltaPct.toFixed(1)}%`);
     }
     if (run.comparison?.message) console.log(`  ${run.comparison.message}`);

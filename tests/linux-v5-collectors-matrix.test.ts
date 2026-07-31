@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 /**
  * Per-subsystem collector matrix for Linux V5.
  * Each collector must return its full id range with valid runtime feature shapes.
@@ -34,6 +33,7 @@ import { collectFirewallOverlayIntelligence } from '../branches/shared/linux-v5/
 import { collectRemovableMediaIntelligence } from '../branches/shared/linux-v5/removable-media-intelligence.js';
 import { collectFsFuseIntelligence } from '../branches/shared/linux-v5/fs-fuse-intelligence.js';
 import { collectAndroidMobileIntelligence } from '../branches/shared/linux-v5/android-mobile-intelligence.js';
+import type { RuntimeFeature } from '../branches/shared/linux-deep/helpers.js';
 
 const COLLECTORS = Object.freeze([
   { key: 'lvm-dm', start: 1, end: 10, collect: collectLvmDmIntelligence },
@@ -97,25 +97,28 @@ test('V5 snapshot modules report featureIds matching their ranges', async () => 
 
 test('LinuxV5Service.explain returns structured hits', async () => {
   const svc = new LinuxV5Service();
-  const out = await svc.explain('usb bluetooth lvm');
+  const out = await svc.explain('usb bluetooth lvm') as { summary?: string; hits?: unknown[] };
   assert.ok(out && typeof out.summary === 'string');
   assert.ok(Array.isArray(out.hits));
 });
 
 test('V5 cross-subsystem health score is finite 0–100', async () => {
-  const snap = await getLinuxV5Snapshot();
+  const snap = await getLinuxV5Snapshot() as {
+    crossSubsystem?: { health?: { score?: number } };
+  };
   const score = snap.crossSubsystem?.health?.score;
   assert.equal(typeof score, 'number');
   assert.ok(Number.isFinite(score));
-  assert.ok(score >= 0 && score <= 100);
+  assert.ok((score as number) >= 0 && (score as number) <= 100);
 });
 
 // Narrative quality: must have printable content (short "No VGs" is valid signal)
 for (const { key, start, end, collect } of COLLECTORS) {
   test(`V5 ${key} narratives are non-empty printable strings`, async () => {
     const result = await collect();
+    const features: Readonly<Record<number, RuntimeFeature | undefined>> = result.features;
     for (let id = start; id <= end; id += 1) {
-      const n = result.features[id]?.narrative ?? '';
+      const n = features[id]?.narrative ?? '';
       assert.equal(typeof n, 'string', `${key}#${id}`);
       assert.ok(/\S/.test(n), `${key}#${id} blank narrative`);
     }

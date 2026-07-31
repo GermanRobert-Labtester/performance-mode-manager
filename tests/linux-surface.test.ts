@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseAvcDenialLine, buildDenialTimeline, rankSelinuxFixes } from '../branches/shared/monitoring/selinux-repair-intelligence.js';
@@ -34,9 +33,19 @@ test('buildDenialTimeline aggregates offenders', () => {
 });
 
 test('rankSelinuxFixes prefers restorecon over audit2allow', () => {
+  const denial = parseAvcDenialLine(
+    'type=AVC avc: denied { read } for pid=1 comm="httpd" scontext=system_u:system_r:httpd_t:s0 tcontext=system_u:object_r:httpd_sys_content_t:s0 tclass=file',
+  );
+  assert.ok(denial);
   const fixes = rankSelinuxFixes({
-    denials: Array.from({ length: 12 }, () => ({ raw: 'avc: denied' })),
-    mismatches: [{ comm: 'httpd', confidence: 0.8, sideEffects: [] }],
+    denials: Array.from({ length: 12 }, () => denial),
+    mismatches: [{
+      comm: 'httpd',
+      fixType: 'restorecon',
+      command: 'restorecon -Rv /var/www',
+      confidence: 0.8,
+      sideEffects: [],
+    }],
   });
   assert.equal(fixes[0].type, 'restorecon');
   assert.ok(fixes.some(f => f.type === 'audit2allow'));

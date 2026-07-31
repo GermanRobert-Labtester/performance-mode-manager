@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // TUI screens for the Measure → Recommend → Preview → Apply → Verify → Rollback loop.
 
 import optimizationLoop from '../../shared/optimization-loop/optimization-loop-service.js';
@@ -127,7 +126,7 @@ export const showOptimizationLoopMixin = {
     const badAt = Number(await this.ask('Bad timestamp (ms): '));
     const plan = await optimizationLoop.buildBisectPlan({ goodAt, badAt });
     console.log('\n🔎 Bisect\n');
-    if (!plan.ok) {
+    if ('error' in plan) {
       console.log(`  ${plan.error}`);
     } else {
       console.log(`  Next: ${plan.next?.id ?? plan.next?.timestamp}`);
@@ -138,7 +137,7 @@ export const showOptimizationLoopMixin = {
 
   async optimizationProviders() {
     const measure = await optimizationLoop.measure().catch(() => ({}));
-    const providers = optimizationLoop.listProviders({ hardware: measure.hardware ?? {} });
+    const providers = optimizationLoop.listProviders({ hardware: measure && 'hardware' in measure ? measure.hardware : {} });
     console.log('\n🧩 Providers\n');
     providers.forEach(p => console.log(`  • ${p.id} [${p.capabilities.join(', ')}]`));
     await this.pause();
@@ -154,7 +153,7 @@ export const showOptimizationLoopMixin = {
     const lab = optimizationLoop.analyseBoot({
       analyzeText,
       blameText,
-      baselineMs: measure.baseline?.bootTimeMs ?? null,
+      baselineMs: measure && 'baseline' in measure ? measure.baseline?.bootTimeMs ?? null : null,
     });
     console.log('\n🚀 Boot Lab\n');
     console.log(`  Total: ${lab.totalMs ?? 'n/a'} ms`);

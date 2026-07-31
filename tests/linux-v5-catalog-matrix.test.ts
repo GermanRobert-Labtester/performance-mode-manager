@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 /**
  * Per-feature catalog matrix for Linux V5.
  * One named test per catalog entry so any drift (missing title, bad complexity,

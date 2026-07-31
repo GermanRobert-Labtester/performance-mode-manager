@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -34,8 +33,8 @@ test('pickLayout handles absurd and invalid values', () => {
 });
 
 test('pickLayout warns below minimum terminal size', () => {
-  assert.match(pickLayout({ columns: 60 }).warning, /too narrow/);
-  assert.match(pickLayout({ rows: 20 }).warning, /too small/);
+  assert.match(pickLayout({ columns: 60 }).warning ?? '', /too narrow/);
+  assert.match(pickLayout({ rows: 20 }).warning ?? '', /too small/);
 });
 
 test('resolveMonitorLayout maps breakpoints to layout ids', () => {

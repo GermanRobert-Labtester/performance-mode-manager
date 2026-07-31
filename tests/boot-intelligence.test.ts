@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -20,17 +19,21 @@ test('parseSystemdAnalyzeTime extracts segment durations', () => {
 
 test('diffBootSnapshots finds regressions', () => {
   const previous = {
-    timing: { totalSec: 20 },
-    blame: [{ unit: 'dnf-makecache.service', durationSec: 2 }],
+    recordedAt: 1,
+    kernel: '6.1',
+    timing: { segments: {}, totalSec: 20, userspaceSec: 15 },
+    blame: [{ unit: 'dnf-makecache.service', durationSec: 2, service: 'dnf-makecache.service' }],
   };
   const current = {
-    timing: { totalSec: 24 },
-    blame: [{ unit: 'dnf-makecache.service', durationSec: 9 }],
+    recordedAt: 2,
+    kernel: '6.1',
+    timing: { segments: {}, totalSec: 24, userspaceSec: 19 },
+    blame: [{ unit: 'dnf-makecache.service', durationSec: 9, service: 'dnf-makecache.service' }],
   };
   const diff = diffBootSnapshots(previous, current);
   assert.equal(diff.regressions.length, 1);
-  assert.equal(diff.regressions[0].unit, 'dnf-makecache.service');
-  assert.ok(diff.totalDeltaSec > 0);
+  assert.equal(diff.regressions[0]?.unit, 'dnf-makecache.service');
+  assert.ok((diff.totalDeltaSec ?? 0) > 0);
 });
 
 test('suggestBootOptimizations surfaces known slow units', () => {

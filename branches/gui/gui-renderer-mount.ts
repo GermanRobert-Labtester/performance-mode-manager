@@ -1,0 +1,87 @@
+// Post-construct mount sequence for EnhancedGUI.
+import { forEachSafe } from '../shared/safe-iter.js';
+
+export type RendererMountHost = {
+  appearance: { init(): void };
+  notifications: { mount(): void };
+  setupGlobalErrorHandling(): void;
+  monitor: { mount(): void };
+  diagnostics: { mount(): void };
+  timeline: { mount(): void };
+  power: { mount(): void };
+  kernelParams: { mount(): void };
+  dependencies: { mount(): void };
+  intelligence: { mount(): void };
+  governance: { mount(): void };
+  amd: { mount(): void };
+  firmware: { mount(): void };
+  systemd: { mount(): void };
+  advanced: { mount(): void };
+  codex: { mount(): void };
+  linuxDeep: { mount(): void };
+  linuxV3: { mount(): void };
+  linuxV4: { mount(): void };
+  linuxV5: { mount(): void };
+  linuxV6: { mount(): void };
+  linuxV7: { mount(): void };
+  health: { mount(): void };
+  stability: { mount(): void };
+  memory: { mount(): void };
+  security: { mount(): void };
+  psi: { mount(): void };
+  safety: { bind(): void };
+  automation: { bind(): void };
+  setupEventListeners(): void;
+  setupScrollPolish(): void;
+  setupSettingsSubTabs(): void;
+  setupDeveloperSettings(): void;
+  startSafetyHeartbeat(): void;
+  subscribePsiTriggers(): void;
+  subscribeSafetyRecovery(): void;
+  setActiveProfile(key: null): void;
+  runInitialLoad(): void;
+};
+
+export function mountRendererUi(host: RendererMountHost): void {
+    host.appearance.init();
+    forEachSafe(document.querySelectorAll('.icon'), icon => {
+      icon.setAttribute('aria-hidden', 'true');
+    }, { label: 'icon-a11y' });
+    host.notifications.mount();
+    host.setupGlobalErrorHandling();
+    host.monitor.mount();
+    host.diagnostics.mount();
+    host.timeline.mount();
+    host.power.mount();
+    host.kernelParams.mount();
+    host.dependencies.mount();
+    host.intelligence.mount();
+    host.governance.mount();
+    host.amd.mount();
+    host.firmware.mount();
+    host.systemd.mount();
+    host.advanced.mount();
+    host.codex.mount();
+    host.linuxDeep.mount();
+    host.linuxV3.mount();
+    host.linuxV4.mount();
+    host.linuxV5.mount();
+    host.linuxV6.mount();
+    host.linuxV7.mount();
+    host.health.mount();
+    host.stability.mount();
+    host.memory.mount();
+    host.security.mount();
+    host.psi.mount();
+    host.safety.bind();
+    host.automation.bind();
+    host.setupEventListeners();
+    host.setupScrollPolish();
+    host.setupSettingsSubTabs();
+    host.setupDeveloperSettings();
+    host.startSafetyHeartbeat();
+    host.subscribePsiTriggers();
+    host.subscribeSafetyRecovery();
+    host.setActiveProfile(null);
+    host.runInitialLoad();
+}

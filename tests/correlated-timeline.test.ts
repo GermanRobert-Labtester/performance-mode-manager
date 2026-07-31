@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { classifySubsystem } from '../branches/shared/monitoring/kernel-event-classifier.js';
@@ -27,6 +26,7 @@ test('parseJournalLine parses journalctl JSON', () => {
     PRIORITY: '3',
   });
   const event = parseJournalLine(line);
+  assert.ok(event);
   assert.equal(event.subsystem, 'i2c');
   assert.equal(event.severity, 'error');
 });

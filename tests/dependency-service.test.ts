@@ -1,12 +1,14 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DependencyService, KNOWN_DEPENDENCIES } from '../branches/shared/tuning/dependency-service.js';
-import { DEPENDENCY_CATALOG } from '../branches/shared/tuning/dependency-catalog.js';
+import { DEPENDENCY_CATALOG, type PackageManager } from '../branches/shared/tuning/dependency-catalog.js';
 
 // A service with the environment stubbed out, so tests never touch the real
 // package manager or spawn pkexec.
-function stubService({ manager = 'dnf', installed = false } = {}) {
+function stubService({ manager = 'dnf', installed = false }: {
+  manager?: PackageManager | null;
+  installed?: boolean;
+} = {}) {
   const service = new DependencyService();
   service.detectPackageManager = async () => manager;
   service.binaryExists = async () => installed;
@@ -100,7 +102,7 @@ test('installDependency uses the distro-specific package name, not the tool name
 
 test('reinstallDependency and removeDependency use the matching dnf subcommand', async () => {
   const service = stubService({ manager: 'dnf' });
-  const calls = [];
+  const calls: (readonly string[])[] = [];
   service.execPkexec = async (args) => { calls.push(args); return { stdout: '', stderr: '' }; };
   await service.reinstallDependency('ksshaskpass');
   await service.removeDependency('ksshaskpass');
@@ -110,7 +112,7 @@ test('reinstallDependency and removeDependency use the matching dnf subcommand',
 
 test('reinstall on apt uses --reinstall, because apt-get has no reinstall subcommand', async () => {
   const service = stubService({ manager: 'apt' });
-  const calls = [];
+  const calls: (readonly string[])[] = [];
   service.execPkexec = async (args) => { calls.push(args); return { stdout: '', stderr: '' }; };
   await service.reinstallDependency('ksshaskpass');
   await service.removeDependency('ksshaskpass');
@@ -158,7 +160,9 @@ test('install refuses when the tool has no package for the detected manager', as
 
 test('a failed install reports stderr rather than throwing', async () => {
   const service = stubService({ manager: 'dnf' });
-  service.execPkexec = async () => { const e = new Error('boom'); e.stderr = 'No match for argument'; throw e; };
+  service.execPkexec = async () => {
+    throw Object.assign(new Error('boom'), { stderr: 'No match for argument' });
+  };
   const result = await service.installDependency('ksshaskpass');
   assert.equal(result.success, false);
   assert.match(result.stderr, /No match for argument/);
@@ -200,16 +204,16 @@ test('checkAll marks the other distro\'s tools as not relevant', async () => {
   // the screen, which defeats the point of having one.
   const dnf = stubService({ manager: 'dnf', installed: false });
   const onDnf = await dnf.checkAll();
-  assert.equal(onDnf.find(e => e.id === 'apt').relevant, false);
-  assert.equal(onDnf.find(e => e.id === 'dnf').relevant, true);
-  assert.equal(onDnf.find(e => e.id === 'apparmor').relevant, false);
-  assert.equal(onDnf.find(e => e.id === 'lm-sensors').relevant, true);
+  assert.equal(onDnf.find(e => e.id === 'apt')?.relevant, false);
+  assert.equal(onDnf.find(e => e.id === 'dnf')?.relevant, true);
+  assert.equal(onDnf.find(e => e.id === 'apparmor')?.relevant, false);
+  assert.equal(onDnf.find(e => e.id === 'lm-sensors')?.relevant, true);
 
   const apt = stubService({ manager: 'apt', installed: false });
   const onApt = await apt.checkAll();
-  assert.equal(onApt.find(e => e.id === 'apt').relevant, true);
-  assert.equal(onApt.find(e => e.id === 'rpm').relevant, false);
-  assert.equal(onApt.find(e => e.id === 'apparmor').relevant, true);
+  assert.equal(onApt.find(e => e.id === 'apt')?.relevant, true);
+  assert.equal(onApt.find(e => e.id === 'rpm')?.relevant, false);
+  assert.equal(onApt.find(e => e.id === 'apparmor')?.relevant, true);
 });
 
 test('checkAll reports missing tools so the UI can explain the degradation', async () => {
@@ -217,6 +221,7 @@ test('checkAll reports missing tools so the UI can explain the degradation', asy
   const all = await service.checkAll();
   assert.ok(all.every(entry => entry.installed === false));
   const sensors = all.find(entry => entry.id === 'lm-sensors');
+  assert.ok(sensors);
   assert.equal(sensors.supported, true, 'lm_sensors is installable on dnf');
   assert.match(sensors.impact, /sensors/i);
 });

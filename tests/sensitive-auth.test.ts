@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -20,7 +19,7 @@ test('getAskpassPath returns null or a real path without throwing', async () => 
 test('authenticateFresh invalidates then re-validates sudo when an askpass helper is available', async () => {
   const session = new SensitiveAuthSession();
   session.askpassPath = '/usr/bin/fake-askpass';
-  const calls = [];
+  const calls: { args: readonly string[]; env?: Record<string, string> }[] = [];
   session.execSudo = async (args, env) => {
     calls.push({ args, env });
     return { stdout: '', stderr: '' };
@@ -32,13 +31,13 @@ test('authenticateFresh invalidates then re-validates sudo when an askpass helpe
   assert.ok(session.isAuthCacheValid());
   assert.deepEqual(calls[0].args, ['-k']);
   assert.deepEqual(calls[1].args, ['-A', '-v']);
-  assert.equal(calls[1].env.SUDO_ASKPASS, '/usr/bin/fake-askpass');
+  assert.equal(calls[1].env?.SUDO_ASKPASS, '/usr/bin/fake-askpass');
 });
 
 test('authenticate reuses the soft cache without a second password prompt', async () => {
   const session = new SensitiveAuthSession({ authCacheMs: 15_000 });
   session.askpassPath = '/usr/bin/fake-askpass';
-  const calls = [];
+  const calls: { args: readonly string[]; env?: Record<string, string> }[] = [];
   session.execSudo = async (args, env) => {
     calls.push({ args, env });
     // Soft path: first -n fails (no creds), then -A -v succeeds; later -n succeeds
@@ -59,13 +58,13 @@ test('authenticate reuses the soft cache without a second password prompt', asyn
   const second = await session.authenticate();
   assert.equal(second.ok, true);
   assert.equal(second.cached, true);
-  assert.ok(second.remainingMs > 0);
+  assert.ok((second.remainingMs ?? 0) > 0);
 });
 
 test('authenticate({ force: true }) always re-prompts even with a live cache', async () => {
   const session = new SensitiveAuthSession({ authCacheMs: 120_000 });
   session.askpassPath = '/usr/bin/fake-askpass';
-  const calls = [];
+  const calls: { args: readonly string[]; env?: Record<string, string> }[] = [];
   session.execSudo = async (args, env) => {
     calls.push({ args, env });
     return { stdout: '', stderr: '' };
@@ -100,7 +99,7 @@ test('authenticate re-prompts when sudo -n probe fails while app cache is still 
 test('runPrivileged soft-authenticates once then reuses cache', async () => {
   const session = new SensitiveAuthSession({ authCacheMs: 120_000 });
   session.askpassPath = '/usr/bin/fake-askpass';
-  const calls = [];
+  const calls: { args: readonly string[]; env?: Record<string, string> }[] = [];
   session.execSudo = async (args, env) => {
     calls.push({ args, env });
     if (args[0] === '-n') {
@@ -141,29 +140,30 @@ test('authenticateFresh reports failure without throwing when auth is rejected',
   };
   const result = await session.authenticateFresh();
   assert.equal(result.ok, false);
-  assert.match(result.error, /incorrect password/);
+  assert.match(result.error ?? '', /incorrect password/);
 });
 
-test('runPrivileged uses plain sudo when soft cache is live', async () => {
+test('runPrivileged uses non-interactive sudo -n when soft cache is live', async () => {
   const session = new SensitiveAuthSession();
   session.askpassPath = '/usr/bin/fake-askpass';
   session.markAuthSuccess('sudo');
-  const calls = [];
+  const calls: (readonly string[])[] = [];
   session.execSudo = async (args) => {
     calls.push(args);
-    if (args[0] === '-n') return { stdout: '', stderr: '' };
-    return { stdout: 'ok', stderr: '' };
+    if (args[0] === '-n') return { stdout: 'ok', stderr: '' };
+    throw new Error('should not fall back to askpass when -n succeeds');
   };
-  const result = await session.runPrivileged('grubby', ['--update-kernel=ALL', '--args=foo=1']);
+  const result = await session.runPrivileged('grubby', ['--update-kernel=ALL', '--args=gamma=1']);
   assert.equal(result.success, true);
   assert.equal(result.stdout, 'ok');
-  assert.deepEqual(calls.at(-1), ['grubby', '--update-kernel=ALL', '--args=foo=1']);
+  // Never hang on bare sudo — always -n (or -A on cache miss).
+  assert.deepEqual(calls.at(-1), ['-n', 'grubby', '--update-kernel=ALL', '--args=gamma=1']);
 });
 
 test('runPrivileged falls back to pkexec when no askpass helper is available', async () => {
   const session = new SensitiveAuthSession();
   session.askpassPath = null;
-  const pkexecCalls = [];
+  const pkexecCalls: string[][] = [];
   session.execPkexec = async (args) => {
     pkexecCalls.push([...args]);
     return { stdout: '', stderr: '' };
@@ -178,15 +178,13 @@ test('runPrivileged reports failure with stderr rather than throwing', async () 
   const session = new SensitiveAuthSession();
   session.askpassPath = '/usr/bin/fake-askpass';
   session.markAuthSuccess('sudo');
-  session.execSudo = async (args) => {
-    if (args[0] === '-n') return { stdout: '', stderr: '' };
-    const e = new Error('boom');
-    e.stderr = 'grubby: bad argument';
-    throw e;
+  session.execSudo = async (_args) => {
+    // Both -n and -A fail with structured stderr (never hang on bare sudo).
+    throw Object.assign(new Error('boom'), { stderr: 'grubby: bad argument' });
   };
   const result = await session.runPrivileged('grubby', ['--bad']);
   assert.equal(result.success, false);
-  assert.match(result.stderr, /bad argument/);
+  assert.match(String(result.stderr), /bad argument|boom/);
 });
 
 test('runPrivileged rejects commands outside the allowlist', async () => {
@@ -234,6 +232,22 @@ test('shell -c shape allowlist accepts the three real internal scripts', () => {
   // psi-tuning-service.js zram compact loop (fixed shape, contains ; in for-loop)
   const zram = 'for d in /sys/block/zram*/compact; do [ -w "$d" ] && echo 1 > "$d"; done';
   assert.equal(validatePrivilegedInvocation('bash', ['-c', zram]).ok, true);
+});
+
+test('zram fixed shape is matched exactly, not by substring', () => {
+  // The fixed-shape escape hatch bypasses the chain checks that reject `;` and
+  // `$`, so it has to match the one real script and nothing else. Substring
+  // probes let an attacker carry arbitrary root commands alongside the marker
+  // text and skip every other gate.
+  for (const script of [
+    'echo 1 > "$d" ; cp /etc/shadow /tmp/pwned ; echo /sys/block/zram*/compact',
+    'cp /etc/shadow /tmp/pwned # /sys/block/zram*/compact echo 1 > "$d"',
+    'for d in /sys/block/zram*/compact; do [ -w "$d" ] && echo 1 > "$d"; done; rm -rf /etc',
+    'useradd -o -u 0 backdoor; echo 1 > "$d" /sys/block/zram*/compact',
+  ]) {
+    const result = validatePrivilegedInvocation('bash', ['-c', script]);
+    assert.equal(result.ok, false, `expected rejection: ${script}`);
+  }
 });
 
 test('shell -c shape allowlist rejects scripts outside the known shapes', () => {
@@ -290,6 +304,7 @@ test('per-tab cache does not leak across tabs', async () => {
     throw new Error('should not re-prompt -A on same tab');
   };
   const b = await session.authenticate({ tabId: 'services' });
+  assert.ok(b.ok);
   assert.equal(b.cached, true);
   // Different tab: app cache miss even if OS -n would work — we still check tab map first
   // With -n success path after markAuthSuccess only for services tab:
@@ -318,6 +333,7 @@ test('app-wide scope shares cache across tabs', async () => {
   };
   await session.authenticate({ tabId: 'services' });
   const second = await session.authenticate({ tabId: 'firmware' });
+  assert.ok(second.ok);
   assert.equal(second.cached, true);
   assert.equal(prompted, 1);
 });

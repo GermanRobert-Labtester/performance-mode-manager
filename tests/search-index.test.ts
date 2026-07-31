@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // Task 7: global search across actions and live system data.
 //
 // The index is the one place where "search" stops meaning "filter the command
@@ -10,11 +9,14 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSearchIndex, SEARCH_CATEGORIES } from '../branches/shared/ui/search-index.js';
+import {
+  createSearchIndex, SEARCH_CATEGORIES,
+  type SearchGroup, type SearchProvider, type SearchResult
+} from '../branches/shared/ui/search-index.js';
 
 // A provider that records how many times it was asked, so laziness and
 // caching are observable rather than assumed.
-function countingProvider(category, rows) {
+function countingProvider(category: string, rows: readonly { id: string; title: string; subtitle: string }[]) {
   const provider = {
     category,
     calls: 0,
@@ -26,11 +28,12 @@ function countingProvider(category, rows) {
   return provider;
 }
 
-function rowsOf(group) {
+function rowsOf(group: SearchGroup | undefined) {
+  assert.ok(group, 'expected a populated result group');
   return group.results.map(result => result.item.title);
 }
 
-function groupFor(result, category) {
+function groupFor(result: SearchResult, category: string) {
   return result.groups.find(group => group.category === category);
 }
 
@@ -47,7 +50,10 @@ const JOURNAL_ROWS = [
   { id: 'j1', title: 'i2c_designware: controller timed out', subtitle: 'kernel, 12:04' }
 ];
 
-function indexWith(providers, options = {}) {
+function indexWith(
+  providers: readonly SearchProvider[],
+  options: { ttlMs?: number; providerTimeoutMs?: number; logWarn?: (message: string) => void } = {}
+) {
   return createSearchIndex({ providers, ...options });
 }
 
@@ -101,11 +107,11 @@ test('a category with no data contributes no group', async () => {
 
 test('a provider that throws is skipped, and the other categories still answer', async () => {
   // The whole point: a broken journald must not cost the user their actions.
-  const warnings = [];
+  const warnings: string[] = [];
   const index = indexWith([
     countingProvider('Actions', ACTION_ROWS),
     { category: 'Journal', load: async () => { throw new Error('journald unavailable'); } }
-  ], { logWarn: message => warnings.push(message) });
+  ], { logWarn: (message: string) => warnings.push(message) });
 
   const result = await index.search('i2c');
 
@@ -120,11 +126,11 @@ test('a provider that hangs is dropped on a deadline, like one that throws', asy
   // 45-second timeout, and getSecurityAudit() to `systemd-analyze security`.
   // Wiring either straight in would make a keystroke hang for 45 seconds. The
   // deadline is what makes it safe to offer those categories at all.
-  const warnings = [];
+  const warnings: string[] = [];
   const index = indexWith([
     countingProvider('Actions', ACTION_ROWS),
     { category: 'Firmware', load: () => new Promise(() => {}) } // never settles
-  ], { logWarn: message => warnings.push(message), providerTimeoutMs: 20 });
+  ], { logWarn: (message: string) => warnings.push(message), providerTimeoutMs: 20 });
 
   const started = Date.now();
   const result = await index.search('i2c');
@@ -211,7 +217,7 @@ test('keywords replace what is matched, so a long title cannot match everything'
 
   // …but the pid must still be findable, which is the reason it is shown.
   const byPid = await index.search('6170');
-  assert.equal(groupFor(byPid, 'Processes').results.length, 1);
+  assert.equal(groupFor(byPid, 'Processes')?.results.length, 1);
 });
 
 test('rows missing a title are dropped, not rendered as undefined', async () => {
@@ -290,9 +296,9 @@ test('limit caps each group, and total reports what was actually returned', asyn
 
   const result = await index.search('i2c', { limit: 5 });
 
-  assert.equal(groupFor(result, 'Processes').results.length, 5);
+  assert.equal(groupFor(result, 'Processes')?.results.length, 5);
   assert.equal(result.total, 5);
-  assert.equal(groupFor(result, 'Processes').truncated, true, 'the UI needs to say "and 45 more"');
+  assert.equal(groupFor(result, 'Processes')?.truncated, true, 'the UI needs to say "and 45 more"');
 });
 
 test('the i2c acceptance case: one query, three kinds of answer', async () => {

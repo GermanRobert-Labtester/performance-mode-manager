@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -48,14 +47,19 @@ test('every binary the code actually probes for has a catalogue entry', () => {
   // The catalogue exists so the Dependencies screen can explain what the app
   // degrades without. A probed binary with no entry is a silent degradation the
   // user is never told about — which is the exact bug this catalogue fixes.
-  const probed = new Set();
-  const walk = dir => {
+  const probed = new Set<string>();
+  const walk = (dir: string): void => {
     for (const name of readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, name.name);
       if (name.isDirectory()) walk(full);
-      else if (name.name.endsWith('.js')) {
+      else if (name.name.endsWith('.js') || name.name.endsWith('.ts')) {
         const source = readFileSync(full, 'utf8');
-        for (const match of source.matchAll(/commandAvailable\('([a-zA-Z0-9_.-]+)'\)/g)) {
+        // `[,)]` — not just `)`. Probes that pass an injected exec function
+        // (`commandAvailable('fio', execFn)`) are still probes; matching only
+        // the one-argument form let the benchmarking binaries slip past this
+        // guarantee entirely, which is how `make`/`gcc`/`fio` ended up probed
+        // at runtime with nothing in the catalogue to explain their absence.
+        for (const match of source.matchAll(/commandAvailable\('([a-zA-Z0-9_.-]+)'[,)]/g)) {
           probed.add(match[1]);
         }
       }
@@ -64,7 +68,7 @@ test('every binary the code actually probes for has a catalogue entry', () => {
   walk(path.join(root, 'branches'));
 
   assert.ok(probed.size > 30, `expected to find the probe sites, found ${probed.size}`);
-  const known = new Set(DEPENDENCY_CATALOG.map(d => d.binary));
+  const known = new Set<string>(DEPENDENCY_CATALOG.map(d => d.binary));
   const missing = [...probed].filter(binary => !known.has(binary)).sort();
   assert.deepEqual(missing, [], `binaries probed but absent from the catalogue: ${missing.join(', ')}`);
 });
@@ -86,7 +90,7 @@ test('third-party tools are listed but not offered for one-click install', () =>
   const ryzenadj = dependencyForBinary('ryzenadj');
   assert.ok(ryzenadj);
   assert.equal(ryzenadj.availability, 'thirdparty');
-  assert.ok(ryzenadj.setupHint?.length > 0, 'a third-party tool must say where to get it');
+  assert.ok((ryzenadj.setupHint?.length ?? 0) > 0, 'a third-party tool must say where to get it');
   assert.ok(!installableDependencies().some(d => d.id === 'ryzenadj'));
 });
 
@@ -99,7 +103,7 @@ test('every installable dependency names a package for at least one manager', ()
 
 test('every third-party entry explains where to get it', () => {
   for (const dep of DEPENDENCY_CATALOG.filter(d => d.availability === 'thirdparty')) {
-    assert.ok(dep.setupHint?.length > 0, `${dep.id} is third-party but has no setupHint`);
+    assert.ok((dep.setupHint?.length ?? 0) > 0, `${dep.id} is third-party but has no setupHint`);
   }
 });
 
@@ -176,8 +180,9 @@ test('dependenciesByCategory groups every entry exactly once', () => {
   const groups = dependenciesByCategory();
   const total = Object.values(groups).reduce((sum, list) => sum + list.length, 0);
   assert.equal(total, DEPENDENCY_CATALOG.length);
+  const knownCategories = new Set<string>(CATEGORIES);
   for (const category of Object.keys(groups)) {
-    assert.ok(CATEGORIES.includes(category), `unexpected category ${category}`);
+    assert.ok(knownCategories.has(category), `unexpected category ${category}`);
   }
 });
 

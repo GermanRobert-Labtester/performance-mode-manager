@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // Task 7: the providers that feed the global search index.
 //
 // search-index.js is deliberately I/O-free — every source is injected. This
@@ -112,8 +111,10 @@ function fakeServices(overrides = {}) {
   };
 }
 
-function providerFor(category, services) {
-  return createSystemProviders(services).find(p => p.category === category);
+function providerFor(category: string, services: Parameters<typeof createSystemProviders>[0]) {
+  const provider = createSystemProviders(services).find(p => p.category === category);
+  assert.ok(provider, `no provider registered for category ${category}`);
+  return provider;
 }
 
 test('every provider claims a category the index accepts', () => {
@@ -139,9 +140,9 @@ test('kernel parameters are searchable by name, which is how people know them', 
   const rows = await providerFor('Kernel', fakeServices()).load();
   const i2c = rows.find(row => row.title.includes('i2c_designware.disable_runtime_pm'));
 
-  assert.ok(i2c, 'the i2c param is the spec acceptance case; it must be present');
+  assert.ok(i2c?.data, 'the i2c param is the spec acceptance case; it must be present');
   assert.equal(i2c.data.paramKey, 'i2c_designware.disable_runtime_pm');
-  assert.ok(i2c.subtitle.length > 0, 'a bare param key tells a user nothing');
+  assert.ok(i2c.subtitle, 'a bare param key tells a user nothing');
 });
 
 test('processes carry their pid, so a hit can be acted on rather than just read', async () => {
@@ -150,9 +151,11 @@ test('processes carry their pid, so a hit can be acted on rather than just read'
   });
   const rows = await providerFor('Processes', services).load();
 
-  assert.equal(rows[0].title, 'i2c_hid_worker');
-  assert.equal(rows[0].data.pid, 4242);
-  assert.match(rows[0].subtitle, /4242/, 'the pid should be visible, not only in data');
+  const procRow = rows[0];
+  assert.ok(procRow?.data);
+  assert.equal(procRow.title, 'i2c_hid_worker');
+  assert.equal(procRow.data.pid, 4242);
+  assert.match(procRow.subtitle ?? '', /4242/, 'the pid should be visible, not only in data');
 });
 
 test('journal lines become rows titled by the message itself', async () => {
@@ -165,8 +168,10 @@ test('journal lines become rows titled by the message itself', async () => {
   });
   const rows = await providerFor('Journal', services).load();
 
-  assert.match(rows[0].title, /controller timed out/);
-  assert.equal(rows[0].data.priority, 'warning');
+  const journalRow = rows[0];
+  assert.ok(journalRow?.data);
+  assert.match(journalRow.title, /controller timed out/);
+  assert.equal(journalRow.data.priority, 'warning');
 });
 
 test('an unavailable source yields no rows rather than a row saying "unavailable"', async () => {
@@ -206,9 +211,11 @@ test('services are titled by unit name and carry their exposure score', async ()
   });
   const rows = await providerFor('Services', services).load();
 
-  assert.equal(rows[0].title, 'bluetooth.service');
-  assert.equal(rows[0].data.unit, 'bluetooth.service');
-  assert.match(rows[0].subtitle, /8\.2|UNSAFE/);
+  const serviceRow = rows[0];
+  assert.ok(serviceRow?.data);
+  assert.equal(serviceRow.title, 'bluetooth.service');
+  assert.equal(serviceRow.data.unit, 'bluetooth.service');
+  assert.match(serviceRow.subtitle ?? '', /8\.2|UNSAFE/);
 });
 
 test('every non-action row names the screen that owns it', async () => {
@@ -230,6 +237,7 @@ test('every non-action row names the screen that owns it', async () => {
     const rows = await provider.load();
     assert.ok(rows.length > 0, `${provider.category} produced nothing to check`);
     for (const row of rows) {
+      assert.ok(row.data, `${provider.category} row is missing its data payload`);
       assert.ok(actionById(row.data.navActionId),
         `${provider.category} row points at ${row.data.navActionId}, which is not a registered action`);
     }
@@ -239,11 +247,11 @@ test('every non-action row names the screen that owns it', async () => {
 test('memory rows carry pid and point at the Memory tab', async () => {
   const rows = await providerFor('Memory', fakeServices()).load();
   const oom = rows.find(row => row.id === 'oom:99');
-  assert.ok(oom, 'OOM candidate row expected');
+  assert.ok(oom?.data, 'OOM candidate row expected');
   assert.equal(oom.data.navActionId, 'nav.memory');
   assert.equal(oom.data.pid, 99);
   const swap = rows.find(row => row.id === 'swappiness');
-  assert.ok(swap, 'swappiness recommendation row expected');
+  assert.ok(swap?.data, 'swappiness recommendation row expected');
   assert.equal(swap.data.navActionId, 'nav.memory');
 });
 
@@ -252,6 +260,7 @@ test('security rows point at the Security tab', async () => {
   assert.ok(rows.some(row => row.id === 'mac-framework'));
   assert.ok(rows.some(row => row.id === 'avc:cursor'));
   for (const row of rows) {
+    assert.ok(row.data);
     assert.equal(row.data.navActionId, 'nav.security');
   }
 });
@@ -267,7 +276,9 @@ test('firmware devices are titled by device name, with the vendor as context', a
   });
   const rows = await providerFor('Firmware', services).load();
 
-  assert.equal(rows[0].title, 'System Firmware');
-  assert.equal(rows[0].data.deviceId, 'abc');
-  assert.match(rows[0].subtitle, /Lenovo/);
+  const firmwareRow = rows[0];
+  assert.ok(firmwareRow?.data);
+  assert.equal(firmwareRow.title, 'System Firmware');
+  assert.equal(firmwareRow.data.deviceId, 'abc');
+  assert.match(firmwareRow.subtitle ?? '', /Lenovo/);
 });

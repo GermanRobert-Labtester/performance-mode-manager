@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MonitorService } from '../branches/shared/monitoring/monitor-service.js';
@@ -28,14 +27,14 @@ test('sampleProcesses drops rows with non-finite cpu or memory values', async ()
 
         return {
           pid,
-          user: parts[1],
+          user: parts[1] ?? '?',
           priority: parseInt(parts[2], 10),
           nice: realtime ? -21 : niceRaw,
           realtime,
           cpu,
           mem,
           rss: Number.isFinite(rssKb) ? rssKb * 1024 : 0,
-          state: parts[7] || '?',
+          state: parts[7] ?? '?',
           name: command,
           killable: false,
         };

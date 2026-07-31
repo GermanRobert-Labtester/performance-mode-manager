@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // Task 6: persistent undo/redo.
 //
 // The service wraps the existing action log + pre-action snapshots rather than
@@ -16,11 +15,28 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { UndoService, UNDO_STACK_LIMIT } from '../branches/shared/qol/undo-service.js';
+import { UndoService, UNDO_STACK_LIMIT, type UndoLog } from '../branches/shared/qol/undo-service.js';
+import type { ActionLogInput } from '../branches/shared/audit/action-log-service.js';
+import type { PreActionSnapshot } from '../branches/shared/verification/pre-action-snapshot.js';
 import { showQolStackMixin } from '../branches/tui/screens/qol-stack.js';
 import { ACTIONS } from '../branches/shared/ui/action-registry.js';
 
-function makeEntry(overrides = {}) {
+interface TestEntry {
+  id: string;
+  timestamp: number;
+  actionType: string;
+  target: string;
+  oldValue: string;
+  newValue: string;
+  outcome: string;
+  rollbackApplied: boolean;
+  preSnapshot: PreActionSnapshot | null;
+  postSnapshot: PreActionSnapshot | null;
+  metadata: Record<string, unknown>;
+  revertedAt?: number | null;
+}
+
+function makeEntry(overrides: Partial<TestEntry> = {}): TestEntry {
   return {
     id: 'e1',
     timestamp: 1000,
@@ -38,20 +54,22 @@ function makeEntry(overrides = {}) {
 }
 
 // A stand-in for action-log-service with the same surface the service uses.
-function fakeLog(entries = []) {
+interface TestLog extends UndoLog { rows: TestEntry[] }
+
+function fakeLog(entries: readonly TestEntry[] = []): TestLog {
   const rows = entries.map(e => ({ ...e }));
   return {
     rows,
     async list({ limit = 100 } = {}) {
       return rows.slice(-limit).reverse(); // newest first, as the real one does
     },
-    async get(id) {
+    async get(id: string) {
       return rows.find(r => r.id === id) ?? null;
     },
-    async update(id, patch) {
+    async update(id: string, patch: Readonly<Partial<ActionLogInput>>) {
       const row = rows.find(r => r.id === id);
       if (row) Object.assign(row, patch);
-      return row;
+      return row ?? null;
     },
     async undoableEntries({ limit = 50 } = {}) {
       return rows.slice(-limit).reverse()
@@ -60,20 +78,34 @@ function fakeLog(entries = []) {
   };
 }
 
-function fakeKernel(values = {}) {
-  const store = { ...values };
+interface TestKernel {
+  store: Record<string, string>;
+  writes: Array<{ key: string; value: string }>;
+  readSysctl(key: string): Promise<string>;
+  writeSysctl(key: string, value: unknown): Promise<void>;
+}
+
+function fakeKernel(values: Readonly<Record<string, string>> = {}): TestKernel {
+  const store: Record<string, string> = { ...values };
+  const writes: TestKernel['writes'] = [];
   return {
     store,
-    writes: [],
-    async readSysctl(key) {
+    writes,
+    async readSysctl(key: string) {
       if (!(key in store)) throw new Error(`no such key ${key}`);
-      return store[key];
+      return store[key] ?? '';
     },
-    async writeSysctl(key, value) {
+    async writeSysctl(key: string, value: unknown) {
       store[key] = String(value);
-      this.writes.push({ key, value: String(value) });
+      writes.push({ key, value: String(value) });
     }
   };
+}
+
+function firstRow(log: TestLog): TestEntry {
+  const row = log.rows[0];
+  if (!row) throw new Error('expected one test log row');
+  return row;
 }
 
 // --- undo -------------------------------------------------------------------
@@ -87,8 +119,8 @@ test('undoLast reverts the most recent undoable entry to its pre-action value', 
 
   assert.equal(result.success, true);
   assert.equal(kernel.store['vm.swappiness'], '60', 'the live value must actually revert');
-  assert.equal(log.rows[0].outcome, 'reverted');
-  assert.equal(log.rows[0].rollbackApplied, true);
+  assert.equal(firstRow(log).outcome, 'reverted');
+  assert.equal(firstRow(log).rollbackApplied, true);
 });
 
 test('undoLast reports nothing to undo rather than throwing', async () => {
@@ -96,7 +128,7 @@ test('undoLast reports nothing to undo rather than throwing', async () => {
   const result = await service.undoLast();
 
   assert.equal(result.success, false);
-  assert.match(result.error, /nothing to undo/i);
+  assert.match(result.error ?? '', /nothing to undo/i);
 });
 
 test('undo refuses when the value drifted underneath it, and writes nothing', async () => {
@@ -109,10 +141,10 @@ test('undo refuses when the value drifted underneath it, and writes nothing', as
   const result = await service.undoLast();
 
   assert.equal(result.success, false);
-  assert.match(result.error, /changed since/i);
+  assert.match(result.error ?? '', /changed since/i);
   assert.equal(kernel.store['vm.swappiness'], '35', 'the drifted value must be left alone');
   assert.deepEqual(kernel.writes, [], 'a refused undo must not write at all');
-  assert.equal(log.rows[0].rollbackApplied, false, 'a refused undo must not mark the entry done');
+  assert.equal(firstRow(log).rollbackApplied, false, 'a refused undo must not mark the entry done');
 });
 
 test('a drifted undo can be forced, for when the user means it', async () => {
@@ -135,16 +167,16 @@ test('undo records the state it undid from, so redo has a target', async () => {
 
   await service.undoLast();
 
-  assert.deepEqual(log.rows[0].postSnapshot.values, { 'vm.swappiness': '10' });
+  assert.deepEqual(firstRow(log).postSnapshot?.values, { 'vm.swappiness': '10' });
 });
 
 test('an entry with no pre-snapshot is refused rather than guessed at', async () => {
   const log = fakeLog([makeEntry({ preSnapshot: null })]);
   const service = new UndoService({ log, kernel: fakeKernel() });
 
-  const result = await service.revertEntry(log.rows[0]);
+  const result = await service.revertEntry(firstRow(log));
   assert.equal(result.success, false);
-  assert.match(result.error, /snapshot/i);
+  assert.match(result.error ?? '', /snapshot/i);
 });
 
 // --- redo -------------------------------------------------------------------
@@ -161,8 +193,8 @@ test('redoLast re-applies the value that was undone', async () => {
 
   assert.equal(result.success, true);
   assert.equal(kernel.store['vm.swappiness'], '10', 'redo must restore the undone value');
-  assert.equal(log.rows[0].outcome, 'success');
-  assert.equal(log.rows[0].rollbackApplied, false, 'a redone entry becomes undoable again');
+  assert.equal(firstRow(log).outcome, 'success');
+  assert.equal(firstRow(log).rollbackApplied, false, 'a redone entry becomes undoable again');
 });
 
 test('undo then redo then undo returns to the pre-action value', async () => {
@@ -183,7 +215,7 @@ test('redoLast reports nothing to redo when nothing was undone', async () => {
 
   const result = await service.redoLast();
   assert.equal(result.success, false);
-  assert.match(result.error, /nothing to redo/i);
+  assert.match(result.error ?? '', /nothing to redo/i);
 });
 
 test('a new action after an undo clears the redo stack', async () => {
@@ -200,7 +232,7 @@ test('a new action after an undo clears the redo stack', async () => {
   const result = await service.redoLast();
 
   assert.equal(result.success, false);
-  assert.match(result.error, /nothing to redo/i);
+  assert.match(result.error ?? '', /nothing to redo/i);
   assert.equal(kernel.store['vm.swappiness'], '60', 'the undone value must stay undone');
 });
 
@@ -215,14 +247,14 @@ test('redo refuses when the value drifted since the undo', async () => {
   const result = await service.redoLast();
 
   assert.equal(result.success, false);
-  assert.match(result.error, /changed since/i);
+  assert.match(result.error ?? '', /changed since/i);
   assert.equal(kernel.store['vm.swappiness'], '42');
 });
 
 test('undo walks back through several actions, newest first', async () => {
   const log = fakeLog([
-    makeEntry({ id: 'a', timestamp: 1000, target: 'vm.swappiness', newValue: '10', preSnapshot: { values: { 'vm.swappiness': '60' } } }),
-    makeEntry({ id: 'b', timestamp: 2000, target: 'vm.dirty_ratio', newValue: '15', preSnapshot: { values: { 'vm.dirty_ratio': '20' } } })
+    makeEntry({ id: 'a', timestamp: 1000, target: 'vm.swappiness', newValue: '10', preSnapshot: { capturedAt: 900, values: { 'vm.swappiness': '60' } } }),
+    makeEntry({ id: 'b', timestamp: 2000, target: 'vm.dirty_ratio', newValue: '15', preSnapshot: { capturedAt: 1900, values: { 'vm.dirty_ratio': '20' } } })
   ]);
   const kernel = fakeKernel({ 'vm.swappiness': '10', 'vm.dirty_ratio': '15' });
   const service = new UndoService({ log, kernel });
@@ -252,12 +284,14 @@ test('undo state survives a restart, because it lives in the log', async () => {
 });
 
 test('a corrupt log warns and reports nothing to undo instead of throwing', async () => {
-  const warnings = [];
-  const brokenLog = {
+  const warnings: string[] = [];
+  const brokenLog: UndoLog = {
     async undoableEntries() { throw new Error('store is corrupt'); },
-    async list() { throw new Error('store is corrupt'); }
+    async list() { throw new Error('store is corrupt'); },
+    async get() { return null; },
+    async update() { return null; },
   };
-  const service = new UndoService({ log: brokenLog, kernel: fakeKernel(), logWarn: m => warnings.push(m) });
+  const service = new UndoService({ log: brokenLog, kernel: fakeKernel(), logWarn: (message) => warnings.push(message) });
 
   const result = await service.undoLast();
 
@@ -294,6 +328,7 @@ test('redo is registered on both surfaces, next to undo', () => {
   const undo = ACTIONS.find(action => action.id === 'undo.last');
 
   assert.ok(redo, 'redo.last must be registered or the palette cannot offer it');
+  assert.ok(undo, 'undo.last must be registered or the palette cannot offer it');
   assert.deepEqual([...redo.surfaces].sort(), ['gui', 'tui']);
   assert.equal(redo.defaultKey, 'Ctrl+Shift+Z');
   // The pair should sit together in the palette rather than drifting apart.

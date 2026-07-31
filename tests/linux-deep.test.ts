@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -40,6 +39,7 @@ test('parseProcStatLine extracts policy and nice', () => {
 
 test('simulateNiceWeight matches CFS table', () => {
   const w = simulateNiceWeight(0);
+  assert.ok(w);
   assert.equal(w.weight, CFS_WEIGHT_TABLE[20].weight);
   assert.equal(w.nice, 20);
 });
@@ -59,8 +59,8 @@ test('scoreSshdConfig flags password authentication', () => {
 test('buildRiskScore aggregates warning features', () => {
   const risk = buildRiskScore([{
     features: {
-      2: { status: 'warning', narrative: 'RT throttle' },
-      29: { status: 'error', narrative: 'SSH weak' },
+      2: { status: 'warning', narrative: 'RT throttle', data: {}, recommendations: [] },
+      29: { status: 'error', narrative: 'SSH weak', data: {}, recommendations: [] },
     },
   }]);
   assert.ok(risk.score >= 20);
@@ -74,7 +74,7 @@ test('classifyWorkload detects memory pressure', () => {
 
 test('explainSnapshotNaturalLanguage matches narratives', () => {
   const out = explainSnapshotNaturalLanguage('throttle', {
-    features: { 2: { status: 'warning', narrative: 'RT throttle observed', data: {} } },
+    features: { 2: { status: 'warning', narrative: 'RT throttle observed', data: {}, recommendations: [] } },
   });
   assert.ok(out.hits.some(h => h.id === 2));
 });
@@ -95,4 +95,23 @@ test('listBySubsystem filters scheduling features', () => {
   const sched = listBySubsystem('scheduling');
   assert.ok(sched.length >= 8);
   assert.ok(sched.every(f => f.subsystem === 'scheduling'));
+});
+
+test('parseFindSuid counts every row rather than truncating the audit', async () => {
+  // The 40-row cap used to live inside this parser, and both call sites used the
+  // returned length as *the count*. That understated the finding on any machine
+  // with more than 40 hits, and made feature 127's `> 80` warning threshold
+  // unreachable — the SUID audit could never escalate, whatever it found.
+  // Each call site slices its own display sample, so the parser must not.
+  const { parseFindSuid } = await import('../branches/shared/linux-deep/hardening-shell-intelligence.js');
+  const lines = Array.from({ length: 95 }, (_, i) => `  row ${i}  `);
+  const rows = parseFindSuid(lines);
+  assert.equal(rows.length, 95, 'parser must not truncate the count');
+  assert.ok(rows.length > 80, 'the escalation threshold must be reachable');
+  assert.equal(rows[0], 'row 0', 'rows are still trimmed');
+});
+
+test('parseFindSuid drops blank lines from find output', async () => {
+  const { parseFindSuid } = await import('../branches/shared/linux-deep/hardening-shell-intelligence.js');
+  assert.deepEqual(parseFindSuid(['a', '', '   ', 'b']), ['a', 'b']);
 });

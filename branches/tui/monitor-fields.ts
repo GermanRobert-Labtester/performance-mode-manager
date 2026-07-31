@@ -1,23 +1,15 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // One builder per System Monitor field. Each returns a self-contained block —
 // a title, its rendered lines, and a one-line summary — which the layouts then
 // arrange however they like. Splitting them out this way is what lets six
 // different layouts reuse the same field logic instead of reimplementing it.
 
 import { formatBytes, formatBytesPerSec, formatUptime, isDefined } from '../shared/format.js';
-import { selectProcesses } from '../shared/process-views.js';
 import { MONITOR_FIELDS } from '../shared/monitor-config.js';
-import { truncate, plainWidth } from './monitor-render.js';
+import { plainWidth } from './monitor-render.js';
+import { cpuDetails, topProcesses } from './monitor-fields-cpu.js';
 
 function block(id, title, lines, summary) {
   return { id, title, lines, summary };
-}
-
-// Names are full command lines, so the program is the basename of the first
-// token — not the last, which is just whatever argument came at the end.
-function programName(commandLine) {
-  const executable = commandLine.trim().split(/\s+/)[0] ?? '?';
-  return executable.split('/').pop() || executable;
 }
 
 function perCoreCpu(stats, ctx) {
@@ -29,10 +21,7 @@ function perCoreCpu(stats, ctx) {
       'cores n/a');
   }
 
-  // Two columns, because a 16-thread machine otherwise pushes everything else
-  // below the fold before the first panel has even finished. But only when they
-  // genuinely fit: a clipped second column loses the digits that matter
-  // ("8.2%" becomes "8."), which is worse than simply stacking the cores.
+  // Two columns when they fit; a clipped second column loses the digits that matter.
   const coreLabel = index => label(`  Core ${String(index).padStart(2)}:`);
   const oneWide = plainWidth(ctx.bar(100, 100, coreLabel(0)));
   const twoColumns = ctx.width >= oneWide * 2 + 4;
@@ -93,36 +82,6 @@ function uptime(stats, ctx) {
   ], `up ${formatUptime(stats.uptime)}, load ${load.one.toFixed(2)}`);
 }
 
-function cpuDetails(stats, ctx) {
-  const { label, dim, reset, theme } = ctx;
-  const cd = stats.cpuDetails || {};
-  const lines = [];
-
-  if (cd.modelName) lines.push(`  ${label('Model:')}    ${ctx.value(truncate(cd.modelName, 55))}`);
-  if (isDefined(cd.coreCount)) lines.push(`  ${label('Cores:')}    ${ctx.value(`${cd.coreCount} logical processors`)}`);
-  if (cd.governor) {
-    const color = cd.governor === 'performance' ? theme.success
-      : cd.governor === 'powersave' ? theme.info : ctx.accent;
-    lines.push(`  ${label('Governor:')} ${color}${cd.governor}${reset}`);
-  }
-  if (isDefined(cd.curFreqMhz)) {
-    const ghz = mhz => (mhz / 1000).toFixed(2);
-    const range = `(min ${cd.minFreqMhz ? ghz(cd.minFreqMhz) : '?'} / max ${cd.maxFreqMhz ? ghz(cd.maxFreqMhz) : '?'} GHz)`;
-    lines.push(`  ${label('Freq:')}     ${ctx.text.header}${ghz(cd.curFreqMhz)} GHz${reset} ${dim}${range}${reset}`);
-  }
-  if (isDefined(cd.turbo)) {
-    lines.push(`  ${label('Turbo:')}    ${cd.turbo
-      ? `${theme.success}ENABLED${reset}`
-      : `${theme.warning}DISABLED${reset}`}`);
-  }
-  if (lines.length === 0) lines.push(`  ${dim}unavailable${reset}`);
-
-  const summary = isDefined(cd.curFreqMhz)
-    ? `${(cd.curFreqMhz / 1000).toFixed(1)}GHz ${cd.governor || ''}`.trim()
-    : 'cpu n/a';
-  return block('cpuDetails', 'CPU Details', lines, summary);
-}
-
 function memDetails(stats, ctx) {
   const { label, dim, reset } = ctx;
   const md = stats.memDetails;
@@ -173,6 +132,13 @@ function allDisks(stats, ctx) {
   return block('allDisks', 'All Filesystems', lines, `${disks.length} filesystems`);
 }
 
+function batteryStatusColor(status: string, theme, dim: string): string {
+  if (status === 'Charging') return theme.success;
+  if (status === 'Full') return theme.info;
+  if (status === 'Discharging') return theme.warning;
+  return dim;
+}
+
 function battery(stats, ctx) {
   const { label, dim, reset, theme } = ctx;
   const bat = stats.battery;
@@ -180,11 +146,7 @@ function battery(stats, ctx) {
     return block('battery', 'Battery', [`  ${dim}No battery detected (desktop system)${reset}`], 'no battery');
   }
 
-  const statusColor =
-    bat.status === 'Charging' ? theme.success :
-    bat.status === 'Full' ? theme.info :
-    bat.status === 'Discharging' ? theme.warning : dim;
-
+  const statusColor = batteryStatusColor(bat.status, theme, dim);
   const lines = [`  ${label('Status:')}   ${statusColor}${bat.status}${reset}`];
   if (isDefined(bat.capacity)) {
     lines.push(ctx.bar(bat.capacity, 100, label('  Charge: ')));
@@ -201,51 +163,6 @@ function battery(stats, ctx) {
 
   const summary = isDefined(bat.capacity) ? `batt ${bat.capacity}% ${bat.status}` : `batt ${bat.status}`;
   return block('battery', 'Battery', lines, summary);
-}
-
-function topProcesses(stats, ctx, { processView }) {
-  const { dim, reset, theme } = ctx;
-  const procs = stats.topProcesses || [];
-  if (procs.length === 0) {
-    return block('topProcesses', 'Top Processes', [`  ${dim}No process data${reset}`], 'no procs');
-  }
-
-  const lines = [];
-  const sections = selectProcesses(procs, processView);
-
-  sections.forEach((section, index) => {
-    if (index > 0) lines.push('');
-    lines.push(`  ${ctx.text.header}${ctx.accent}${section.title}${reset}`);
-    lines.push(
-      `  ${dim}${'PID'.padStart(7)}  ${'USER'.padEnd(10)} ${'NI'.padStart(3)} ` +
-      `${'CPU%'.padStart(5)} ${'MEM%'.padStart(5)} ${'RSS'.padStart(8)}  COMMAND${reset}`
-    );
-    lines.push(`  ${dim}${'─'.repeat(64)}${reset}`);
-
-    section.rows.forEach(p => {
-      const cpuColor = p.cpu > 50 ? theme.error : p.cpu > 20 ? theme.warning : '';
-      // The ranked column earns the accent so it is obvious which number the
-      // list is actually sorted by.
-      const ramColor = section.metric === 'ram' ? ctx.accent : '';
-      const niceColor = section.metric === 'priority' ? ctx.accent : dim;
-      // Real-time processes have no nice value at all; printing their sort
-      // sentinel would be a lie, so they say what they actually are.
-      const nice = p.realtime ? 'RT' : String(p.nice);
-      lines.push(
-        `  ${dim}${String(p.pid).padStart(7)}${reset}  ` +
-        `${(p.user || '?').substring(0, 10).padEnd(10)} ` +
-        `${niceColor}${nice.padStart(3)}${reset} ` +
-        `${cpuColor}${p.cpu.toFixed(1).padStart(5)}${reset} ` +
-        `${p.mem.toFixed(1).padStart(5)} ` +
-        `${ramColor}${formatBytes(p.rss).padStart(8)}${reset}  ` +
-        `${ctx.value(truncate(p.name, 30))}`
-      );
-    });
-  });
-
-  const heaviest = sections[0]?.rows[0];
-  return block('topProcesses', 'Top Processes', lines,
-    heaviest ? `top: ${truncate(programName(heaviest.name), 14)}` : 'procs');
 }
 
 function sysInfo(stats, ctx) {

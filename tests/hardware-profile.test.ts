@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -87,13 +86,13 @@ test('pciVendorToName returns null for an unknown or malformed id', () => {
 
 test('collectHardwareProfile returns a usable profile on this machine', async () => {
   const profile = await collectHardwareProfile();
-  assert.ok(profile.cpuModel?.length > 0, 'CPU model should be readable via os.cpus()');
+  assert.ok((profile.cpuModel?.length ?? 0) > 0, 'CPU model should be readable via os.cpus()');
   assert.ok(profile.cpuCores > 0);
   assert.ok(profile.totalMemoryBytes > 0);
   assert.ok(profile.arch?.length > 0);
   // This runs on real hardware, so the vendor must actually resolve — a null
   // here would mean the compatibility warnings never fire.
-  assert.ok(['amd', 'intel', 'arm'].includes(profile.cpuVendor),
+  assert.ok(['amd', 'intel', 'arm'].includes(profile.cpuVendor ?? ''),
     `expected a real CPU vendor, got ${profile.cpuVendor}`);
 });
 
@@ -134,7 +133,7 @@ test('collectHardwareProfile resolves the GPU vendor from drm sysfs', async () =
 test('collectHardwareProfile ignores drm entries that are not cards', async () => {
   // card0-eDP-1 is a connector and renderD128 is a render node; neither has a
   // device/vendor to read, and treating them as cards would spam failed reads.
-  const seen = [];
+  const seen: string[] = [];
   await collectHardwareProfile({
     readFile: async (file) => {
       seen.push(file);

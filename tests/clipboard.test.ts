@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -7,7 +6,8 @@ import {
   clipboardPayload
 } from '../branches/shared/ui/clipboard.js';
 
-const decodePayload = sequence => {
+const decodePayload = (sequence: string | null): string => {
+  assert.ok(sequence != null, 'expected an OSC 52 sequence, got null');
   // eslint-disable-next-line no-control-regex -- asserting on a real escape sequence
   const match = /^\x1b\]52;c;([A-Za-z0-9+/=]*)\x1b\\$/.exec(sequence);
   assert.ok(match, `not a well-formed OSC 52 sequence: ${JSON.stringify(sequence)}`);
@@ -31,13 +31,13 @@ test('buildOsc52 round-trips non-ASCII text as UTF-8', () => {
 test('buildOsc52 uses the "c" selection so the system clipboard is targeted', () => {
   // 'c' is the CLIPBOARD selection; 'p' would be PRIMARY and would not survive a
   // normal Ctrl+V.
-  assert.ok(buildOsc52('x').startsWith('\x1b]52;c;'));
+  assert.ok(buildOsc52('x')?.startsWith('\x1b]52;c;'));
 });
 
 test('buildOsc52 terminates with ST rather than BEL', () => {
   // Some terminals accept BEL, but ST (ESC backslash) is the portable choice and
   // is what tmux passthrough expects.
-  assert.ok(buildOsc52('x').endsWith('\x1b\\'));
+  assert.ok(buildOsc52('x')?.endsWith('\x1b\\'));
 });
 
 test('buildOsc52 returns null for empty input', () => {
@@ -83,7 +83,7 @@ test('buildOsc52 encodes without Buffer, so the sandboxed renderer can call it',
   // a trap for the first renderer caller, so prove the browser path works.
   const originalBuffer = globalThis.Buffer;
   // eslint-disable-next-line no-global-assign
-  delete globalThis.Buffer;
+  Reflect.deleteProperty(globalThis, 'Buffer');
   try {
     assert.equal(typeof globalThis.Buffer, 'undefined', 'Buffer should be hidden for this test');
     const sequence = buildOsc52('over ssh ✓');
@@ -92,6 +92,7 @@ test('buildOsc52 encodes without Buffer, so the sandboxed renderer can call it',
     const base64 = /^\x1b\]52;c;([A-Za-z0-9+/=]*)\x1b\\$/.exec(sequence)?.[1];
     // Decode with Buffer restored, to prove the btoa path produced valid base64.
     globalThis.Buffer = originalBuffer;
+    assert.ok(base64 !== undefined, 'sequence must carry a base64 payload');
     assert.equal(Buffer.from(base64, 'base64').toString('utf8'), 'over ssh ✓');
   } finally {
     globalThis.Buffer = originalBuffer;

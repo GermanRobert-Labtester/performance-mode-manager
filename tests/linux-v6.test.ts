@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -112,7 +111,12 @@ test('collectKioskClassroomIntelligence returns features 191–200', async () =>
 });
 
 test('getLinuxV6Snapshot returns 200 features and catalog', async () => {
-  const snap = await getLinuxV6Snapshot();
+  const snap = await getLinuxV6Snapshot() as {
+    featureCount: number;
+    catalog: { total: number; implemented: number };
+    crossSubsystem?: { health?: unknown };
+    modules: unknown[];
+  };
   assert.equal(snap.featureCount, 200);
   assert.equal(snap.catalog.total, 200);
   assert.equal(snap.catalog.implemented, 200);
@@ -148,5 +152,5 @@ test('linuxV6RiskRule emits when peripherals warning', () => {
     },
   });
   assert.ok(findings.length >= 1);
-  assert.equal(findings[0].suggestedFix.target, 'nav.linuxV6');
+  assert.equal(findings[0].suggestedFix?.target, 'nav.linuxV6');
 });

@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -35,13 +34,13 @@ test('action ids are unique', () => {
 
 test('the registry is frozen so no consumer can mutate shared state', () => {
   assert.ok(Object.isFrozen(ACTIONS));
-  assert.throws(() => { ACTIONS.push({}); });
+  assert.throws(() => { Reflect.apply(Array.prototype.push, ACTIONS, [{}]); });
   for (const action of ACTIONS) assert.ok(Object.isFrozen(action), `${action.id} not frozen`);
 });
 
 test('allActions returns a defensive copy', () => {
   const first = allActions();
-  first.push({ id: 'bogus.action' });
+  first.length = 0;
   assert.equal(allActions().length, ACTIONS.length);
 });
 
@@ -74,6 +73,7 @@ test('actionsForScope filters by scope and surface together', () => {
 
 test('actionsForScope includes global actions in every scope', () => {
   const paletteAction = actionById('palette.open');
+  assert.ok(paletteAction);
   assert.equal(paletteAction.scope, 'global');
   for (const scope of SCOPES) {
     if (scope === 'global') continue;

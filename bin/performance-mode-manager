@@ -1,8 +1,40 @@
 #!/usr/bin/env bash
 
-set -euo pipefail
+# pipefail matters here: the app runs through a `tee`, so without it the
+# pipeline would report tee's success and swallow a failed launch.
+set -uo pipefail
 
 SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 PROJECT_DIR="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
 
-exec npm --prefix "$PROJECT_DIR" start
+# The desktop entry runs with Terminal=false, so npm's output goes nowhere the
+# user can see it. `npm start` compiles before launching, which means a
+# TypeScript error made a double-click look like nothing happened at all.
+LAUNCH_LOG="$(mktemp -t performance-mode-manager-launch-XXXXXX.log)"
+trap 'rm -f "$LAUNCH_LOG"' EXIT
+
+report_failure() {
+    local message="Performance Mode Manager failed to start. Details: $1"
+    # Prefer a dialog, since this path exists precisely because there is no
+    # terminal to read. notify-send is the fallback for minimal sessions.
+    if command -v kdialog &> /dev/null; then
+        kdialog --title "Performance Mode Manager" --error "$message"
+    elif command -v zenity &> /dev/null; then
+        zenity --error --title="Performance Mode Manager" --text="$message"
+    elif command -v notify-send &> /dev/null; then
+        notify-send --urgency=critical "Performance Mode Manager" "$message"
+    fi
+    printf '%s\n' "$message" >&2
+}
+
+if ! npm --prefix "$PROJECT_DIR" start 2>&1 | tee "$LAUNCH_LOG"; then
+    # Keep a copy when the log is the thing being pointed at; the trap clears
+    # the working file either way.
+    kept_log="${LAUNCH_LOG%.log}-failed.log"
+    if cp "$LAUNCH_LOG" "$kept_log" 2>/dev/null; then
+        report_failure "$kept_log"
+    else
+        report_failure 'see the session journal'
+    fi
+    exit 1
+fi

@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -9,7 +8,7 @@ import {
   asCustomProfile,
   asSchedulerTunableValue,
   asDependencyId,
-  ipcError
+  ipcError,
 } from '../branches/shared/ipc-validate.js';
 
 test('asServiceName accepts only allow-listed services', () => {
@@ -24,6 +23,7 @@ test('asServiceName accepts only allow-listed services', () => {
 test('asPid rejects invalid process ids', () => {
   assert.equal(asPid(0), null);
   assert.equal(asPid(1), null);
+  assert.equal(asPid(2), null); // kthreadd
   assert.equal(asPid(-3), null);
   assert.equal(asPid('nope'), null);
   assert.equal(asPid(42), 42);

@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -121,6 +120,7 @@ test('comprehensive: asNetworkSysctlEntries validates known sysctl keys', () => 
     { key: 'net.core.rmem_max', value: '16777216' },
     { key: 'net.ipv4.tcp_fastopen', value: '3' },
   ]);
+  assert.ok(entries);
   assert.equal(entries.length, 2);
   assert.equal(entries[0].key, 'net.core.rmem_max');
 });
@@ -135,12 +135,14 @@ test('comprehensive: asIntelligenceFix validates applyIoScheduler params', () =>
     type: 'applyIoScheduler',
     params: { device: 'nvme0n1', scheduler: 'bfq' },
   });
+  assert.ok(fix);
   assert.equal(fix.type, 'applyIoScheduler');
   assert.equal(fix.params.scheduler, 'bfq');
 });
 
 test('comprehensive: asIntelligenceFix validates maskService params', () => {
   const fix = asIntelligenceFix({ type: 'maskService', params: { name: 'dnf-makecache' } });
+  assert.ok(fix);
   assert.equal(fix.params.name, 'dnf-makecache');
 });
 
@@ -149,11 +151,13 @@ test('comprehensive: asIntelligenceFix validates applyNetworkSysctl params', () 
     type: 'applyNetworkSysctl',
     params: { entries: [{ key: 'net.core.somaxconn', value: '4096' }] },
   });
-  assert.equal(fix.params.entries[0].value, '4096');
+  assert.ok(fix);
+  assert.deepEqual(fix.params.entries, [{ key: 'net.core.somaxconn', value: '4096' }]);
 });
 
 test('comprehensive: asIntelligenceFix validates setEpp params', () => {
   const fix = asIntelligenceFix({ type: 'setEpp', params: { value: 'performance' } });
+  assert.ok(fix);
   assert.equal(fix.params.value, 'performance');
 });
 
@@ -162,13 +166,14 @@ test('comprehensive: asIntelligenceFix validates setCgroupLimits params', () => 
     type: 'setCgroupLimits',
     params: { pid: 42, cpuCores: 2, memoryMb: 512 },
   });
+  assert.ok(fix);
   assert.equal(fix.params.pid, 42);
   assert.equal(fix.params.cpuCores, 2);
 });
 
 test('comprehensive: asIntelligenceFix accepts zero-param fixes', () => {
-  assert.equal(asIntelligenceFix({ type: 'applyZramVmTuning' }).type, 'applyZramVmTuning');
-  assert.equal(asIntelligenceFix({ type: 'disableZswap' }).type, 'disableZswap');
+  assert.equal(asIntelligenceFix({ type: 'applyZramVmTuning' })?.type, 'applyZramVmTuning');
+  assert.equal(asIntelligenceFix({ type: 'disableZswap' })?.type, 'disableZswap');
 });
 
 test('comprehensive: asIntelligenceFix rejects unknown fix types', () => {
@@ -244,6 +249,7 @@ test('comprehensive: asPsiTrigger builds a normalized trigger', () => {
     action: 'notify',
     cooldownSec: 120,
   });
+  assert.ok(trigger);
   assert.equal(trigger.resource, 'io');
   assert.equal(trigger.cooldownSec, 120);
   assert.equal(trigger.enabled, true);
@@ -262,6 +268,7 @@ test('comprehensive: asPsiTrigger defaults unknown actions to notify', () => {
     thresholdPct: 80,
     action: 'not-real',
   });
+  assert.ok(trigger);
   assert.equal(trigger.action, 'notify');
 });
 
@@ -270,6 +277,7 @@ test('comprehensive: asPsiTriggers accepts bounded trigger arrays', () => {
     { id: 'a', resource: 'cpu', metric: 'some', thresholdPct: 10 },
     { id: 'b', resource: 'io', metric: 'full', thresholdPct: 20 },
   ]);
+  assert.ok(triggers);
   assert.equal(triggers.length, 2);
 });
 
@@ -326,6 +334,8 @@ test('comprehensive: asCpulimitPercent and asWatchdogDuration validate shapes', 
   assert.equal(asCpulimitPercent(0), null);
   assert.equal(asWatchdogDuration('30s'), '30s');
   assert.equal(asWatchdogDuration('forever'), null);
+  assert.equal(asWatchdogDuration('infinity'), null);
+  assert.equal(asWatchdogDuration('0'), null);
 });
 
 // ── System health IPC (7) ───────────────────────────────────────────────────
@@ -354,6 +364,7 @@ test('comprehensive: asPackageCacheCategory allowlists package managers', () => 
 
 test('comprehensive: asCoredumpConfPatch accepts allowed keys only', () => {
   const patch = asCoredumpConfPatch({ ProcessSizeMax: '2G', KeepFree: '1G' });
+  assert.ok(patch);
   assert.equal(patch.ProcessSizeMax, '2G');
   assert.equal(patch.KeepFree, '1G');
 });
@@ -411,6 +422,7 @@ test('comprehensive: asFwupdDeviceId validates hex device ids', () => {
 
 test('comprehensive: asFwupdDeviceIds validates bounded id batches', () => {
   const ids = asFwupdDeviceIds(['a'.repeat(32), 'b'.repeat(32)]);
+  assert.ok(ids);
   assert.equal(ids.length, 2);
   assert.equal(asFwupdDeviceIds([]), null);
 });
@@ -462,6 +474,7 @@ test('comprehensive: asKdeTheme sanitizes KDE token payload for CSS use', () => 
       evil: 'red',
     },
   });
+  assert.ok(theme);
   assert.equal(theme.dark, true);
   assert.equal(theme.tokens['bg-primary'], '#1e1e2e');
   assert.equal(theme.tokens.evil, undefined);
@@ -485,7 +498,7 @@ test('comprehensive: safeJsonParseObject rejects arrays and primitives', () => {
 });
 
 test('comprehensive: safeJsonStringify falls back when serialization fails', () => {
-  const circular = {};
+  const circular: { self?: unknown } = {};
   circular.self = circular;
   assert.equal(safeJsonStringify(circular, '[]'), '[]');
 });
@@ -504,7 +517,7 @@ test('comprehensive: readJsonFileSync parses valid JSON files', () => {
 });
 
 test('comprehensive: forEachSafe continues after per-item failures', () => {
-  const seen = [];
+  const seen: number[] = [];
   const handled = forEachSafe([1, 2, 3], (n) => {
     if (n === 2) throw new Error('skip');
     seen.push(n);
@@ -514,7 +527,7 @@ test('comprehensive: forEachSafe continues after per-item failures', () => {
 });
 
 test('comprehensive: mapSafe skips null entries by default', () => {
-  const out = mapSafe([1, null, 3], n => n * 2);
+  const out = mapSafe([1, null, 3], n => (n ?? 0) * 2);
   assert.deepEqual(out, [2, 6]);
 });
 
@@ -685,7 +698,7 @@ test('comprehensive: mapPool respects concurrency limit', async () => {
 
 test('comprehensive: coalesceAsync withTimeout createBatcher and WeakValue work together', async () => {
   let calls = 0;
-  const fn = coalesceAsync(async (x) => {
+  const fn = coalesceAsync(async (x: number) => {
     calls += 1;
     return x + 1;
   }, { waitMs: 5 });
@@ -696,7 +709,7 @@ test('comprehensive: coalesceAsync withTimeout createBatcher and WeakValue work 
 
   await assert.rejects(withTimeout(new Promise(() => {}), 20, 'slow'), /timed out/);
 
-  const batches = [];
+  const batches: unknown[] = [];
   const batcher = createBatcher(async (items) => { batches.push(items); }, { maxWaitMs: 5, maxSize: 2 });
   batcher.push(1);
   batcher.push(2);

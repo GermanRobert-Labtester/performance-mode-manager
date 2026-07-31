@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // TUI screen mixin: kernelparams
 import { sensitiveAuth } from '../../shared/tuning/sensitive-auth.js';
 import {

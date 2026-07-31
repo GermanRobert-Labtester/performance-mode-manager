@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { correlateAtPoint, correlateSeriesSpikes } from '../branches/shared/monitoring/correlate.js';
@@ -44,5 +43,5 @@ test('correlateSeriesSpikes finds spikes and attaches correlation', () => {
     { timestamp: baseTs + 900, message: 'Memory PSI 0.1→0.8%', comm: 'kernel' },
   ], { threshold: 20 });
   assert.equal(spikes.length, 1);
-  assert.ok(spikes[0].correlation.events.length >= 1);
+  assert.ok(spikes[0]?.correlation.events.length >= 1);
 });

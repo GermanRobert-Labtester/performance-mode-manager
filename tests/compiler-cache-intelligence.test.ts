@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { adviseCcache, parseCcacheStats } from '../branches/shared/monitoring/compiler-cache-intelligence.js';

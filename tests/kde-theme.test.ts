@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // Covers the main-process half of KDE colour-scheme sync: locating
 // kdeglobals, reading it defensively, debouncing KDE's multi-write update,
 // and validating the payload before it crosses IPC into a style attribute.
@@ -11,6 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { kdeGlobalsPath, readKdeTheme, createKdeThemeSource } from '../branches/shared/ui/kde-theme-source.js';
+import type { KdeTheme } from '../branches/shared/ui/kde-colors.js';
 import { asKdeTheme } from '../branches/shared/ipc-validators/theme.js';
 
 const BREEZE_DARK = `[Colors:View]
@@ -36,7 +36,7 @@ ColorScheme=BreezeLight
 // Must await `fn` before the finally: without it the directory is removed
 // while the async body is still mid-read, and every "returns null" case
 // below passes for the wrong reason.
-async function withTempDir(fn) {
+async function withTempDir(fn: (dir: string) => Promise<unknown>) {
   const dir = mkdtempSync(path.join(tmpdir(), 'pmm-kde-'));
   try {
     return await fn(dir);
@@ -45,7 +45,7 @@ async function withTempDir(fn) {
   }
 }
 
-const settle = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const settle = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 // --- Locating kdeglobals ---------------------------------------------------
 
@@ -73,6 +73,7 @@ test('readKdeTheme parses a real kdeglobals body', async () => {
     const filePath = path.join(dir, 'kdeglobals');
     writeFileSync(filePath, BREEZE_DARK);
     const theme = await readKdeTheme({ fsPromises, filePath });
+    assert.ok(theme);
     assert.equal(theme.dark, true);
     assert.equal(theme.tokens['bg-primary'], '#1b1d1e');
     assert.equal(theme.tokens.primary, '#3daee9');
@@ -118,7 +119,7 @@ test('a colour-scheme change is delivered to onChange', async () => {
   await withTempDir(async (dir) => {
     const filePath = path.join(dir, 'kdeglobals');
     writeFileSync(filePath, BREEZE_DARK);
-    const seen = [];
+    const seen: KdeTheme[] = [];
     const source = createKdeThemeSource({
       fs, fsPromises, filePath, debounceMs: 10, onChange: theme => seen.push(theme)
     });
@@ -138,7 +139,7 @@ test('KDE\'s burst of rewrites collapses into a single onChange', async () => {
   await withTempDir(async (dir) => {
     const filePath = path.join(dir, 'kdeglobals');
     writeFileSync(filePath, BREEZE_DARK);
-    const seen = [];
+    const seen: KdeTheme[] = [];
     const source = createKdeThemeSource({
       fs, fsPromises, filePath, debounceMs: 40, onChange: theme => seen.push(theme)
     });
@@ -163,7 +164,7 @@ test('an atomic rename-replace still delivers the new scheme', async () => {
   await withTempDir(async (dir) => {
     const filePath = path.join(dir, 'kdeglobals');
     writeFileSync(filePath, BREEZE_DARK);
-    const seen = [];
+    const seen: KdeTheme[] = [];
     const source = createKdeThemeSource({
       fs, fsPromises, filePath, debounceMs: 10, onChange: theme => seen.push(theme)
     });
@@ -188,7 +189,7 @@ test('an unparseable rewrite is ignored rather than pushed', async () => {
   await withTempDir(async (dir) => {
     const filePath = path.join(dir, 'kdeglobals');
     writeFileSync(filePath, BREEZE_DARK);
-    const seen = [];
+    const seen: KdeTheme[] = [];
     const source = createKdeThemeSource({
       fs, fsPromises, filePath, debounceMs: 10, onChange: theme => seen.push(theme)
     });
@@ -218,7 +219,7 @@ test('stop() silences further updates', async () => {
   await withTempDir(async (dir) => {
     const filePath = path.join(dir, 'kdeglobals');
     writeFileSync(filePath, BREEZE_DARK);
-    const seen = [];
+    const seen: KdeTheme[] = [];
     const source = createKdeThemeSource({
       fs, fsPromises, filePath, debounceMs: 10, onChange: theme => seen.push(theme)
     });
@@ -242,6 +243,7 @@ test('asKdeTheme drops tokens outside the semantic allowlist', () => {
     dark: true,
     tokens: { 'bg-primary': '#1b1d1e', 'made-up': '#ffffff' }
   });
+  assert.ok(theme);
   assert.deepEqual(Object.keys(theme.tokens), ['bg-primary']);
 });
 
@@ -251,6 +253,7 @@ test('asKdeTheme rejects a token value that is not a literal hex colour', () => 
   // no business reaching CSS.
   for (const bad of ['red', 'var(--x)', 'url(http://x)', '#fff', '#1b1d1e;color:red', '#1b1d1g', '']) {
     const theme = asKdeTheme({ dark: true, tokens: { 'bg-primary': '#000000', primary: bad } });
+    assert.ok(theme);
     assert.equal(theme.tokens.primary, undefined, `"${bad}" must not survive validation`);
   }
 });
@@ -268,6 +271,7 @@ test('asKdeTheme rejects malformed payload shapes', () => {
 
 test('asKdeTheme ignores a prototype-pollution attempt in tokens', () => {
   const theme = asKdeTheme(JSON.parse('{"dark":true,"tokens":{"bg-primary":"#000000","__proto__":{"polluted":true}}}'));
+  assert.ok(theme);
   assert.deepEqual(Object.keys(theme.tokens), ['bg-primary']);
-  assert.equal({}.polluted, undefined);
+  assert.equal(Object.hasOwn({}, 'polluted'), false);
 });

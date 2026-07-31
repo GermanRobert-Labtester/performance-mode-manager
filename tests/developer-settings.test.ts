@@ -1,4 +1,3 @@
-// @ts-nocheck
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -39,10 +38,10 @@ test('session policy defaults to 15s per-tab', () => {
 
 test('app-wide grays out 45s and 1m presets', () => {
   const presets = listSudoCachePresets({ appWide: true });
-  assert.equal(presets.find((p) => p.id === '15s').disabled, false);
-  assert.equal(presets.find((p) => p.id === '30s').disabled, false);
-  assert.equal(presets.find((p) => p.id === '45s').disabled, true);
-  assert.equal(presets.find((p) => p.id === '60s').disabled, true);
+  assert.equal(presets.find((p) => p.id === '15s')?.disabled, false);
+  assert.equal(presets.find((p) => p.id === '30s')?.disabled, false);
+  assert.equal(presets.find((p) => p.id === '45s')?.disabled, true);
+  assert.equal(presets.find((p) => p.id === '60s')?.disabled, true);
 });
 
 test('authStepsToRaiseCache for high risk durations', () => {

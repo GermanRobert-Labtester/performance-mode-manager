@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 /**
  * Pure parser / classifier matrix — table-driven edge cases for V4/V5 helpers.
  * No I/O; fails fast on logic bugs in classification and parsing.
@@ -112,7 +111,7 @@ test('buildChronyPhcHybridConfig embeds iface and phc', () => {
 });
 
 // --- TLS ---
-const URGENCY_CASES = [
+const URGENCY_CASES: ReadonlyArray<readonly [number | null, string]> = [
   [-1, 'expired'], [0, 'critical'], [1, 'critical'], [7, 'high'],
   [14, 'elevated'], [30, 'watch'], [45, 'ok'], [null, 'unknown'],
 ];
@@ -136,7 +135,7 @@ test('keyPermissionRisk accepts 600', () => {
 
 test('parseOpensslX509 days remaining positive for far future', () => {
   const c = parseOpensslX509('subject=CN = x\nissuer=CN = y\nnotAfter=Dec 31 23:59:59 2099 GMT\n');
-  assert.ok(c.daysRemaining > 100);
+  assert.ok((c.daysRemaining ?? 0) > 100);
 });
 
 test('parseCertbotCertificates extracts domains', () => {
@@ -155,7 +154,7 @@ test('parseNetworkdUnit bond', () => {
 test('buildVlanNetdev rejects invalid id', () => {
   assert.ok(buildVlanNetdev('v', 'eth0', 0).error);
   assert.ok(buildVlanNetdev('v', 'eth0', 4095).error);
-  assert.ok(buildVlanNetdev('vlan10', 'eth0', 10).content.includes('Kind=vlan'));
+  assert.ok(buildVlanNetdev('vlan10', 'eth0', 10).content?.includes('Kind=vlan'));
 });
 
 test('parseBondProc detects LACP', () => {
@@ -173,7 +172,7 @@ test('parseNetworkctl rows', () => {
 test('parseWgShow peers', () => {
   const peers = parseWgShow('interface: wg0\npeer: ABC\n  endpoint: 1.2.3.4:51820\n  allowed ips: 10.0.0.0/24\n');
   assert.equal(peers[0].publicKey, 'ABC');
-  assert.ok(peers[0].endpoint.includes('1.2.3.4'));
+  assert.ok(peers[0].endpoint?.includes('1.2.3.4'));
 });
 
 test('buildTopology produces nodes', () => {
@@ -236,7 +235,10 @@ test('parseLsmList', () => {
   assert.deepEqual(parseLsmList('landlock,capability,yama'), ['landlock', 'capability', 'yama']);
 });
 
-for (const [val, meaning] of [[0, /classic/i], [1, /restricted/i], [2, /admin/i], [3, /disabled/i]]) {
+const YAMA_CASES: ReadonlyArray<readonly [number, RegExp]> = [
+  [0, /classic/i], [1, /restricted/i], [2, /admin/i], [3, /disabled/i],
+];
+for (const [val, meaning] of YAMA_CASES) {
   test(`yamaScopeMeaning(${val})`, () => {
     assert.match(yamaScopeMeaning(String(val)).meaning, meaning);
   });
@@ -268,7 +270,10 @@ test('parseBpftoolMap ringbuf', () => {
 });
 
 test('verifierBudget ranks by xlated', () => {
-  const b = verifierBudget([{ id: 1, xlated: 100 }, { id: 2, xlated: 900 }]);
+  const b = verifierBudget([
+    { id: 1, type: 'kprobe', name: 'small', xlated: 100, jited: null, hasBtf: false },
+    { id: 2, type: 'kprobe', name: 'large', xlated: 900, jited: null, hasBtf: false },
+  ]);
   assert.equal(b.top[0].id, 2);
 });
 
@@ -370,7 +375,15 @@ test('explainV5Query empty tokens', () => {
 test('deriveSignalsFromSnapshots collects warnings', () => {
   const sig = deriveSignalsFromSnapshots([{
     moduleKey: 'usb',
-    features: { 63: { status: 'warning', narrative: 'reset storm' } },
+    available: true,
+    features: {
+      63: {
+        status: 'warning',
+        data: { resets: 3 },
+        narrative: 'reset storm',
+        recommendations: ['Inspect the USB topology'],
+      },
+    },
   }]);
   assert.equal(sig.length, 1);
   assert.equal(sig[0].id, 63);

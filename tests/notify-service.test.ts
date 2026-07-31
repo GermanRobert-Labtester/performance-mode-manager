@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // Task 9: desktop notifications.
 //
 // The thing worth testing is the *routing decision*, not the D-Bus call. The
@@ -13,19 +12,32 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chooseRoute, escapeNotificationBody, NotifyService } from '../branches/shared/monitoring/notify-service.js';
+import {
+  chooseRoute, escapeNotificationBody, NotifyService,
+  type DesktopNotificationPayload, type JournalNotificationPayload
+} from '../branches/shared/monitoring/notify-service.js';
 
 function fakeTransports() {
-  const desktop = { sent: [], supported: true, show: async n => { desktop.sent.push(n); } };
-  const journald = { sent: [], write: async n => { journald.sent.push(n); } };
+  const desktop = {
+    sent: [] as DesktopNotificationPayload[],
+    supported: true,
+    show: async (n: DesktopNotificationPayload) => { desktop.sent.push(n); }
+  };
+  const journald = {
+    sent: [] as JournalNotificationPayload[],
+    write: async (n: JournalNotificationPayload) => { journald.sent.push(n); }
+  };
   return { desktop, journald };
 }
 
 // --- routing ----------------------------------------------------------------
 
-test('a GUI session with a display gets a desktop notification', () => {
-  assert.equal(chooseRoute({ hasDesktop: true, env: { WAYLAND_DISPLAY: 'wayland-0' } }), 'desktop');
-  assert.equal(chooseRoute({ hasDesktop: true, env: { DISPLAY: ':0' } }), 'desktop');
+test('a GUI session with a display and session bus gets a desktop notification', () => {
+  const dbus = { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/tmp/bus' };
+  assert.equal(chooseRoute({ hasDesktop: true, env: { WAYLAND_DISPLAY: 'wayland-0', ...dbus } }), 'desktop');
+  assert.equal(chooseRoute({ hasDesktop: true, env: { DISPLAY: ':0', ...dbus } }), 'desktop');
+  // Display without DBus falls back to journald (silent notify otherwise).
+  assert.equal(chooseRoute({ hasDesktop: true, env: { WAYLAND_DISPLAY: 'wayland-0' } }), 'journald');
 });
 
 test('no display means journald, however capable the transport claims to be', () => {
@@ -39,13 +51,13 @@ test('no display means journald, however capable the transport claims to be', ()
 test('no notification daemon means journald, not silence', () => {
   // Notification.isSupported() is false when there is no daemon to talk to.
   // The event still happened and still belongs in the log.
-  assert.equal(chooseRoute({ hasDesktop: false, env: { WAYLAND_DISPLAY: 'wayland-0' } }), 'journald');
+  assert.equal(chooseRoute({ hasDesktop: false, env: { WAYLAND_DISPLAY: 'wayland-0', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/tmp/bus' } }), 'journald');
 });
 
 test('a TUI on the local desktop still routes to journald', () => {
   // A terminal app has no business raising desktop toasts: it has a screen of
   // its own to say things on, and the notification would outlive the process.
-  assert.equal(chooseRoute({ hasDesktop: false, env: { DISPLAY: ':0' } }), 'journald');
+  assert.equal(chooseRoute({ hasDesktop: false, env: { DISPLAY: ':0', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/tmp/bus' } }), 'journald');
 });
 
 // --- escaping ---------------------------------------------------------------
@@ -55,7 +67,8 @@ test('markup in a message body is escaped, not rendered', () => {
   // markup. The text here is not ours — it is a unit name, a process command
   // line, a journal line — so a `<b>` in it must display, not take effect.
   assert.equal(escapeNotificationBody('a < b & c > d'), 'a &lt; b &amp; c &gt; d');
-  assert.equal(escapeNotificationBody('<b>throttled</b>'), '&lt;b&gt;throttled&lt;/b&gt;');
+  // Slash is escaped too (shared html-escape helper / XSS hardening).
+  assert.equal(escapeNotificationBody('<b>throttled</b>'), '&lt;b&gt;throttled&lt;&#x2F;b&gt;');
 });
 
 test('escaping is ampersand-first, so an escape cannot be double-escaped', () => {
@@ -72,7 +85,7 @@ test('a non-string body does not throw on its way to a notification', () => {
 
 test('a desktop notification carries its title, escaped body and action', async () => {
   const { desktop, journald } = fakeTransports();
-  const service = new NotifyService({ desktop, journald, env: { WAYLAND_DISPLAY: 'wayland-0' } });
+  const service = new NotifyService({ desktop, journald, env: { WAYLAND_DISPLAY: 'wayland-0', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/tmp/bus' } });
 
   await service.notify({ title: 'CPU throttling', body: '90°C > 85°C', actionLabel: 'View Details' });
 
@@ -101,7 +114,7 @@ test('do not disturb suppresses the desktop toast but never the log', async () =
   const { desktop, journald } = fakeTransports();
   const service = new NotifyService({
     desktop, journald,
-    env: { WAYLAND_DISPLAY: 'wayland-0' },
+    env: { WAYLAND_DISPLAY: 'wayland-0', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/tmp/bus' },
     isDoNotDisturb: () => true
   });
 
@@ -117,7 +130,7 @@ test('a critical notification pierces do not disturb', async () => {
   const { journald } = fakeTransports();
   const service = new NotifyService({
     desktop, journald,
-    env: { WAYLAND_DISPLAY: 'wayland-0' },
+    env: { WAYLAND_DISPLAY: 'wayland-0', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/tmp/bus' },
     isDoNotDisturb: () => true
   });
 
@@ -130,12 +143,12 @@ test('a failing transport is logged and swallowed, not thrown at the caller', as
   // Callers are event handlers — a PSI trigger, a thermal watcher. A notify
   // that throws would take the monitoring down with it, which is exactly
   // backwards.
-  const warnings = [];
+  const warnings: string[] = [];
   const service = new NotifyService({
     desktop: { supported: true, show: async () => { throw new Error('no session bus'); } },
     journald: { write: async () => {} },
-    env: { WAYLAND_DISPLAY: 'wayland-0' },
-    logWarn: message => warnings.push(message)
+    env: { WAYLAND_DISPLAY: 'wayland-0', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/tmp/bus' },
+    logWarn: (message: string) => warnings.push(message)
   });
 
   await assert.doesNotReject(() => service.notify({ title: 'x', body: 'y' }));
@@ -145,7 +158,7 @@ test('a failing transport is logged and swallowed, not thrown at the caller', as
 
 test('a notification with no title is refused rather than posted blank', async () => {
   const { desktop, journald } = fakeTransports();
-  const service = new NotifyService({ desktop, journald, env: { DISPLAY: ':0' } });
+  const service = new NotifyService({ desktop, journald, env: { DISPLAY: ':0', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/tmp/bus' } });
 
   const result = await service.notify({ body: 'something happened' });
 

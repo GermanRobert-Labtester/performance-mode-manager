@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -37,13 +36,16 @@ test('parseCronLine keeps full command for user crontab spool (no user column)',
 
 test('cronScheduleToOnCalendar preserves weekday and monthly day', () => {
   const weekly = parseCronLine('0 2 * * 1 root /bin/true', '/etc/crontab:2');
+  assert.ok(weekly);
   assert.equal(cronScheduleToOnCalendar(weekly), 'OnCalendar=Mon *-*-* 02:00:00');
   const monthly = parseCronLine('0 2 1 * * root /bin/true', '/etc/crontab:3');
+  assert.ok(monthly);
   assert.equal(cronScheduleToOnCalendar(monthly), 'OnCalendar=*-*-01 02:00:00');
 });
 
 test('buildCronMigrationUnits emits service and timer units', () => {
   const entry = parseCronLine('*/15 * * * * root /usr/local/bin/backup.sh', '/etc/crontab:0');
+  assert.ok(entry);
   const units = buildCronMigrationUnits(entry, 0);
   assert.match(units.service, /\[Service\]/);
   assert.match(units.timer, /RandomizedDelaySec=90/);

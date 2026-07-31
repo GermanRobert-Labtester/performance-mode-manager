@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -45,8 +44,9 @@ test('parseNumactlHardware marks single node as not relevant', () => {
 
 test('recommendRealtimePolicy suggests SCHED_FIFO for audio processes', () => {
   const rec = recommendRealtimePolicy({ pid: 42, comm: 'pipewire', isAudio: true }, 'audio');
+  assert.ok(rec);
   assert.equal(rec.suggested, 'SCHED_FIFO');
-  assert.match(rec.command, /chrt -f -p 80 42/);
+  assert.match(rec.command ?? '', /chrt -f -p 80 42/);
 });
 
 test('recommendIoScheduler picks none for mixed NVMe desktop', () => {

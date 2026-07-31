@@ -25,8 +25,8 @@ npm run start:tui   # Terminal UI
 
 ```
 branches/
-├── shared/   # monitor-service, tuning-service, diagnosis-service, apply-fix.js
-├── gui/      # Electron (main.js, gui-renderer.js, enhanced-index.html)
+├── shared/   # typed monitoring, tuning, diagnosis, and fix orchestration
+├── gui/      # Electron TypeScript (main.ts, preload.cts, gui-renderer.ts) + static HTML/CSS
 └── tui/      # Terminal UI (TypeScript: tui-app.ts via tsx)
 ```
 

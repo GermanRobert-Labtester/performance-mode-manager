@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // Task 10: one risk vocabulary, shown the same way in both frontends.
 //
 // The point of this task is that the two confirmations cannot drift. Today the
@@ -73,7 +72,8 @@ test('extreme-performance is high risk, which is why it is confirmed at all', ()
 test('both frontends render the risk from this module rather than their own words', () => {
   // The regression guard. The two confirmations are written out separately, and
   // the only thing stopping them drifting is that both read the label from here.
-  const gui = readFileSync(new URL('../branches/gui/gui-renderer.js', import.meta.url), 'utf8');
+  // BLOAT-01: GUI confirm lives in controllers/gui-modals.ts; TUI still in tui-app.ts.
+  const gui = readFileSync(new URL('../branches/gui/controllers/gui-modals.ts', import.meta.url), 'utf8');
   const tui = readFileSync(new URL('../branches/tui/tui-app.ts', import.meta.url), 'utf8');
 
   for (const [surface, source] of [['GUI', gui], ['TUI', tui]]) {

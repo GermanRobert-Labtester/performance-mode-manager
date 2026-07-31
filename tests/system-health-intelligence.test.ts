@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -14,6 +13,7 @@ import {
   analyzeServiceRestartPolicy,
   categorizeKernelMessages,
   buildMotdHealthScript,
+  parseSmartctlSummary,
 } from '../branches/shared/monitoring/system-health-intelligence.js';
 
 test('parseResolvectlStatistics computes hit rate and flags multi-upstream', () => {
@@ -49,6 +49,11 @@ test('parseNvmeSmartLog warns on high percentage used', () => {
   assert.equal(log.level, 'warning');
 });
 
+test('SMART parsers represent missing counters as null instead of NaN', () => {
+  assert.equal(parseNvmeSmartLog('temperature unavailable').percentageUsed, null);
+  assert.equal(parseSmartctlSummary('SMART support is unavailable').powerOnHours, null);
+});
+
 test('parseLogrotateFile flags excessive retention', () => {
   const cfg = parseLogrotateFile('chatty', 'rotate 400\ndaily\n');
   assert.ok(cfg.issues.some(i => /retention/i.test(i)));
@@ -56,6 +61,7 @@ test('parseLogrotateFile flags excessive retention', () => {
 
 test('parseEnvironmentLine reads export assignments', () => {
   const row = parseEnvironmentLine('export MOZ_ENABLE_WAYLAND=1', '/etc/profile.d/moz.sh');
+  assert.ok(row);
   assert.equal(row.name, 'MOZ_ENABLE_WAYLAND');
 });
 
@@ -67,7 +73,7 @@ test('recommendDnsOverTls returns provider DNS', () => {
 test('analyzeServiceRestartPolicy flags critical services without restart', () => {
   const audit = analyzeServiceRestartPolicy('pipewire.service', { Restart: 'no' });
   assert.ok(audit.issues.length > 0);
-  assert.equal(audit.recommendation.Restart, 'on-failure');
+  assert.equal(audit.recommendation?.Restart, 'on-failure');
 });
 
 test('categorizeKernelMessages matches known patterns', () => {

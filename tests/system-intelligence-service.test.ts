@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SystemIntelligenceService } from '../branches/shared/monitoring/system-intelligence-service.js';
@@ -15,7 +14,7 @@ test('getBootIntelligence captures systemd-analyze when available', async () => 
   const service = new SystemIntelligenceService({ historyFile: '/tmp/pmm-boot-history-test.json' });
   const boot = await service.getBootIntelligence({ recordSnapshot: false });
   if (boot.available) {
-    assert.ok(boot.snapshot?.timing?.totalSec > 0);
+    assert.ok((boot.snapshot?.timing?.totalSec ?? 0) > 0);
     assert.ok(Array.isArray(boot.snapshot?.blame));
   } else {
     assert.ok(boot.reason);

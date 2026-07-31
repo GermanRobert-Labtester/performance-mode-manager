@@ -52,10 +52,18 @@ npm install
 
 # Install a stable per-user command and desktop entry. The command is a symlink
 # so it continues to resolve this checkout if the project lives outside $HOME.
-mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
+ICON_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
+mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$ICON_DIR"
 ln -sfn "$PROJECT_DIR/bin/performance-mode-manager" "$HOME/.local/bin/performance-mode-manager"
 install -m 0644 "$PROJECT_DIR/performance-mode-manager.desktop" \
     "$HOME/.local/share/applications/performance-mode-manager.desktop"
+# The desktop entry names its icon rather than pointing at a path, so the file
+# has to land in the theme. Same 256x256 asset electron-builder puts in the RPM.
+install -m 0644 "$PROJECT_DIR/assets/icon.png" \
+    "$ICON_DIR/performance-mode-manager.png"
+if command -v gtk-update-icon-cache &> /dev/null; then
+    gtk-update-icon-cache -q -t -f "$HOME/.local/share/icons/hicolor" || true
+fi
 if command -v update-desktop-database &> /dev/null; then
     update-desktop-database "$HOME/.local/share/applications" || true
 fi

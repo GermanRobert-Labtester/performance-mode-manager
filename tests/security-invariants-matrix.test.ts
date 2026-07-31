@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 /**
  * Security invariant matrix — allowlists, MOTD, plugins, safe-path edges.
  */
@@ -17,18 +16,35 @@ import { asLinuxV5Query } from '../branches/shared/ipc-validators/linuxV5.js';
 import { asLinuxV4Query } from '../branches/shared/ipc-validators/linuxV4.js';
 import { resolveSafeSystemPath } from '../branches/shared/safe-path.js';
 
+function validationError(result: ReturnType<typeof validatePrivilegedInvocation>): string | undefined {
+  return 'error' in result ? result.error : undefined;
+}
+
 // --- Privileged command allowlist ---
 
-const MUST_ALLOW = [
-  'systemctl', 'sysctl', 'journalctl', 'grubby', 'mount', 'cp', 'mkdir',
-  'chmod', 'restorecon', 'setsebool', 'fwupdmgr', 'dnf', 'flatpak',
+const MUST_ALLOW: Array<{ cmd: string; args?: string[] }> = [
+  { cmd: 'systemctl' },
+  { cmd: 'sysctl' },
+  { cmd: 'journalctl' },
+  { cmd: 'grubby' },
+  { cmd: 'mount' },
+  { cmd: 'cp' },
+  { cmd: 'mkdir' },
+  { cmd: 'chmod' },
+  { cmd: 'restorecon' },
+  { cmd: 'setsebool' },
+  { cmd: 'fwupdmgr' },
+  // dnf/flatpak require fixed cleanup argv shapes
+  { cmd: 'dnf', args: ['clean', 'all'] },
+  { cmd: 'flatpak', args: ['uninstall', '--unused', '-y'] },
 ];
 
-for (const cmd of MUST_ALLOW) {
+for (const { cmd, args = [] } of MUST_ALLOW) {
   test(`privileged allowlist includes ${cmd}`, () => {
     assert.ok(ALLOWED_PRIVILEGED_COMMANDS.has(cmd));
-    const v = validatePrivilegedInvocation(cmd, []);
-    assert.equal(v.ok, true, v.error);
+    const v = validatePrivilegedInvocation(cmd, args);
+    const detail = validationError(v);
+    assert.equal(v.ok, true, detail);
   });
 }
 
@@ -72,7 +88,8 @@ test('bash -c with command substitution rejected', () => {
 
 test('bash -c simple oom write shape allowed when still used', () => {
   const v = validatePrivilegedInvocation('sh', ['-c', 'echo 100 > /proc/1/oom_score_adj']);
-  assert.equal(v.ok, true, v.error);
+  const detail = validationError(v);
+  assert.equal(v.ok, true, detail);
 });
 
 test('runPrivileged rejects non-allowlisted without calling sudo', async () => {
@@ -199,7 +216,7 @@ for (const p of UNSAFE_PATHS) {
 
 test('asLinuxV5Query trims and bounds', () => {
   assert.equal(asLinuxV5Query('  x  '), 'x');
-  assert.equal(asLinuxV5Query('a'.repeat(500)).length, 200);
+  assert.equal(asLinuxV5Query('a'.repeat(500))?.length, 200);
   assert.equal(asLinuxV5Query(null), null);
 });
 

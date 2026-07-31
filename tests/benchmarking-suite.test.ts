@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -34,7 +33,7 @@ import { join } from 'node:path';
 test('statistics computes confidence and detects distinguishable deltas', () => {
   const ci = confidenceInterval([100, 102, 101], [110, 112, 111]);
   assert.equal(ci.distinguishable, true);
-  assert.ok(ci.delta > 0);
+  assert.ok((ci.delta ?? 0) > 0);
   const noisy = scoreConfidence([100, 130, 90], [101, 99, 102]);
   assert.equal(noisy.tooSmallToDetect, true);
 });
@@ -42,18 +41,18 @@ test('statistics computes confidence and detects distinguishable deltas', () => 
 test('CPU microbench runs all workload types', () => {
   const result = runCpuMicrobench({ durationMs: 50 });
   assert.equal(result.available, true);
-  assert.ok(result.workloads.integer.ops > 0);
-  assert.ok(result.workloads.float.ops > 0);
-  assert.ok(result.workloads.compression.ops > 0);
-  assert.ok(result.workloads.hashing.ops > 0);
-  assert.ok(result.compositeOpsPerSec > 0);
+  assert.ok((result.workloads.integer?.ops ?? 0) > 0);
+  assert.ok((result.workloads.float?.ops ?? 0) > 0);
+  assert.ok((result.workloads.compression?.ops ?? 0) > 0);
+  assert.ok((result.workloads.hashing?.ops ?? 0) > 0);
+  assert.ok((result.compositeOpsPerSec ?? 0) > 0);
 });
 
 test('memory bandwidth reports throughput and latency', () => {
   const bw = runMemoryBandwidthTest({ sizeMb: 4, iterations: 2 });
   assert.equal(bw.available, true);
-  assert.ok(bw.throughput.mibPerSec > 0);
-  assert.ok(bw.latency.p50Us > 0);
+  assert.ok((bw.throughput.mibPerSec ?? 0) > 0);
+  assert.ok((bw.latency.p50Us ?? 0) > 0);
 });
 
 test('parseFioJson extracts read/write bandwidth', () => {
@@ -64,6 +63,7 @@ test('parseFioJson extracts read/write bandwidth', () => {
     }],
   });
   const parsed = parseFioJson(sample);
+  assert.ok(parsed);
   assert.equal(parsed.readIops, 1000);
   assert.equal(parsed.writeBwKb, 32768);
 });
@@ -134,8 +134,8 @@ test('thermal soak returns initial and post-soak scores', async () => {
     sleepFn: async () => {},
   });
   assert.equal(result.available, true);
-  assert.ok(result.initialScore > 0);
-  assert.ok(result.postScore > 0);
+  assert.ok((result.initialScore ?? 0) > 0);
+  assert.ok((result.postScore ?? 0) > 0);
 });
 
 test('benchmark suite service quick run persists to temp history', async () => {
@@ -151,8 +151,8 @@ test('benchmark suite service quick run persists to temp history', async () => {
     },
   });
   const run = await service.runQuickSuite('test-quick');
-  assert.ok(run.compositeScore > 0);
-  assert.ok(run.suite.cpu.available);
+  assert.ok((run.compositeScore ?? 0) > 0);
+  assert.ok(run.suite.cpu?.available);
   const history = await service.loadHistory();
   assert.equal(history.length, 1);
   rmSync(dir, { recursive: true, force: true });
@@ -164,12 +164,12 @@ test('computeCompositeScore weights available metrics', () => {
     memory: { throughput: { mibPerSec: 5000 } },
     stressNg: { opsPerSec: 40000 },
   });
-  assert.ok(score > 0);
+  assert.ok((score ?? 0) > 0);
 });
 
 test('coefficientOfVariation handles spread', () => {
   const cv = coefficientOfVariation([10, 12, 11, 13]);
-  assert.ok(cv > 0 && cv < 30);
+  assert.ok(cv !== null && cv > 0 && cv < 30);
   assert.equal(mean([1, 2, 3]), 2);
-  assert.ok(stddev([1, 2, 3]) > 0);
+  assert.ok((stddev([1, 2, 3]) ?? 0) > 0);
 });

@@ -5,18 +5,7 @@
 // the event loop open.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import * as diagnosisServiceModule from '../branches/shared/diagnosis/diagnosis-service.js';
-
-// The shared JS backend resolves through the wildcard ambient shim (default
-// export only), so the named export is typed here at the test boundary.
-const { snapshotWithTimeout } = diagnosisServiceModule as unknown as {
-  snapshotWithTimeout: <T>(
-    promise: Promise<T>,
-    ms: number,
-    label: string,
-    warn?: (message: string) => void,
-  ) => Promise<T | Record<string, never>>;
-};
+import { snapshotWithTimeout } from '../branches/shared/diagnosis/diagnosis-service.js';
 
 test('fast snapshot wins the race and never logs a late timeout warning', async () => {
   const warnings: string[] = [];
@@ -28,21 +17,18 @@ test('fast snapshot wins the race and never logs a late timeout warning', async 
   );
   assert.deepEqual(result, { ok: true });
   // Wait past the deadline: a leaked timer would fire the warning here.
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await new Promise((resolve) => setTimeout(resolve, 60));
   assert.deepEqual(warnings, []);
 });
 
 test('slow snapshot resolves to empty object after deadline with one warning', async () => {
   const warnings: string[] = [];
-  const slow = new Promise(resolve => {
+  const slow = new Promise((resolve) => {
     const t = setTimeout(() => resolve({ late: true }), 500);
     t.unref?.();
   });
-  const result = await snapshotWithTimeout(
-    slow,
-    20,
-    'slow-collector',
-    (msg: string) => warnings.push(msg),
+  const result = await snapshotWithTimeout(slow, 20, 'slow-collector', (msg: string) =>
+    warnings.push(msg),
   );
   assert.deepEqual(result, {});
   assert.equal(warnings.length, 1);
@@ -60,6 +46,6 @@ test('rejecting snapshot propagates its error and clears the deadline', async ()
     ),
     /collector exploded/,
   );
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await new Promise((resolve) => setTimeout(resolve, 60));
   assert.deepEqual(warnings, []);
 });

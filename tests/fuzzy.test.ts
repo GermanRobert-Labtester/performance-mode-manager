@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fuzzyMatch, fuzzyFilter } from '../branches/shared/ui/fuzzy.js';
@@ -34,12 +33,14 @@ test('fuzzyMatch rejects a needle longer than the haystack', () => {
 test('fuzzyMatch scores consecutive runs above scattered matches', () => {
   const consecutive = fuzzyMatch('zram', 'zram settings');
   const scattered = fuzzyMatch('zram', 'zoom ram');
+  assert.ok(consecutive && scattered);
   assert.ok(consecutive.score > scattered.score);
 });
 
 test('fuzzyMatch scores word-boundary matches above mid-word ones', () => {
   const boundary = fuzzyMatch('cp', 'cpu profile');
   const midWord = fuzzyMatch('cp', 'accept');
+  assert.ok(boundary && midWord);
   assert.ok(boundary.score > midWord.score);
 });
 
@@ -47,6 +48,7 @@ test('fuzzyMatch treats dashes and underscores as word boundaries', () => {
   const dashed = fuzzyMatch('kp', 'kernel-params');
   const scored = fuzzyMatch('kp', 'kernel_params');
   const buried = fuzzyMatch('kp', 'bakeplate');
+  assert.ok(dashed && scored && buried);
   assert.ok(dashed.score > buried.score);
   assert.ok(scored.score > buried.score);
 });
@@ -54,6 +56,7 @@ test('fuzzyMatch treats dashes and underscores as word boundaries', () => {
 test('fuzzyMatch prefers an earlier match when all else is equal', () => {
   const early = fuzzyMatch('a', 'abcdef');
   const late = fuzzyMatch('a', 'bcdefa');
+  assert.ok(early && late);
   assert.ok(early.score > late.score);
 });
 
@@ -107,6 +110,7 @@ test('fuzzyFilter tolerates items whose key is missing', () => {
 });
 
 test('fuzzyFilter returns an empty array for an empty item list', () => {
-  assert.deepEqual(fuzzyFilter('zram', [], item => item.title), []);
-  assert.deepEqual(fuzzyFilter('zram', null, item => item.title), []);
+  const key = (item: { title?: string | null }): string | null | undefined => item.title;
+  assert.deepEqual(fuzzyFilter('zram', [], key), []);
+  assert.deepEqual(fuzzyFilter('zram', null, key), []);
 });

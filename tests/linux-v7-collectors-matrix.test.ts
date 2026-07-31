@@ -1,7 +1,7 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SUBSYSTEMS, LINUX_V7_FEATURES } from '../branches/shared/linux-v7/feature-catalog.js';
+import type { LinuxV7Subsystem } from '../branches/shared/linux-v7/feature-catalog.js';
 import { collectProcSyscallIntelligence } from '../branches/shared/linux-v7/proc-syscall-intelligence.js';
 import { collectPerfToolingIntelligence } from '../branches/shared/linux-v7/perf-tooling-intelligence.js';
 import { collectEbpfBccIntelligence } from '../branches/shared/linux-v7/ebpf-bcc-intelligence.js';
@@ -23,7 +23,15 @@ import { collectBootKernelIntelligence } from '../branches/shared/linux-v7/boot-
 import { collectHwDevIntelligence } from '../branches/shared/linux-v7/hw-dev-intelligence.js';
 import { collectContainersPkgIntelligence } from '../branches/shared/linux-v7/containers-pkg-intelligence.js';
 
-const COLLECTORS = [
+const COLLECTORS: ReadonlyArray<readonly [LinuxV7Subsystem, number, number, () => Promise<{
+  readonly available: boolean;
+  readonly features: Record<number, {
+    readonly status: string;
+    readonly data: unknown;
+    readonly narrative: string;
+    readonly recommendations: readonly string[];
+  }>;
+}>]> = [
   ['proc-syscall', 1, 10, collectProcSyscallIntelligence],
   ['perf-tooling', 11, 20, collectPerfToolingIntelligence],
   ['ebpf-bcc', 21, 30, collectEbpfBccIntelligence],

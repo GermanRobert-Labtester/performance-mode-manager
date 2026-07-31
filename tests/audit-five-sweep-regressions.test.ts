@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 /**
  * Regression tests for defects fixed during the five-sweep deep audit.
  */
@@ -62,6 +61,30 @@ test('plugin install payload requires sha256 integrity hash', () => {
     url: 'https://example.com/p.js',
     sha256: 'a'.repeat(64),
   }));
+});
+
+test('plugin source preflight blocks process-escape APIs before import', async () => {
+  const { preflightPluginSource } = await import('../branches/shared/codex/plugin-interface.js');
+  assert.equal(preflightPluginSource('export default {}', 'ok.js').ok, true);
+  const child = preflightPluginSource("import cp from 'child_process';\nexport default {}", 'bad.js');
+  assert.equal(child.ok, false);
+  if (child.ok === false) assert.match(child.reason, /child_process/);
+  const evaled = preflightPluginSource('eval("1")', 'eval.js');
+  assert.equal(evaled.ok, false);
+});
+
+test('developerSettings and notify IPC validators reject malformed payloads', async () => {
+  const dev = await import('../branches/shared/ipc-validators/developerSettings.js');
+  const notify = await import('../branches/shared/ipc-validators/notify.js');
+  assert.equal(dev.asDeveloperModePayload(null), null);
+  assert.equal(dev.asDeveloperModePayload({ enabled: true })?.enabled, true);
+  assert.equal(dev.asDeveloperModePayload({ enabled: true, tabId: '../x' }), null);
+  assert.equal(dev.asSudoCachePolicyPayload({ presetId: 'nope' }), null);
+  assert.equal(dev.asSudoCachePolicyPayload({ presetId: '30s', scope: 'per-tab' })?.presetId, '30s');
+  assert.equal(dev.asAuthContextTabId('settings'), 'settings');
+  assert.equal(dev.asAuthContextTabId('bad id'), null);
+  assert.equal(notify.asDoNotDisturb(true), true);
+  assert.equal(notify.asDoNotDisturb('yes'), null);
 });
 
 test('systemd drop-in unit validator blocks critical system services', async () => {

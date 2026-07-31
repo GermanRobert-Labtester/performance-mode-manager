@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { paletteResults, mergeSearchGroups, renderHints, renderHelpOverlay } from '../branches/tui/command-palette.js';
@@ -19,8 +18,22 @@ test('paletteResults no match still returns structure', () => {
 
 test('mergeSearchGroups keeps actions ahead of live rows', () => {
   const merged = mergeSearchGroups(
-    [{ item: { id: 'nav.services' }, score: 1 }],
-    [{ category: 'Journal', results: [{ title: 'kernel oops', score: 99 }] }],
+    [{
+      item: { id: 'nav.services', title: 'Services', subtitle: '', keywords: null, category: 'Actions', data: null },
+      score: 1,
+      positions: [],
+    }],
+    [{
+      category: 'Journal',
+      bestScore: 99,
+      truncated: false,
+      hidden: 0,
+      results: [{
+        item: { id: 'j1', title: 'kernel oops', subtitle: '', keywords: null, category: 'Journal', data: null },
+        score: 99,
+        positions: [],
+      }],
+    }],
   );
   assert.equal(merged[0].item.id, 'nav.services');
 });

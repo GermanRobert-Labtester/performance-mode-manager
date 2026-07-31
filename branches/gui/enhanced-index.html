@@ -1575,15 +1575,15 @@
         <div id="settings" class="tab-content" role="tabpanel" aria-labelledby="tab-settings" hidden>
           <h2>⚙️ <span data-i18n="settingsTitle">Settings</span></h2>
           <div id="settings-subnav" class="settings-subnav" role="tablist" aria-label="Settings sections">
-            <button type="button" class="settings-subtab active" data-settings-tab="appearance" role="tab" aria-selected="true" data-i18n="appearance">Appearance</button>
-            <button type="button" class="settings-subtab" data-settings-tab="behavior" role="tab" aria-selected="false" data-i18n="behavior">Behavior</button>
-            <button type="button" class="settings-subtab" data-settings-tab="language" role="tab" aria-selected="false" data-i18n="language">Language</button>
-            <button type="button" class="settings-subtab" data-settings-tab="config" role="tab" aria-selected="false" data-i18n="configExport">Config</button>
-            <button type="button" class="settings-subtab" data-settings-tab="developer" role="tab" aria-selected="false" data-i18n="developerSettings">Developer</button>
-            <button type="button" class="settings-subtab" data-settings-tab="safety-link" role="tab" aria-selected="false" data-i18n="safety">Safety</button>
+            <button type="button" class="settings-subtab active" id="settings-subtab-appearance" data-settings-tab="appearance" role="tab" aria-controls="settings-panel-appearance" aria-selected="true" data-i18n="appearance">Appearance</button>
+            <button type="button" class="settings-subtab" id="settings-subtab-behavior" data-settings-tab="behavior" role="tab" aria-controls="settings-panel-behavior" aria-selected="false" data-i18n="behavior">Behavior</button>
+            <button type="button" class="settings-subtab" id="settings-subtab-language" data-settings-tab="language" role="tab" aria-controls="settings-panel-language" aria-selected="false" data-i18n="language">Language</button>
+            <button type="button" class="settings-subtab" id="settings-subtab-config" data-settings-tab="config" role="tab" aria-controls="settings-panel-config" aria-selected="false" data-i18n="configExport">Config</button>
+            <button type="button" class="settings-subtab" id="settings-subtab-developer" data-settings-tab="developer" role="tab" aria-controls="settings-panel-developer" aria-selected="false" data-i18n="developerSettings">Developer</button>
+            <button type="button" class="settings-subtab" id="settings-subtab-safety-link" data-settings-tab="safety-link" role="tab" aria-controls="settings-panel-safety-link" aria-selected="false" data-i18n="safety">Safety</button>
           </div>
           <div class="settings-sections">
-          <section id="settings-panel-appearance" class="settings-section settings-panel active" data-settings-panel role="tabpanel">
+          <section id="settings-panel-appearance" class="settings-section settings-panel active" data-settings-panel role="tabpanel" aria-labelledby="settings-subtab-appearance">
             <h3>🎨 <span data-i18n="themes">Themes</span></h3>
             <p class="monitor-hint" data-i18n="themeCardsHint">Each card is painted with its own palette — what you see is what you get.</p>
             <div id="theme-cards" role="group" data-i18n-attr="aria-label:themeSelection" aria-label="Theme selection"></div>
@@ -1624,7 +1624,7 @@
             </div>
           </section>
 
-          <section id="settings-panel-behavior" class="settings-section settings-panel" data-settings-panel role="tabpanel" hidden>
+          <section id="settings-panel-behavior" class="settings-section settings-panel" data-settings-panel role="tabpanel" aria-labelledby="settings-subtab-behavior" hidden>
             <h3>🖱️ <span data-i18n="behavior">Behavior</span></h3>
             <div class="appearance-row">
               <span data-i18n="tooltips">Tooltips</span>
@@ -1639,7 +1639,7 @@
 
           
           
-          <section id="settings-panel-developer" class="settings-section settings-panel" data-settings-panel role="tabpanel" hidden>
+          <section id="settings-panel-developer" class="settings-section settings-panel" data-settings-panel role="tabpanel" aria-labelledby="settings-subtab-developer" hidden>
             <h3>🛠️ <span data-i18n="developerSettings">Developer settings</span></h3>
             <div class="developer-caution" role="note">
               <p><strong data-i18n="developerCautionTitle">Use with caution</strong></p>
@@ -1674,7 +1674,7 @@
             </div>
           </section>
 
-          <section id="settings-panel-language" class="settings-section settings-panel" data-settings-panel role="tabpanel" hidden>
+          <section id="settings-panel-language" class="settings-section settings-panel" data-settings-panel role="tabpanel" aria-labelledby="settings-subtab-language" hidden>
             <h3>🌐 <span data-i18n="language">Language</span></h3>
             <div class="appearance-row">
               <label for="language-select" data-i18n="language">Language</label>
@@ -1685,7 +1685,7 @@
             </div>
           </section>
 
-          <section id="settings-panel-config" class="settings-section settings-panel" data-settings-panel role="tabpanel" hidden>
+          <section id="settings-panel-config" class="settings-section settings-panel" data-settings-panel role="tabpanel" aria-labelledby="settings-subtab-config" hidden>
             <h3>💾 <span data-i18n="configExport">Export configuration</span></h3>
             <div class="appearance-row">
               <label for="config-export-format" data-i18n="configExportHint">Save your settings as JSON, YAML or a Markdown report.</label>
@@ -1702,7 +1702,7 @@
             </div>
           </section>
 
-          <section id="settings-panel-safety-link" class="settings-section settings-panel" data-settings-panel role="tabpanel" hidden>
+          <section id="settings-panel-safety-link" class="settings-section settings-panel" data-settings-panel role="tabpanel" aria-labelledby="settings-subtab-safety-link" hidden>
             <h3>🛡️ <span data-i18n="safetyTitle">Safety &amp; Trust</span></h3>
             <p class="monitor-hint" data-i18n="safetySettingsHint">Rollback, snapshots, and audit journal live in the Safety tab.</p>
             <button type="button" class="action-btn" id="settings-open-safety-tab" data-i18n="safetyOpenTab">Open Safety tab</button>

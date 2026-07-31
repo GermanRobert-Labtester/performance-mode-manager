@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -11,6 +10,7 @@ import {
   compareFirmwareOnDisk,
   lookupAgesaIssues,
   summarizeInfinityFabric,
+  parseAmdctlList,
 } from '../branches/shared/monitoring/amd-intelligence.js';
 
 const SAMPLE_RYZENADJ = `CPU Family: Renoir
@@ -38,6 +38,7 @@ test('buildRyzenadjCliArgs builds safe limit arguments', () => {
     slowLimitMw: 20_000,
     tctlC: 95,
   });
+  assert.ok(args);
   assert.ok(args.includes('--stapm-limit=25000'));
   assert.ok(args.includes('--tctl-temp=95'));
 });
@@ -67,6 +68,13 @@ Current Memory Use\nGPU[0]: GPU Memory Allocated (VRAM%): 88`);
   assert.equal(parsed.powerW, 8);
   assert.equal(parsed.gpuUsePct, 15);
   assert.equal(parsed.vramPct, 88);
+});
+
+test('ROCm and amdctl parsers reject missing or malformed numeric metrics', () => {
+  assert.equal(parseRocmSmiSections('Temperature unavailable').edgeTempC, null);
+  assert.deepEqual(parseAmdctlList('P0 nope 12 3200\nP1 10 11 2800'), [
+    { state: 'P1', fid: 10, vid: 11, frequencyMhz: 2800 },
+  ]);
 });
 
 test('compareFirmwareOnDisk reports pending blobs heuristically', () => {

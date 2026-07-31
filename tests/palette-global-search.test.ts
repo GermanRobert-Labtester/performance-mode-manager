@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // Task 7, Step 3: the palettes surfacing global search, not just actions.
 //
 // The palette is a raw-mode overlay and the GUI one needs a DOM, so neither
@@ -11,15 +10,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mergeSearchGroups } from '../branches/tui/command-palette.js';
 import { paletteResults } from '../branches/tui/command-palette.js';
+import type { SearchCategory, SearchGroup } from '../branches/shared/ui/search-index.js';
 
-function group(category, titles, bestScore) {
+function group(category: SearchCategory, titles: readonly string[], bestScore: number): SearchGroup {
   return {
     category,
     bestScore,
     truncated: false,
     hidden: 0,
     results: titles.map(title => ({
-      item: { id: title, title, subtitle: '', category, data: { navActionId: 'nav.health' } },
+      item: { id: title, title, subtitle: '', keywords: null, category, data: { navActionId: 'nav.health' } },
       score: bestScore,
       positions: []
     }))
@@ -41,7 +41,11 @@ test('a search row carries the screen that owns it, so Enter can go there', () =
   const merged = mergeSearchGroups([], [group('Journal', ['i2c timed out'], 10)]);
   const row = merged.find(entry => entry.item.title === 'i2c timed out');
 
-  assert.equal(row.item.data.navActionId, 'nav.health');
+  assert.ok(row, 'the merged list must contain the search row');
+  assert.ok('data' in row.item, 'a search row carries its data payload');
+  const data = row.item.data;
+  assert.ok(typeof data === 'object' && data !== null);
+  assert.equal(Reflect.get(data, 'navActionId'), 'nav.health');
   assert.equal(row.category, 'Journal', 'the row must know its heading');
 });
 

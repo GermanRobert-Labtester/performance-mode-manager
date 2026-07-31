@@ -9,18 +9,18 @@ errors=0
 required=(
   package.json
   tsconfig.json
-  branches/gui/main.js
-  branches/gui/preload.cjs
+  branches/gui/main.ts
+  branches/gui/preload.cts
   branches/gui/enhanced-index.html
-  branches/gui/gui-renderer.js
-  branches/gui/i18n.js
-  branches/gui/notifications.js
-  branches/gui/app-state.js
+  branches/gui/gui-renderer.ts
+  branches/gui/i18n.ts
+  branches/gui/notifications.ts
+  branches/gui/app-state.ts
   branches/gui/locales/en.json
   branches/gui/locales/ar.json
-  branches/shared/monitoring/monitor-service.js
-  branches/shared/error-recovery.js
-  branches/shared/tuning/tuning-service.js
+  branches/shared/monitoring/monitor-service.ts
+  branches/shared/error-recovery.ts
+  branches/shared/tuning/tuning-service.ts
   branches/tui/tui-app.ts
 )
 
@@ -37,17 +37,15 @@ for file in "${required[@]}"; do
 done
 
 echo
-echo "JavaScript syntax (GUI + shared; TUI/tests are TypeScript)"
-while IFS= read -r -d '' file; do
-  if node --check "$file"; then
-    echo "  OK  $file"
-  else
-    errors=$((errors + 1))
-  fi
-done < <(find branches/gui branches/shared -type f \( -name '*.js' -o -name '*.cjs' \) -print0)
+echo "JavaScript regression gate"
+if npm run check:no-js; then
+  echo "  OK  no undocumented first-party JavaScript"
+else
+  errors=$((errors + 1))
+fi
 
 echo
-echo "TypeScript (TUI + tests)"
+echo "TypeScript (production + TUI + tests)"
 if npm run typecheck; then
   echo "  OK  typecheck"
 else

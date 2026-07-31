@@ -699,6 +699,22 @@ body[data-theme="no-color"] #monitor[data-monitor-style] {
   font-weight: 600;
 }
 
+/* Text companion to the colour-coded severities above: the status word itself,
+   so the state stays readable without relying on hue (WCAG 1.4.1). Logical
+   inline margin because the shell flips to dir="rtl" for Arabic. */
+.severity-label {
+  margin-inline-start: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--border, #3a3a3a);
+  border-radius: 4px;
+  font-size: 0.75em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary, #a8a8a8);
+  vertical-align: middle;
+}
+
 .hl-progress {
   height: 8px;
   border-radius: 4px;

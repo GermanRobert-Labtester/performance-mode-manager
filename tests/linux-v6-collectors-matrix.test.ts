@@ -1,7 +1,7 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { LINUX_V6_FEATURES, SUBSYSTEMS } from '../branches/shared/linux-v6/feature-catalog.js';
+import type { LinuxV6Subsystem } from '../branches/shared/linux-v6/feature-catalog.js';
 import { collectUsbMgmtIntelligence } from '../branches/shared/linux-v6/usb-mgmt-intelligence.js';
 import { collectThunderboltIntelligence } from '../branches/shared/linux-v6/thunderbolt-intelligence.js';
 import { collectBluetoothDesktopIntelligence } from '../branches/shared/linux-v6/bluetooth-desktop-intelligence.js';
@@ -23,7 +23,15 @@ import { collectGameControllersIntelligence } from '../branches/shared/linux-v6/
 import { collectDesktopSearchIntelligence } from '../branches/shared/linux-v6/desktop-search-intelligence.js';
 import { collectKioskClassroomIntelligence } from '../branches/shared/linux-v6/kiosk-classroom-intelligence.js';
 
-const COLLECTORS = [
+const COLLECTORS: ReadonlyArray<readonly [LinuxV6Subsystem, number, number, () => Promise<{
+  readonly available: boolean;
+  readonly features: Record<number, {
+    readonly status: string;
+    readonly data: unknown;
+    readonly narrative: string;
+    readonly recommendations: readonly string[];
+  }>;
+}>]> = [
   ['usb-mgmt', 1, 10, collectUsbMgmtIntelligence],
   ['thunderbolt-usb4', 11, 20, collectThunderboltIntelligence],
   ['bluetooth-desktop', 21, 30, collectBluetoothDesktopIntelligence],

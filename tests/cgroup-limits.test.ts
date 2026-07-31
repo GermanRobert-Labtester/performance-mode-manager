@@ -1,7 +1,22 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { selectStaleLimits, isPidAlive } from '../branches/shared/tuning/cgroup-limits-service.js';
+import {
+  isPidAlive,
+  parsePersistedCgroupLimits,
+  selectStaleLimits,
+} from '../branches/shared/tuning/cgroup-limits-service.js';
+
+test('parsePersistedCgroupLimits validates snapshot rows without dropping valid limits', () => {
+  assert.deepEqual(parsePersistedCgroupLimits([
+    { pid: 42, cpuCores: 2, memoryMb: 512, updatedAt: 123 },
+    { pid: '43', cpuCores: Number.NaN, memoryMb: 1024, updatedAt: 'bad' },
+    { pid: 1, cpuCores: 1, memoryMb: 64, updatedAt: 1 },
+    null,
+  ]), [
+    { pid: 42, cpuCores: 2, memoryMb: 512, updatedAt: 123 },
+    { pid: 43, cpuCores: null, memoryMb: 1024, updatedAt: 0 },
+  ]);
+});
 
 test('selectStaleLimits keeps live PIDs and separates exited ones', () => {
   const limits = [

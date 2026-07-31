@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { asSessionExportFormat, SESSION_EXPORT_FORMATS } from '../branches/shared/ipc-validators/qol.js';

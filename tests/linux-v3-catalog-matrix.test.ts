@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 /**
  * Lightweight V3 catalog matrix — ensures V3 did not regress when V5 landed.
  */

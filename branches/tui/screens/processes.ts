@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // TUI screen mixin: processes
 import { formatBytes } from '../../shared/format.js';
 

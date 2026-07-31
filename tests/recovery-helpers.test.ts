@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import os from 'os';
@@ -9,11 +8,12 @@ import { classifyFailure, FAILURE_CATEGORIES } from '../branches/shared/recovery
 import { buildRollbackExplanation } from '../branches/shared/recovery/guided-rollback.js';
 import { PLAYBOOKS, matchPlaybooks, executePlaybook } from '../branches/shared/recovery/playbook-library.js';
 import { SafeModeHarness, stressProfileForFix, STRESS_PROFILES } from '../branches/shared/recovery/safe-mode-harness.js';
-import { SnapperService } from '../branches/shared/recovery/snapper-service.js';
+import { SnapperService, type SnapperExec } from '../branches/shared/recovery/snapper-service.js';
 import { MockKernelInterface } from '../branches/shared/testing/kernel-interface.js';
 import { ActionLogService } from '../branches/shared/audit/action-log-service.js';
 import { JsonDb } from '../branches/shared/storage/json-db.js';
 import { runEmergencyRecover } from '../branches/shared/recovery/emergency-recover.js';
+import { parsePreActionSnapshot, restoreFromPreSnapshot } from '../branches/shared/verification/pre-action-snapshot.js';
 
 test('failure classifier categories', () => {
   assert.ok(FAILURE_CATEGORIES.includes('permission_denied'));
@@ -54,7 +54,7 @@ test('playbook library ships 15+ playbooks and matches signals', () => {
 
 test('executePlaybook runs handlers in order', async () => {
   const pb = PLAYBOOKS.find(p => p.id === 'transient_retry');
-  const seen = [];
+  const seen: string[] = [];
   const result = await executePlaybook(pb, {
     retry: async step => { seen.push(step.action); return { ok: true }; },
     run_verify: async step => { seen.push(step.action); return { ok: true }; },
@@ -108,8 +108,8 @@ test('safe mode harness promotes survivor', async () => {
 });
 
 test('snapper service wraps batch and records ids', async () => {
-  const calls = [];
-  const fakeExec = async (cmd, args) => {
+  const calls: string[][] = [];
+  const fakeExec: SnapperExec = async (cmd, args = []) => {
     calls.push([cmd, ...args]);
     if (args.includes('list-configs')) return { stdout: 'root\n' };
     if (args.includes('create')) return { stdout: `${calls.length}\n` };
@@ -118,12 +118,12 @@ test('snapper service wraps batch and records ids', async () => {
   const snapper = new SnapperService({ exec: fakeExec });
   assert.equal(await snapper.isAvailable(), true);
   const out = await snapper.wrapBatch(async ({ snapper: s }) => {
-    assert.ok(s.preId);
+    assert.ok(s?.preId);
     return { success: true, value: 1 };
   }, { description: 'test batch' });
   assert.equal(out.success, true);
-  assert.ok(out.snapper.preId);
-  assert.ok(out.snapper.postId);
+  assert.ok(out.snapper?.preId);
+  assert.ok(out.snapper && 'postId' in out.snapper && out.snapper.postId);
 });
 
 test('emergency recover reverts selected entry', async () => {
@@ -144,9 +144,12 @@ test('emergency recover reverts selected entry', async () => {
     verificationBadge: 'verified',
   });
   // Direct path used by emergency recover
-  const { restoreFromPreSnapshot } = await import('../branches/shared/verification/pre-action-snapshot.js');
   const entries = await log.undoableEntries();
-  const rb = await restoreFromPreSnapshot(entries[0].preSnapshot, kernel);
+  const entry = entries[0];
+  assert.ok(entry);
+  const snapshot = parsePreActionSnapshot(entry.preSnapshot);
+  assert.ok(snapshot);
+  const rb = await restoreFromPreSnapshot(snapshot, kernel);
   assert.equal(kernel.sysctl['vm.swappiness'], '60');
   assert.ok(rb.restored.length >= 1);
   // ensure CLI entrypoint exports callable function

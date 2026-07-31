@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchLogPatterns, rankRemediationSuggestions } from '../branches/shared/monitoring/log-pattern-analyzer.js';
@@ -18,11 +17,12 @@ test('matchLogPatterns detects i2c_designware timeout', () => {
 });
 
 test('rankRemediationSuggestions sorts by confidence', () => {
-  const ranked = rankRemediationSuggestions([
-    { id: 'a', confidence: 0.5 },
-    { id: 'b', confidence: 0.9 },
+  const hits = matchLogPatterns([
+    'pipewire buffer underrun',
+    'i2c_designware: Timeout waiting for bus ready',
   ]);
-  assert.equal(ranked[0].id, 'b');
+  const ranked = rankRemediationSuggestions([...hits].reverse());
+  assert.equal(ranked[0].id, 'i2c-designware-timeout');
 });
 
 test('analyzeI2cHealth flags cascade risk', () => {

@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs/promises';
@@ -30,7 +29,7 @@ test('application optimisation rules persist a constrained declarative profile',
     assert.equal(saved.rule.executable, 'steam');
     const snapshot = await service.getSnapshot();
     assert.equal(snapshot.rules.length, 1);
-    assert.equal(snapshot.rules[0].tmpfs.sizeMb, 2048);
+    assert.equal(snapshot.rules[0].tmpfs?.sizeMb, 2048);
     assert.equal(await service.removeRule(saved.rule.id).then(r => r.success), true);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
@@ -42,8 +41,14 @@ test('systemd drop-in contains only derived service settings', async () => {
   try {
     const service = new AppOptimizationService({ rulesFile: file });
     const saved = await service.saveRule({ executable: 'pipewire', allocator: 'none', affinity: '2-3', oomScoreAdj: -500 });
-    const calls = [];
-    const auth = { runPrivileged: async (command, args) => { calls.push({ command, args }); return { success: true }; } };
+    assert.ok(saved.success);
+    const calls: Array<{ command: string; args: readonly string[] }> = [];
+    const auth = {
+      runPrivileged: async (command: string, args: readonly string[]) => {
+        calls.push({ command, args });
+        return { success: true };
+      },
+    };
     const result = await service.installSystemdDropIn(saved.rule.id, 'pipewire.service', auth);
     assert.equal(result.success, true);
     assert.match(result.content, /^\[Service\]/m);

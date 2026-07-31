@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseKdeGlobals } from '../branches/shared/ui/kde-colors.js';
@@ -65,6 +64,7 @@ ${BREEZE_LIGHT}`;
 
 test('falls back to DecorationFocus for the primary token when there is no AccentColor', () => {
   const result = parseKdeGlobals(BREEZE_DARK);
+  assert.ok(result);
   assert.equal(result.tokens.primary, '#3daee9');
 });
 

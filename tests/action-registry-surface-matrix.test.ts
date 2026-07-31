@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 /**
  * Per-action surface matrix: every ACTIONS entry gets its own assertions so a
  * single broken nav never hides inside a loop summary.
@@ -13,7 +12,7 @@ import path from 'node:path';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const html = readFileSync(path.join(root, 'branches/gui/enhanced-index.html'), 'utf8');
 const tui = readFileSync(path.join(root, 'branches/tui/tui-app.ts'), 'utf8');
-const renderer = readFileSync(path.join(root, 'branches/gui/gui-renderer.js'), 'utf8');
+const renderer = readFileSync(path.join(root, 'branches/gui/gui-renderer.ts'), 'utf8');
 
 const SURFACES = new Set(['tui', 'gui']);
 

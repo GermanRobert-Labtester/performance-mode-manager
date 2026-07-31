@@ -1,11 +1,10 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // Regression guards from the 2026-07-16 TUI/GUI deep audit. Each test pins a
 // bug that shipped silently because nothing exercised the UI wiring paths:
 // undefined theme keys, mixins attached after construction, feedback messages
 // erased before they could be read, and raw process names that fail profile
 // validation.
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { buildThemes, THEME_KEYS as TUI_THEME_KEYS } from '../branches/tui/themes.js';
 import {
@@ -22,7 +21,12 @@ import {
   normalizeKillableProcessName,
 } from '../branches/shared/tuning/process-policy.js';
 
-const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+const read = (file: string): string => {
+  const requested = new URL(`../${file}`, import.meta.url);
+  if (!file.endsWith('.js')) return readFileSync(requested, 'utf8');
+  const typescript = new URL(`../${file.slice(0, -3)}.ts`, import.meta.url);
+  return readFileSync(existsSync(typescript) ? typescript : requested, 'utf8');
+};
 
 // --- TUI themes ---------------------------------------------------------------
 
@@ -35,7 +39,7 @@ test('every TUI theme defines all semantic keys used by screens, including dange
   for (const [key, theme] of Object.entries(themes)) {
     for (const semantic of required) {
       assert.equal(
-        typeof theme[semantic], 'string',
+        typeof Reflect.get(theme, semantic), 'string',
         `theme "${key}" must define ${semantic} (undefined would print literally in the terminal)`
       );
     }
@@ -45,7 +49,11 @@ test('every TUI theme defines all semantic keys used by screens, including dange
 test('TUI danger aliases the error color so destructive prompts stay visible', () => {
   const themes = buildThemes('truecolor');
   for (const [key, theme] of Object.entries(themes)) {
-    assert.equal(theme.danger, theme.error, `theme "${key}" danger should mirror error`);
+    assert.equal(
+      Reflect.get(theme, 'danger'),
+      Reflect.get(theme, 'error'),
+      `theme "${key}" danger should mirror error`,
+    );
   }
 });
 
@@ -89,8 +97,9 @@ test('every KDE token maps to a CSS custom property the stylesheet defines', () 
   const kdeBlock = /\[data-theme="kde-sync"\]\s*\{([^}]+)\}/.exec(css);
   assert.ok(kdeBlock, 'kde-sync needs a fallback palette block for when kdeglobals is unreadable');
 
+  const tokenToCssVar: Readonly<Record<string, string>> = KDE_TOKEN_TO_CSS_VAR;
   for (const token of KDE_TOKEN_KEYS) {
-    const cssVar = KDE_TOKEN_TO_CSS_VAR[token];
+    const cssVar = tokenToCssVar[token];
     assert.ok(cssVar, `KDE token "${token}" has no CSS custom property mapping`);
     assert.ok(
       kdeBlock[1].includes(`${cssVar}:`),
@@ -104,9 +113,11 @@ test('the kde-sync fallback block is a complete palette, not just the KDE tokens
   // from the fallback, or a machine with no readable kdeglobals renders a
   // half-styled window.
   const css = read('branches/gui/gui-themes.css');
-  const kdeBlock = /\[data-theme="kde-sync"\]\s*\{([^}]+)\}/.exec(css)[1];
-  const reference = /\[data-theme="dark"\]\s*\{([^}]+)\}/.exec(css)[1];
-  const varsIn = block => new Set([...block.matchAll(/(--[a-z-]+):/g)].map(m => m[1]));
+  const kdeBlock = /\[data-theme="kde-sync"\]\s*\{([^}]+)\}/.exec(css)?.[1];
+  const reference = /\[data-theme="dark"\]\s*\{([^}]+)\}/.exec(css)?.[1];
+  assert.ok(kdeBlock, 'kde-sync fallback block missing');
+  assert.ok(reference, 'dark reference block missing');
+  const varsIn = (block: string) => new Set([...block.matchAll(/(--[a-z-]+):/g)].map(m => m[1]));
   const missing = [...varsIn(reference)].filter(v => !varsIn(kdeBlock).has(v));
   assert.deepEqual(missing, [], `kde-sync is missing palette tokens: ${missing.join(', ')}`);
 });
@@ -140,6 +151,7 @@ test('the theme gallery groups cover every TUI theme exactly once', () => {
   assert.equal(new Set(seen).size, seen.length, 'no theme may appear in two groups');
   for (const key of TERMINAL_THEME_KEYS) {
     const group = groups.find(g => g.keys.includes(key));
+    assert.ok(group, `${key} appears in no gallery group`);
     assert.match(group.label, /TERMINAL/, `${key} belongs in the terminal group`);
   }
 });
@@ -183,7 +195,8 @@ test('every registered TUI action has a handler behind it', () => {
 });
 
 test('queued input lines are consumed by ask() instead of dropped', () => {
-  const app = read('branches/tui/tui-app.ts');
+  // BLOAT-01: readline/ask lives in controllers/tui-input.ts
+  const app = read('branches/tui/controllers/tui-input.ts');
   assert.ok(app.includes('this.inputQueue.push(line)'),
     'lines arriving without a pending ask must queue');
   assert.match(app, /if \(this\.inputQueue\.length > 0\)/,
@@ -207,7 +220,8 @@ test('every GUI navigation action points at a tab that exists', () => {
 });
 
 test('every non-navigation GUI action has a handler in the renderer', () => {
-  const source = read('branches/gui/gui-renderer.js');
+  // BLOAT-01: runAction handler map lives in controllers/gui-navigation.ts
+  const source = read('branches/gui/controllers/gui-navigation.ts');
   const handlers = new Set([...source.matchAll(/'([a-z][\w.]+)': \(\) =>/g)].map(m => m[1]));
   for (const action of ACTIONS) {
     if (!action.surfaces.includes('gui') || action.guiTab) continue;
@@ -292,7 +306,8 @@ test('the TUI menu loop shields the app from a crashing screen', () => {
 });
 
 test('clearLoading clears the loading line in place instead of the line above', () => {
-  const source = read('branches/tui/tui-app.ts');
+  // BLOAT-01: chrome/feedback helpers live in controllers/tui-chrome.ts
+  const source = read('branches/tui/controllers/tui-chrome.ts');
   assert.ok(source.includes("\\r\\x1b[2K"), 'clearLoading should carriage-return and clear the current line');
   assert.ok(!source.includes('\\x1b[1A\\x1b[2K'), 'cursor-up clearing erases the wrong line');
 });
@@ -341,7 +356,7 @@ test('TUI screens never clear a feedback message before the user can read it', (
 // ~/.config/performance-mode-manager/themes. userThemeCardsHtml is the only
 // place that text reaches innerHTML, so it is also the only place an
 // unescaped quote would turn a theme file into a script tag.
-function userCardsFor(userThemes) {
+function userCardsFor(userThemes: Record<string, { name: string; dark: boolean; tokens: Record<string, string> }>) {
   // Object.create skips the constructor, which reads localStorage and the DOM.
   const manager = Object.create(AppearanceManager.prototype);
   manager.userThemes = userThemes;

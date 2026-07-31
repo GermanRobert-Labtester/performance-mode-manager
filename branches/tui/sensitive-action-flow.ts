@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // Terminal rendering for the shared three-gate confirmation flow. Uses
 // this.ask()-style line input (like showDiagnostics()), not raw-mode —
 // these are deliberately slow, text-heavy screens, not a live chart.

@@ -1,7 +1,6 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // Part 3 test synthesis — palette, progress, comparison, tray, responsive cross-checks.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { paletteResults } from '../branches/tui/command-palette.js';
 
@@ -10,7 +9,12 @@ import { aggregateTrayHealth } from '../branches/gui/tray.js';
 import { pickLayout } from '../branches/tui/responsive.js';
 import { compareSnapshots } from '../branches/shared/reporting/comparison-service.js';
 
-const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+const read = (file: string): string => {
+  const requested = new URL(`../${file}`, import.meta.url);
+  if (!file.endsWith('.js')) return readFileSync(requested, 'utf8');
+  const typescript = new URL(`../${file.slice(0, -3)}.ts`, import.meta.url);
+  return readFileSync(existsSync(typescript) ? typescript : requested, 'utf8');
+};
 
 test('paletteResults returns all menu actions for empty query', () => {
   const rows = paletteResults('menu', '');

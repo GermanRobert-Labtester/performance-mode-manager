@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // Six ways to arrange the same field blocks. Every layout takes the blocks that
 // monitor-fields.js produced and returns finished screen lines, so none of them
 // knows anything about CPU, disks, or batteries — only about space.
@@ -158,7 +157,7 @@ function ticker(blocks, ctx, { width }) {
 
 const LAYOUTS = { dashboard, grid, sidebar, focus, split, ticker };
 
-export function renderLayout(layoutId, blocks, ctx, opts = {}) {
+export function renderLayout(layoutId, blocks, ctx, opts: { focusIndex?: number; [option: string]: unknown } = {}) {
   if (!Array.isArray(blocks) || blocks.length === 0) return [];
   const safeBlocks = blocks.filter(block => block && typeof block === 'object');
   if (safeBlocks.length === 0) return [];

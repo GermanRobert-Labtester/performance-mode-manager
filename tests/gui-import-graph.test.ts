@@ -1,26 +1,35 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const entry = path.join(root, 'branches/gui/gui-renderer.js');
+const entry = path.join(root, 'branches/gui/gui-renderer.ts');
 const importPattern = /(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/g;
 
-function collectImportGraph(file, seen = new Set()) {
+function resolveSourceFile(fromFile: string, specifier: string): string {
+  const resolved = path.resolve(path.dirname(fromFile), specifier);
+  const candidates = path.extname(resolved)
+    ? [resolved, resolved.replace(/\.js$/, '.ts'), resolved.replace(/\.cjs$/, '.cts')]
+    : [`${resolved}.ts`, `${resolved}.cts`, `${resolved}.js`, `${resolved}.cjs`];
+  const sourceFile = candidates.find(candidate => existsSync(candidate));
+  assert.ok(sourceFile, `cannot resolve ${specifier} from ${path.relative(root, fromFile)}`);
+  return sourceFile;
+}
+
+function collectImportGraph(file: string, seen = new Set<string>()): Set<string> {
   if (seen.has(file)) return seen;
   seen.add(file);
   const source = readFileSync(file, 'utf8');
   for (const match of source.matchAll(importPattern)) {
     const specifier = match[1];
+    if (!specifier) continue;
     assert.ok(
       specifier.startsWith('.') || specifier.startsWith('/'),
       `sandboxed renderer cannot import Node/bare module "${specifier}" from ${path.relative(root, file)}`
     );
-    const resolved = path.resolve(path.dirname(file), specifier);
-    collectImportGraph(path.extname(resolved) ? resolved : `${resolved}.js`, seen);
+    collectImportGraph(resolveSourceFile(file, specifier), seen);
   }
   return seen;
 }
@@ -39,12 +48,12 @@ test('sandboxed GUI renderer does not dynamically import main-process QOL module
   );
   assert.match(
     source,
-    /window\.api\.exportSession/,
+    /this\.api\.exportSession/,
     'export.session must call the preload bridge'
   );
   assert.match(
     source,
-    /window\.api\.undoLastAction/,
+    /this\.api\.undoLastAction/,
     'undo.last must call the preload bridge'
   );
 });

@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 /**
  * Per-feature catalog + runtime matrix for Linux V4 (110 features).
  */

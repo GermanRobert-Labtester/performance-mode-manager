@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 /**
  * Four-layer feature stack: QOL, Action Verification, Recovery Helpers, Agent Audit.
  */
@@ -26,7 +25,7 @@ import {
 import { capturePreActionSnapshot, restoreFromPreSnapshot } from '../branches/shared/verification/pre-action-snapshot.js';
 import { runVerification, evaluatePostcondition, STATUS } from '../branches/shared/verification/verification-runner.js';
 import { badgeForVerification, renderBadge, renderVerificationWidget, BADGES } from '../branches/shared/verification/verification-badges.js';
-import { SideEffectWatchdog } from '../branches/shared/verification/side-effect-watchdog.js';
+import { SideEffectWatchdog, type SideEffectNotice } from '../branches/shared/verification/side-effect-watchdog.js';
 import DeferredVerificationService from '../branches/shared/verification/deferred-verification.js';
 import { ActionPipeline } from '../branches/shared/verification/action-pipeline.js';
 import { processDeferredVerificationsOnStartup } from '../branches/shared/verification/startup-deferred.js';
@@ -36,6 +35,8 @@ import { buildRollbackExplanation } from '../branches/shared/recovery/guided-rol
 import { PLAYBOOKS, matchPlaybooks, executePlaybook } from '../branches/shared/recovery/playbook-library.js';
 import { SafeModeHarness, stressProfileForFix, STRESS_PROFILES } from '../branches/shared/recovery/safe-mode-harness.js';
 import { SnapperService } from '../branches/shared/recovery/snapper-service.js';
+
+const EMPTY_PRE_SNAPSHOT = { capturedAt: 0, values: {} };
 import { SessionBoundaryTracker } from '../branches/shared/agent-audit/session-boundary.js';
 import { runPropertyBatch } from '../branches/shared/agent-audit/property-test-harness.js';
 import { compareGolden, GOLDEN_FIXTURES, hashSnapshot } from '../branches/shared/agent-audit/golden-snapshots.js';
@@ -82,8 +83,8 @@ test('qol: empty NL query still returns default matches', () => {
 });
 
 test('qol: snapshot diff detects sysctl value changes', () => {
-  const left = { id: 'a', label: 'before', sysctl: { 'vm.swappiness': '60' }, services: [], modules: [], packages: [], mounts: [], kernel: {} };
-  const right = { id: 'b', label: 'after', sysctl: { 'vm.swappiness': '10' }, services: [], modules: [], packages: [], mounts: [], kernel: {} };
+  const left = { id: 'a', label: 'before', sysctl: { 'vm.swappiness': '60' }, services: [], modules: [], packages: [], mounts: [], kernel: { release: '', cmdline: '' } };
+  const right = { id: 'b', label: 'after', sysctl: { 'vm.swappiness': '10' }, services: [], modules: [], packages: [], mounts: [], kernel: { release: '', cmdline: '' } };
   const diff = diffSnapshots(left, right);
   assert.equal(diff.sysctl.length, 1);
   assert.equal(diff.sysctl[0].before, '60');
@@ -92,8 +93,8 @@ test('qol: snapshot diff detects sysctl value changes', () => {
 });
 
 test('qol: snapshot diff reports added and removed services', () => {
-  const left = { id: 'a', sysctl: {}, services: ['a.service'], modules: [], packages: [], mounts: [], kernel: {} };
-  const right = { id: 'b', sysctl: {}, services: ['b.service'], modules: [], packages: [], mounts: [], kernel: {} };
+  const left = { id: 'a', label: 'before', sysctl: {}, services: ['a.service'], modules: [], packages: [], mounts: [], kernel: { release: '', cmdline: '' } };
+  const right = { id: 'b', label: 'after', sysctl: {}, services: ['b.service'], modules: [], packages: [], mounts: [], kernel: { release: '', cmdline: '' } };
   const diff = diffSnapshots(left, right);
   assert.deepEqual(diff.services.added, ['b.service']);
   assert.deepEqual(diff.services.removed, ['a.service']);
@@ -102,10 +103,13 @@ test('qol: snapshot diff reports added and removed services', () => {
 test('qol: renderDiffMarkdown includes summary counts', () => {
   const md = renderDiffMarkdown({
     leftLabel: 'L', rightLabel: 'R',
-    sysctl: [{ key: 'vm.swappiness', before: '60', after: '10' }],
+    leftId: 'left', rightId: 'right',
+    sysctl: [{ key: 'vm.swappiness', before: '60', after: '10', delta: -50 }],
     services: { added: ['x'], removed: [], unchanged: [] },
     packages: { added: [], removed: [], unchanged: [] },
     modules: { added: [], removed: [], unchanged: [] },
+    mounts: { added: [], removed: [], changed: [] },
+    kernel: { releaseChanged: false, cmdlineChanged: false, before: undefined, after: undefined },
     summary: { sysctlChanges: 1, servicesAdded: 1, servicesRemoved: 0, packagesAdded: 0, packagesRemoved: 0 },
   });
   assert.match(md, /Sysctl/);
@@ -145,12 +149,12 @@ test('qol: listNamedProfiles returns five quick-switch presets', () => {
 
 test('qol: recommendProfile maps laptop to battery-save', () => {
   const p = recommendProfile({ workload: 'laptop', risk: 'conservative' });
-  assert.equal(p.id, 'battery-save');
+  assert.equal(p?.id, 'battery-save');
 });
 
 test('qol: recommendProfile maps audio workload to audio-production', () => {
   const p = recommendProfile({ workload: 'audio', risk: 'balanced' });
-  assert.equal(p.id, 'audio-production');
+  assert.equal(p?.id, 'audio-production');
 });
 
 test('qol: session export markdown includes summary section', async () => {
@@ -170,6 +174,7 @@ test('qol: session export HTML embeds sparkline markup', async () => {
   const html = exportSessionHtml({
     exportedAt: new Date().toISOString(),
     actions: [],
+    panelsViewed: [],
     issueCount: 0,
     benchmarks: [{ name: 'boot', value: 1200, series: [1, 2, 3, 2, 1] }],
   });
@@ -185,9 +190,9 @@ test('qol: exportSession dispatches format', async () => {
 
 test('qol: glossary formatTooltip includes safe range', () => {
   const tip = formatTooltip('vm.swappiness', { currentValue: '10' });
-  assert.match(tip.text, /Swappiness/);
-  assert.match(tip.text, /0–100/);
-  assert.match(tip.text, /10/);
+  assert.match(tip.text ?? '', /Swappiness/);
+  assert.match(tip.text ?? '', /0–100/);
+  assert.match(tip.text ?? '', /10/);
 });
 
 test('qol: glossary search finds network sysctl', () => {
@@ -246,7 +251,9 @@ test('verify: mapFixTypeToActionType binds applySetting sysctl', () => {
 
 test('verify: getVerificationSpec injects expected value from params', () => {
   const spec = getVerificationSpec('action.set_swappiness', { expected: '15' });
+  assert.ok(spec);
   const cond = spec.postconditions.find(c => c.kind === 'sysctl_equals');
+  assert.ok(cond);
   assert.equal(cond.expected, '15');
 });
 
@@ -259,7 +266,7 @@ test('verify: pre-snapshot captures sysctl before write', async () => {
 
 test('verify: restoreFromPreSnapshot writes prior sysctl values', async () => {
   const kernel = new MockKernelInterface({ sysctl: { 'vm.swappiness': '10' } });
-  const result = await restoreFromPreSnapshot({ values: { 'vm.swappiness': '60' } }, kernel);
+  const result = await restoreFromPreSnapshot({ capturedAt: 0, values: { 'vm.swappiness': '60' } }, kernel);
   assert.equal(result.restored.length, 1);
   assert.equal(await kernel.readSysctl('vm.swappiness'), '60');
 });
@@ -268,7 +275,7 @@ test('verify: sysctl_equals passes when value matches', async () => {
   const kernel = new MockKernelInterface({ sysctl: { 'vm.swappiness': '10' } });
   const row = await evaluatePostcondition(
     { kind: 'sysctl_equals', key: 'vm.swappiness', expected: '10', hard: true },
-    { kernel, params: {}, preSnapshot: {} },
+    { kernel, params: {}, preSnapshot: EMPTY_PRE_SNAPSHOT },
   );
   assert.equal(row.status, STATUS.PASS);
 });
@@ -277,7 +284,7 @@ test('verify: sysctl_equals fails hard on mismatch', async () => {
   const kernel = new MockKernelInterface({ sysctl: { 'vm.swappiness': '60' } });
   const row = await evaluatePostcondition(
     { kind: 'sysctl_equals', key: 'vm.swappiness', expected: '10', hard: true },
-    { kernel, params: {}, preSnapshot: {} },
+    { kernel, params: {}, preSnapshot: EMPTY_PRE_SNAPSHOT },
   );
   assert.equal(row.status, STATUS.FAIL);
 });
@@ -286,7 +293,7 @@ test('verify: file_contains checks path content', async () => {
   const kernel = new MockKernelInterface({ files: { '/etc/default/grub': 'GRUB_CMDLINE_LINUX="quiet"' } });
   const row = await evaluatePostcondition(
     { kind: 'file_contains', path: '/etc/default/grub', expected: 'quiet', hard: true },
-    { kernel, params: {}, preSnapshot: {} },
+    { kernel, params: {}, preSnapshot: EMPTY_PRE_SNAPSHOT },
   );
   assert.equal(row.status, STATUS.PASS);
 });
@@ -297,7 +304,7 @@ test('verify: service_active reads systemctl output', async () => {
   });
   const row = await evaluatePostcondition(
     { kind: 'service_active', unit: 'zram-generator.service', expected: 'active', hard: true },
-    { kernel, params: {}, preSnapshot: {} },
+    { kernel, params: {}, preSnapshot: EMPTY_PRE_SNAPSHOT },
   );
   assert.equal(row.status, STATUS.PASS);
 });
@@ -305,7 +312,7 @@ test('verify: service_active reads systemctl output', async () => {
 test('verify: no_kernel_error passes when dmesg is clean', async () => {
   const row = await evaluatePostcondition(
     { kind: 'no_kernel_error', pattern: 'swappiness', hard: true },
-    { kernel: new MockKernelInterface(), params: {}, preSnapshot: {}, dmesgSince: [] },
+    { kernel: new MockKernelInterface(), params: {}, preSnapshot: EMPTY_PRE_SNAPSHOT, dmesgSince: [] },
   );
   assert.equal(row.status, STATUS.PASS);
 });
@@ -313,9 +320,9 @@ test('verify: no_kernel_error passes when dmesg is clean', async () => {
 test('verify: runVerification summarizes pass and soft warnings', async () => {
   const kernel = new MockKernelInterface({ sysctl: { 'vm.swappiness': '10' } });
   const spec = getVerificationSpec('action.set_swappiness', { key: 'vm.swappiness', expected: '10' });
-  const result = await runVerification(spec, { kernel, params: { key: 'vm.swappiness', value: '10' }, preSnapshot: {} });
+  const result = await runVerification(spec, { kernel, params: { key: 'vm.swappiness', value: '10' }, preSnapshot: EMPTY_PRE_SNAPSHOT });
   assert.equal(result.passed, true);
-  assert.match(result.summary, /Verification passed/);
+  assert.match(result.summary ?? '', /Verification passed/);
 });
 
 test('verify: badgeForVerification returns pending for deferred', () => {
@@ -379,7 +386,8 @@ test('verify: deferred verification enqueues and processes after stabilise', asy
   const kernel = new MockKernelInterface({ sysctl: { 'vm.swappiness': '10' } });
   const svc = new DeferredVerificationService({ db, kernel, stabiliseSec: 0 });
   const spec = getVerificationSpec('action.set_swappiness', { key: 'vm.swappiness', expected: '10' });
-  await svc.enqueue({ actionId: 'test', actionType: 'action.set_swappiness', spec, preSnapshot: {}, params: {} });
+  assert.ok(spec);
+  await svc.enqueue({ actionId: 'test', actionType: 'action.set_swappiness', spec, preSnapshot: EMPTY_PRE_SNAPSHOT, params: {} });
   const results = await svc.processPending();
   assert.equal(results.length, 1);
   assert.equal(results[0].status, 'passed');
@@ -408,13 +416,13 @@ test('verify: side-effect watchdog detects new dmesg errors', async () => {
   kernel.pushDmesg('BUG: kernel error detected');
   const wd = new SideEffectWatchdog({ kernel, windowSec: 1, pollMs: 1 });
   const base = { dmesgLen: 1, journalLen: 0, psi: null, timestamp: Date.now() };
-  let hit = null;
+  let hit: SideEffectNotice | null = null;
   await wd.watch('test-action', {
     windowSec: 1,
     baseline: base,
     onSideEffect: evt => { hit = evt; },
   });
-  assert.ok(hit?.events?.length > 0);
+  assert.ok((hit as SideEffectNotice | null)?.events.length, 'watchdog must report side-effect events');
 });
 
 test('verify: pipelineEnabled defaults on when contract exists', () => {
@@ -491,7 +499,7 @@ test('recovery: matchPlaybooks finds zram OOM playbook', () => {
 });
 
 test('recovery: executePlaybook runs registered handlers', async () => {
-  const calls = [];
+  const calls: unknown[] = [];
   const pb = PLAYBOOKS[0];
   await executePlaybook(pb, {
     show_diff: async step => { calls.push(step.action); },
@@ -598,6 +606,7 @@ test('audit: property batch passes random validation sweep', () => {
 test('audit: golden compare detects line mismatch', () => {
   const cmp = compareGolden('line1\nline2', 'line1\nLINE2');
   assert.equal(cmp.match, false);
+  assert.ok(cmp.diff, 'a mismatch must produce a diff');
   assert.ok(cmp.diff.length > 0);
 });
 

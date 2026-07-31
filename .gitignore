@@ -1,5 +1,7 @@
 node_modules/
+build/
 dist/
+.cache/
 .DS_Store
 *.log
 *.swp
@@ -10,4 +12,58 @@ yarn.lock
 .vscode/
 .idea/
 *.code-workspace
-.vibe-local/
+
+# ---------------------------------------------------------------------------
+# AI coding-agent artifacts — never ship these in a release snapshot.
+#
+# Patterns are anchored with a leading "/" so they match only at the repo root.
+# This is deliberate: product code that merely *sounds* like agent tooling must
+# keep being tracked, specifically:
+#   branches/shared/codex/**        — system diagnostics orchestrator (product)
+#   branches/shared/agent-audit/**  — shipped audit/testing framework (product)
+#   branches/shared/audit/**        — shipped audit services (product)
+#   go-tui/**                       — Bubble Tea terminal UI (product)
+# ---------------------------------------------------------------------------
+
+# Agent tool config / workspace state
+/.vibe/
+/.vibe-local/
+/.vibeignore
+/.qlty/
+/.openclaw
+/.claude/
+/.superpowers/
+/.codex/
+/.cursor/
+/.cursorrules
+/.aider*
+/.windsurf/
+/.continue/
+/.gemini/
+/.antigravity/
+/config.toml
+
+# Agent instruction / handoff docs
+/AGENTS.md
+/AGENT_SETUP_SUMMARY.md
+/QUICKSTART_VIBE.md
+/CLAUDE.md
+/GEMINI.md
+/CODEX-HANDOFF.md
+
+# Agent-authored audit + migration process docs
+/audit-history/
+/audits-resolved/
+/Bugs_Found_by-*.md
+/deep-audit-by*.md
+/docs/superpowers/
+/docs/engineering/agent-audits/
+/docs/engineering/typescript-migration/
+
+# Agent language-policy tool and its compiled binary
+/cmd/ai-lang-policy/
+/ai-lang-policy
+
+# Binaries
+/go-backend/backend-bin
+

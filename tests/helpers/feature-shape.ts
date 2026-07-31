@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 /**
  * Shared invariants for linux-v{3,4,5} feature payloads and catalog rows.
  * Used by the deep-matrix suite so shape rules cannot drift between editions.
@@ -11,44 +10,63 @@ export const ALLOWED_FEATURE_STATUSES = Object.freeze([
 
 export const ALLOWED_COMPLEXITIES = Object.freeze(['low', 'medium', 'high']);
 
+interface EditionOptions {
+  readonly edition?: string;
+}
+
+interface RangeOptions extends EditionOptions {
+  readonly start: number;
+  readonly end: number;
+}
+
+interface CollectorOptions extends RangeOptions {
+  readonly moduleKey: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /** Catalog row contract (static metadata). */
-export function assertCatalogFeature(f, { edition = 'v?' } = {}) {
-  assert.ok(f && typeof f === 'object', `${edition} catalog row missing`);
-  assert.equal(typeof f.id, 'number', `${edition} feature id must be number`);
-  assert.ok(Number.isInteger(f.id) && f.id > 0, `${edition} #${f.id} invalid id`);
+export function assertCatalogFeature(f: unknown, { edition = 'v?' }: EditionOptions = {}): void {
+  assert.ok(isRecord(f), `${edition} catalog row missing`);
+  const id = f.id;
+  assert.equal(typeof id, 'number', `${edition} feature id must be number`);
+  assert.ok(typeof id === 'number' && Number.isInteger(id) && id > 0, `${edition} #${String(id)} invalid id`);
   assert.equal(typeof f.subsystem, 'string', `${edition} #${f.id} subsystem`);
-  assert.ok(f.subsystem.length > 0, `${edition} #${f.id} empty subsystem`);
+  assert.ok(typeof f.subsystem === 'string' && f.subsystem.length > 0, `${edition} #${id} empty subsystem`);
   assert.equal(typeof f.title, 'string', `${edition} #${f.id} title`);
-  assert.ok(f.title.trim().length >= 3, `${edition} #${f.id} title too short`);
-  assert.ok(ALLOWED_COMPLEXITIES.includes(f.complexity),
-    `${edition} #${f.id} bad complexity ${f.complexity}`);
-  assert.ok(Array.isArray(f.interfaces), `${edition} #${f.id} interfaces array`);
-  assert.ok(f.interfaces.length >= 1, `${edition} #${f.id} needs ≥1 interface`);
-  for (const iface of f.interfaces) {
+  assert.ok(typeof f.title === 'string' && f.title.trim().length >= 3, `${edition} #${id} title too short`);
+  assert.ok(typeof f.complexity === 'string' && ALLOWED_COMPLEXITIES.includes(f.complexity),
+    `${edition} #${id} bad complexity ${String(f.complexity)}`);
+  const interfaces = f.interfaces;
+  assert.ok(Array.isArray(interfaces), `${edition} #${f.id} interfaces array`);
+  assert.ok(interfaces.length >= 1, `${edition} #${id} needs ≥1 interface`);
+  for (const iface of interfaces) {
     assert.equal(typeof iface, 'string', `${edition} #${f.id} interface not string`);
     assert.ok(iface.length > 0, `${edition} #${f.id} empty interface`);
   }
   assert.equal(typeof f.moduleKey, 'string', `${edition} #${f.id} moduleKey`);
   assert.equal(typeof f.collector, 'string', `${edition} #${f.id} collector`);
-  assert.ok(f.collector.length > 0, `${edition} #${f.id} empty collector`);
+  assert.ok(typeof f.collector === 'string' && f.collector.length > 0, `${edition} #${id} empty collector`);
 }
 
 /** Runtime feature payload contract (from collectors / snapshot). */
-export function assertRuntimeFeature(id, feat, { edition = 'v?' } = {}) {
-  assert.ok(feat && typeof feat === 'object', `${edition} feature ${id} missing payload`);
+export function assertRuntimeFeature(id: number, feat: unknown, { edition = 'v?' }: EditionOptions = {}): void {
+  assert.ok(isRecord(feat), `${edition} feature ${id} missing payload`);
   assert.equal(typeof feat.status, 'string',
     `${edition} feature ${id} status must be string (got ${typeof feat.status})`);
-  assert.ok(ALLOWED_FEATURE_STATUSES.includes(feat.status),
-    `${edition} feature ${id} illegal status "${feat.status}"`);
+  assert.ok(typeof feat.status === 'string' && ALLOWED_FEATURE_STATUSES.includes(feat.status),
+    `${edition} feature ${id} illegal status "${String(feat.status)}"`);
   assert.ok(feat.data == null || typeof feat.data === 'object',
     `${edition} feature ${id} data must be object or null`);
   assert.equal(typeof feat.narrative, 'string',
     `${edition} feature ${id} narrative must be string`);
-  assert.ok(feat.narrative.trim().length > 0,
+  assert.ok(typeof feat.narrative === 'string' && feat.narrative.trim().length > 0,
     `${edition} feature ${id} empty narrative hides failures`);
   assert.ok(Array.isArray(feat.recommendations),
     `${edition} feature ${id} recommendations must be array`);
-  for (const rec of feat.recommendations) {
+  for (const rec of Array.isArray(feat.recommendations) ? feat.recommendations : []) {
     assert.equal(typeof rec, 'string',
       `${edition} feature ${id} recommendation not string`);
   }
@@ -58,16 +76,16 @@ export function assertRuntimeFeature(id, feat, { edition = 'v?' } = {}) {
 }
 
 /** Collector result envelope. */
-export function assertCollectorResult(result, { start, end, moduleKey, edition = 'v?' } = {}) {
-  assert.ok(result && typeof result === 'object', `${edition} ${moduleKey} empty result`);
+export function assertCollectorResult(result: unknown, { start, end, moduleKey, edition = 'v?' }: CollectorOptions): void {
+  assert.ok(isRecord(result), `${edition} ${moduleKey} empty result`);
   assert.equal(typeof result.available, 'boolean',
     `${edition} ${moduleKey} available must be boolean`);
-  assert.ok(result.features && typeof result.features === 'object',
+  assert.ok(isRecord(result.features),
     `${edition} ${moduleKey} features object required`);
   for (let id = start; id <= end; id += 1) {
-    assert.ok(result.features[id] || result.features[String(id)],
+    const feat = result.features[String(id)];
+    assert.ok(feat,
       `${edition} ${moduleKey} missing feature id ${id}`);
-    const feat = result.features[id] ?? result.features[String(id)];
     assertRuntimeFeature(id, feat, { edition });
   }
   // No unexpected IDs outside range
@@ -78,16 +96,21 @@ export function assertCollectorResult(result, { start, end, moduleKey, edition =
   }
 }
 
-export function assertUniqueIds(features, { edition = 'v?' } = {}) {
-  const seen = new Set();
+export function assertUniqueIds(features: readonly unknown[], { edition = 'v?' }: EditionOptions = {}): void {
+  const seen = new Set<unknown>();
   for (const f of features) {
-    assert.ok(!seen.has(f.id), `${edition} duplicate feature id ${f.id}`);
+    assert.ok(isRecord(f), `${edition} feature row missing`);
+    assert.ok(!seen.has(f.id), `${edition} duplicate feature id ${String(f.id)}`);
     seen.add(f.id);
   }
 }
 
-export function assertContiguousIds(features, { start, end, edition = 'v?' } = {}) {
-  const ids = features.map(f => f.id).sort((a, b) => a - b);
+export function assertContiguousIds(features: readonly unknown[], { start, end, edition = 'v?' }: RangeOptions): void {
+  const ids = features
+    .filter(isRecord)
+    .map(feature => feature.id)
+    .filter((id): id is number => typeof id === 'number' && Number.isFinite(id))
+    .sort((a, b) => a - b);
   assert.equal(ids[0], start, `${edition} first id`);
   assert.equal(ids[ids.length - 1], end, `${edition} last id`);
   for (let i = 0; i < ids.length; i += 1) {

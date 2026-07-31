@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -120,7 +119,7 @@ test('PTP parsers', () => {
 test('TLS inventory helpers', () => {
   const cert = parseOpensslX509('subject=CN = example.com\nissuer=CN = R3\nnotAfter=Dec 31 23:59:59 2099 GMT\n');
   assert.equal(cert.subject, 'CN = example.com');
-  assert.ok(cert.daysRemaining > 0);
+  assert.ok((cert.daysRemaining ?? 0) > 0);
   assert.equal(expiryUrgency(0), 'critical');
   assert.equal(expiryUrgency(45), 'ok');
   const risk = keyPermissionRisk(0o644);
@@ -138,7 +137,7 @@ test('networkd topology and VLAN wizard', () => {
   const bond = parseBondProc('Bonding Mode: IEEE 802.3ad\nSlave Interface: eth0\nMII Status: up\n');
   assert.equal(bond.lacp, true);
   const vlan = buildVlanNetdev('vlan10', 'eth0', 10);
-  assert.ok(vlan.content.includes('Kind=vlan'));
+  assert.ok(vlan.content?.includes('Kind=vlan'));
   assert.equal(buildVlanNetdev('x', 'eth0', 9999).error != null, true);
 });
 
@@ -192,7 +191,8 @@ test('cross-subsystem synthesis and risk rule', () => {
   assert.ok(health.score < 100);
   const sandbox = synthesizeSandboxPosture([{
     moduleKey: 'landlock',
-    features: { 8: { status: 'warning', narrative: 'shallow' } },
+    available: true,
+    features: { 8: { status: 'warning', narrative: 'shallow', data: {}, recommendations: [] } },
   }]);
   assert.equal(sandbox.status, 'warning');
   const explained = explainV4Query('landlock', {
@@ -208,7 +208,7 @@ test('cross-subsystem synthesis and risk rule', () => {
     },
   });
   assert.equal(findings.length, 1);
-  assert.equal(findings[0].suggestedFix.target, 'nav.linuxV4');
+  assert.equal(findings[0].suggestedFix?.target, 'nav.linuxV4');
 });
 
 test('asLinuxV4Query validates input', () => {

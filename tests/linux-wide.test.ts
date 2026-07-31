@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -19,6 +18,7 @@ import { memoryManagementRule } from '../branches/shared/diagnosis/rules/memory-
 test('classifyOomRiskBand maps high scores to critical', () => {
   assert.equal(classifyOomRiskBand(850).id, 'critical');
   assert.equal(classifyOomRiskBand(0).id, 'immune');
+  assert.equal(classifyOomRiskBand(-1).id, 'unknown');
 });
 
 test('buildOomScoreDashboard ranks by oom_score', () => {
@@ -39,6 +39,13 @@ test('buildOomEventTimeline parses killed process lines', () => {
 test('suggestOomProtectionDropin emits systemd drop-in', () => {
   const w = suggestOomProtectionDropin('nginx', 'immune');
   assert.match(w.contents, /OOMScoreAdjust=-1000/);
+});
+
+test('suggestOomProtectionDropin rejects unsafe service names', () => {
+  const w = suggestOomProtectionDropin('nginx; reboot', 'immune');
+  assert.equal(w.valid, false);
+  assert.equal(w.dropinPath, null);
+  assert.deepEqual(w.commands, []);
 });
 
 test('adviseOvercommitPolicy flags mode 1 as high risk', () => {
@@ -71,7 +78,7 @@ test('parseSlabinfo returns top caches', () => {
 test('parseKsmStats reads KSM metrics', () => {
   const ksm = parseKsmStats('run 1\npages_shared 1000\npages_sharing 500\n');
   assert.equal(ksm.run, true);
-  assert.ok(ksm.sharedMb > 0);
+  assert.ok((ksm.sharedMb ?? 0) > 0);
 });
 
 test('auditProcessCapabilities flags CAP_SYS_ADMIN', () => {
@@ -106,6 +113,7 @@ test('buildUnifiedGpuOverview merges vendors', () => {
 test('parseLsnsOutput groups namespaces', () => {
   const out = parseLsnsOutput('NS TYPE NPROCS PID COMMAND\nnet 4026531840 2 1 systemd\n');
   assert.ok(out.byType.net >= 1);
+  assert.equal(out.namespaces[0].pid, 1);
 });
 
 test('scoreRootlessContainer grades security', () => {
@@ -149,9 +157,9 @@ test('memoryManagementRule emits finding for OOM timeline', () => {
       subsystems: {
         memory: {
           oomTimeline: { total: 2 },
-          minFree: { level: 'ok' },
+          minFree: { level: 'ok', message: 'Reserve is within the recommended range' },
           zswapZram: { advice: [] },
-          swappiness: { shouldChange: false },
+          swappiness: { shouldChange: false, reason: 'Already matched', recommended: 60 },
           pressure: { level: 'ok' },
         },
       },

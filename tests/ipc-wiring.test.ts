@@ -1,21 +1,22 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // Guards the hand-maintained IPC channel lists against drift. A renderer that
 // invokes a channel with no main handler hangs forever; a handler with no
-// invoker is dead code. These three lists (preload allowlist, preload bridge
-// methods, main handlers) must agree.
+// invoker is dead code. These four lists (preload allowlist, preload bridge
+// methods, main handlers, and the renderer's INVOKE_METHOD_NAMES) must agree.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
 const ipcDir = new URL('../branches/gui/ipc/', import.meta.url);
-const ipcFiles = readdirSync(ipcDir).filter(f => f.endsWith('.js')).map(file => readFileSync(new URL(file, ipcDir), 'utf8'));
+const ipcFiles = readdirSync(ipcDir)
+  .filter(f => /\.(?:js|ts)$/.test(f))
+  .map(file => readFileSync(new URL(file, ipcDir), 'utf8'));
 const main = ipcFiles.join('\n');
-const preload = readFileSync(new URL('../branches/gui/preload.cjs', import.meta.url), 'utf8');
-// Push channels are sent from main.js itself rather than the ipc/ modules,
+const preload = readFileSync(new URL('../branches/gui/preload.cts', import.meta.url), 'utf8');
+// Push channels are sent from main.ts itself rather than the ipc/ modules,
 // which only host request/response handlers.
-const mainProcess = readFileSync(new URL('../branches/gui/main.js', import.meta.url), 'utf8');
+const mainProcess = readFileSync(new URL('../branches/gui/main.ts', import.meta.url), 'utf8');
 
-function matchAllGroup(source, regex) {
+function matchAllGroup(source: string, regex: RegExp) {
   return new Set([...source.matchAll(regex)].map(m => m[1]));
 }
 
@@ -28,8 +29,8 @@ if (monitorArray) {
 }
 
 // Preload: the ALLOWED_CHANNELS allowlist and the invoke('x') bridge methods.
-const allowlistBlock = /const ALLOWED_CHANNELS = new Set\(\[([\s\S]*?)\]\)/.exec(preload);
-assert.ok(allowlistBlock, 'ALLOWED_CHANNELS should be present in preload.cjs');
+const allowlistBlock = /const ALLOWED_CHANNELS(?:\s*:[^=]+)?\s*=\s*new Set\(\[([\s\S]*?)\]\)/.exec(preload);
+assert.ok(allowlistBlock, 'ALLOWED_CHANNELS should be present in preload.cts');
 const allowed = matchAllGroup(allowlistBlock[1], /'([^']+)'/g);
 const invoked = matchAllGroup(preload, /\binvoke\('([^']+)'/g);
 
@@ -92,5 +93,59 @@ test('push bridges never hand the raw IpcRendererEvent to the renderer', () => {
   const listeners = [...preload.matchAll(/ipcRenderer\.on\('[^']+',\s*([\s\S]{0,120}?)\)\s*;/g)];
   for (const [, body] of listeners) {
     assert.doesNotMatch(body, /callback\(\s*(?:event|_event)\b/, 'forward payload fields, never the event');
+  }
+});
+
+// --- Renderer bridge contract ----------------------------------------------
+// renderer-api.ts keeps a fourth hand-maintained list, INVOKE_METHOD_NAMES, and
+// requireRendererApi() binds every entry through requiredFunction(), which
+// throws on the first name the preload does not expose. That throw happens
+// during renderer start-up, so a single stale name here does not degrade one
+// feature — it leaves the whole window blank. The three lists above agreed with
+// each other while nothing checked this one against any of them.
+
+const rendererApi = readFileSync(new URL('../branches/gui/renderer-api.ts', import.meta.url), 'utf8');
+
+const invokeNamesBlock = /const INVOKE_METHOD_NAMES = \[([\s\S]*?)\] as const;/.exec(rendererApi);
+assert.ok(invokeNamesBlock, 'INVOKE_METHOD_NAMES should be present in renderer-api.ts');
+const rendererNames = matchAllGroup(invokeNamesBlock[1], /'([^']+)'/g);
+
+// Top-level keys of the object handed to exposeInMainWorld('api', ...). Nested
+// literals inside a bridge body sit deeper than two spaces, so anchoring the
+// indent keeps this to the methods the renderer can actually reach.
+const apiObjectBlock = /const api: Record<string, PreloadMethod> = \{([\s\S]*?)\n\};/.exec(preload);
+assert.ok(apiObjectBlock, 'the exposed api object should be present in preload.cts');
+const exposed = matchAllGroup(apiObjectBlock[1], /^ {2}(\w+):/gm);
+
+// Names requireRendererApi() demands beyond the invoke list; same fail-closed
+// path, so they need the same guard.
+const REQUIRED_SUBSCRIPTIONS = ['onPsiTriggerFired', 'onSafetyRecoveryComplete'] as const;
+
+test('every renderer invoke name is exposed by the preload bridge', () => {
+  const missing = [...rendererNames].filter(name => !exposed.has(name));
+  assert.deepEqual(missing, [], `requireRendererApi would throw on start-up for: ${missing.join(', ')}`);
+});
+
+test('every renderer subscription name is exposed by the preload bridge', () => {
+  const missing = REQUIRED_SUBSCRIPTIONS.filter(name => !exposed.has(name));
+  assert.deepEqual(missing, [], `requireRendererApi would throw on start-up for: ${missing.join(', ')}`);
+});
+
+test('every renderer invoke name reaches an allowlisted channel', () => {
+  // Reaching the bridge is not enough: invoke() rejects anything outside
+  // ALLOWED_CHANNELS, so an unlisted name fails on click rather than at start-up.
+  const blocked = [...rendererNames].filter(name => !allowed.has(name));
+  assert.deepEqual(blocked, [], `renderer methods whose channel is not allowlisted: ${blocked.join(', ')}`);
+});
+
+test('renderer-api.ts declares the subscriptions requireRendererApi binds', () => {
+  // bindSubscription is called with literal names; if one is renamed in the
+  // bridge without updating this test's list, the guard above goes quiet.
+  for (const name of REQUIRED_SUBSCRIPTIONS) {
+    assert.match(
+      rendererApi,
+      new RegExp(String.raw`bindSubscription\(value,\s*'${name}'\)`),
+      `requireRendererApi should still bind ${name}`,
+    );
   }
 });

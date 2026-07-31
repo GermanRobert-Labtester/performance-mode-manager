@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import os from 'os';
@@ -28,6 +27,7 @@ import { actionById } from '../branches/shared/ui/action-registry.js';
 
 test('NL parser suggests thermal actions for "my cpu is hot"', () => {
   const result = parseNaturalLanguage('my cpu is hot');
+  assert.ok(result.tokens);
   assert.ok(result.tokens.includes('cpu') || result.tokens.includes('hot'));
   assert.ok(result.suggestions.length >= 1);
   assert.ok(
@@ -53,6 +53,7 @@ test('named profiles include Battery Save, Gaming, Audio, Compile, Presentation'
     assert.ok(ids.includes(need), `missing ${need}`);
   }
   const gaming = resolveNamedProfile('gaming');
+  assert.ok(gaming);
   assert.equal(gaming.label, 'Gaming');
   assert.ok(gaming.profile.settings.swappiness === 30 || gaming.settings.swappiness === 30);
   assert.equal(resolveNamedProfile('nope'), null);
@@ -61,7 +62,7 @@ test('named profiles include Battery Save, Gaming, Audio, Compile, Presentation'
 test('compareToBaseline detects improvement', () => {
   const named = { ...NAMED_PROFILES.gaming, baseline: { bootTimeMs: 10000, psiCpu: 2 } };
   const cmp = compareToBaseline(named, { bootTimeMs: 8000, psiCpu: 1 });
-  assert.ok(cmp.deltas.bootTimePct < 0);
+  assert.ok((cmp.deltas.bootTimePct ?? 0) < 0);
   assert.equal(cmp.improved, true);
 });
 
@@ -75,8 +76,8 @@ test('glossary lookup and tooltip for vm.swappiness', () => {
     reason: 'Reduce swap thrashing on 32GB RAM',
   });
   assert.equal(tip.available, true);
-  assert.match(tip.text, /Swappiness/);
-  assert.match(tip.text, /Current: 60/);
+  assert.match(tip.text ?? '', /Swappiness/);
+  assert.match(tip.text ?? '', /Current: 60/);
   assert.ok(searchGlossary('swappiness').length >= 1);
   assert.ok(Object.keys(GLOSSARY).length >= 8);
   assert.equal(lookupGlossary('not.real'), null);

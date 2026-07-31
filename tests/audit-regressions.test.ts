@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { writePrivilegedFile } from '../branches/shared/tuning/privileged-file-write.js';
@@ -18,6 +17,12 @@ import {
   parseLogrotateFile,
   parseResolvedConf,
 } from '../branches/shared/monitoring/system-health-intelligence.js';
+
+function resultError(result: object): string {
+  const error = Reflect.get(result, 'error');
+  assert.equal(typeof error, 'string');
+  return error;
+}
 
 test('privileged file writer rejects traversal hidden behind an allowed prefix', async () => {
   let called = false;
@@ -44,9 +49,9 @@ test('privileged file writer rejects non-system destinations', async () => {
 });
 
 test('privileged file writer accepts canonical system paths', async () => {
-  const calls = [];
+  const calls: { command: string; args: readonly string[] }[] = [];
   const result = await writePrivilegedFile({
-    async runPrivileged(command, args) {
+    async runPrivileged(command: string, args: readonly string[]) {
       calls.push({ command, args });
       return { success: true };
     },
@@ -64,7 +69,7 @@ test('cgroup PID normalization rejects partial and non-canonical values', () => 
 });
 
 test('cgroup paths are derived only from validated numeric PIDs', () => {
-  assert.match(limitCgroupPath('42'), /pmm-limit-42$/);
+  assert.match(limitCgroupPath('42') ?? '', /pmm-limit-42$/);
   assert.equal(limitCgroupPath('42oops'), null);
 });
 
@@ -80,43 +85,43 @@ test('cgroup validation still permits bounded resource limits', () => {
 test('nice adjustment rejects a PID with a numeric prefix plus junk', async () => {
   const result = await new DesktopStabilityTuningService().applyProcessNice('42oops', 5);
   assert.equal(result.success, false);
-  assert.match(result.error, /invalid pid/i);
+  assert.match(resultError(result), /invalid pid/i);
   const malformedValue = await new DesktopStabilityTuningService().applyProcessNice(42, '5oops');
   assert.equal(malformedValue.success, false);
-  assert.match(malformedValue.error, /invalid nice/i);
+  assert.match(resultError(malformedValue), /invalid nice/i);
 });
 
 test('ionice adjustment rejects a PID with a numeric prefix plus junk', async () => {
   const result = await new DesktopStabilityTuningService().applyProcessIonice('42oops', 2, 4);
   assert.equal(result.success, false);
-  assert.match(result.error, /invalid pid/i);
+  assert.match(resultError(result), /invalid pid/i);
   const malformedValue = await new DesktopStabilityTuningService().applyProcessIonice(42, '2oops', 4);
   assert.equal(malformedValue.success, false);
-  assert.match(malformedValue.error, /I\/O class/i);
+  assert.match(resultError(malformedValue), /I\/O class/i);
 });
 
 test('cpulimit adjustment rejects a PID with a numeric prefix plus junk', async () => {
   const result = await new DesktopStabilityTuningService().applyCpulimit('42oops', 25);
   assert.equal(result.success, false);
-  assert.match(result.error, /invalid pid/i);
+  assert.match(resultError(result), /invalid pid/i);
   const malformedValue = await new DesktopStabilityTuningService().applyCpulimit(42, '25oops');
   assert.equal(malformedValue.success, false);
-  assert.match(malformedValue.error, /limit must be/i);
+  assert.match(resultError(malformedValue), /limit must be/i);
 });
 
 test('realtime scheduling rejects a PID with a numeric prefix plus junk', async () => {
   const result = await new AdvancedTuningService().applyRealtimeSched('42oops', 80);
   assert.equal(result.success, false);
-  assert.match(result.error, /invalid pid/i);
+  assert.match(resultError(result), /invalid pid/i);
   const malformedPriority = await new AdvancedTuningService().applyRealtimeSched(42, '80oops');
   assert.equal(malformedPriority.success, false);
-  assert.match(malformedPriority.error, /invalid priority/i);
+  assert.match(resultError(malformedPriority), /invalid priority/i);
 });
 
 test('battery threshold rejects partial numeric strings before probing hardware', async () => {
   const result = await new PlatformService().setBatteryChargeThreshold('80oops');
   assert.equal(result.success, false);
-  assert.match(result.error, /threshold/i);
+  assert.match(result.error ?? '', /threshold/i);
 });
 
 test('journal usage reports byte-only values without an undefined unit', () => {
@@ -140,6 +145,7 @@ test('logrotate later compress directive re-enables compression', () => {
 
 test('environment parser preserves unmatched quotes instead of corrupting values', () => {
   const parsed = parseEnvironmentLine("PMM_MESSAGE='unfinished", '/etc/profile.d/pmm.sh');
+  assert.ok(parsed);
   assert.equal(parsed.value, "'unfinished");
 });
 

@@ -25,10 +25,10 @@ export interface LayoutDescriptor {
  * Choose column/height mode from terminal size.
  */
 export function pickLayout({ columns, rows }: TerminalSize = {}): LayoutDescriptor {
-  const cols = Number.isFinite(columns) && columns > 0
+  const cols = typeof columns === 'number' && Number.isFinite(columns) && columns > 0
     ? Math.floor(columns)
     : DEFAULT_COLUMNS;
-  const r = Number.isFinite(rows) && rows > 0
+  const r = typeof rows === 'number' && Number.isFinite(rows) && rows > 0
     ? Math.floor(rows)
     : DEFAULT_ROWS;
 

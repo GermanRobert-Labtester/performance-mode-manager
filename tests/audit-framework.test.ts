@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import os from 'os';
@@ -48,18 +47,20 @@ test('json-db insert query update', async () => {
   const { db } = await tempDb();
   await db.insert('action_log', { id: '1', v: 1 });
   await db.insert('action_log', { id: '2', v: 2 });
-  const rows = await db.query('action_log', r => r.v > 1);
+  const rows = await db.query('action_log', r => typeof r.v === 'number' && r.v > 1);
   assert.equal(rows.length, 1);
   await db.update('action_log', r => r.id === '1', { v: 9 });
   const all = await db.readTable('action_log');
-  assert.equal(all.find(r => r.id === '1').v, 9);
+  const updated = all.find(r => r.id === '1');
+  assert.ok(updated);
+  assert.equal(updated.v, 9);
 });
 
 test('agent session tracker start/end produces diff summary', async () => {
   const { db } = await tempDb();
   const snapshots = new SystemSnapshotService({ db });
   // Avoid heavy real package listing in unit tests by monkey-patching capture
-  snapshots.capture = async ({ label }) => {
+  snapshots.capture = async ({ label = 'snapshot' } = {}) => {
     const id = `${Date.now()}-${label}`;
     const snap = {
       id,
@@ -71,6 +72,7 @@ test('agent session tracker start/end produces diff summary', async () => {
       packages: [],
       mounts: [],
       kernel: { release: '6.0', cmdline: 'quiet' },
+      dimensions: ['sysctl', 'services', 'kernel', 'mounts', 'modules', 'packages'],
     };
     await db.insert('system_snapshots', snap);
     return snap;
@@ -95,7 +97,7 @@ test('static analysis gate detects lint suppressions', () => {
 
 test('static analysis gate syntax-checks a real file', async () => {
   const gate = new StaticAnalysisGate({ cwd: process.cwd() });
-  const result = await gate.checkFile('branches/shared/audit/property-test-harness.js');
+  const result = await gate.checkFile('branches/shared/audit/property-test-harness.ts');
   assert.equal(result.ok, true);
   assert.ok(gate.panelState().summary);
 });
@@ -112,7 +114,7 @@ test('property harness finds counterexamples and validates swappiness invariant'
     property: () => false,
   });
   assert.equal(fail.passed, false);
-  assert.equal(fail.counterexample, 42);
+  assert.equal('counterexample' in fail ? fail.counterexample : undefined, 42);
 
   const pass = await checkProperty({
     name: 'swappiness_range_check',
@@ -137,13 +139,12 @@ test('invariant monitor flags missing badges and pauses on CRITICAL', async () =
     actionType: 'action.x',
     target: 't',
     outcome: 'success',
-    verificationBadge: null,
     userConfirmed: false,
     autoApplied: true,
   });
   // Force empty badge
   const rows = await db.readTable('action_log');
-  rows[0].verificationBadge = undefined;
+  delete rows[0].verificationBadge;
   await db.writeTable('action_log', rows);
 
   const violations = [];
@@ -154,7 +155,7 @@ test('invariant monitor flags missing badges and pauses on CRITICAL', async () =
     invariants: DEFAULT_INVARIANTS.filter(i => i.id === 'verification_or_pending' || i.id === 'no_silent_privilege'),
   });
   const run = await mon.runOnce();
-  assert.ok(run.results.some(r => !r.ok));
+  assert.ok('results' in run && run.results.some(r => !r.ok));
   assert.ok(violations.length >= 1);
   assert.equal(mon.paused, true);
   mon.acknowledge();
@@ -173,8 +174,7 @@ test('privilege audit trail records wrap success and failure', async () => {
   });
   await assert.rejects(
     trail.wrap(async () => {
-      const e = new Error('Permission denied');
-      e.code = 'EPERM';
+      const e = Object.assign(new Error('Permission denied'), { code: 'EPERM' });
       throw e;
     }, { command: 'pkexec', args: ['true'], reason: 'fail path' })
   );
@@ -201,7 +201,8 @@ test('bug report generator classifies and writes markdown', async () => {
 
   assert.equal(report.fixCategory, 'missing_bounds_check');
   assert.match(markdown, /Bug Report/);
-  assert.match(markdown, /101/);
+  assert.match(markdown ?? '', /101/);
+  assert.ok(written);
   const disk = await fs.readFile(written, 'utf8');
   assert.equal(disk, markdown);
   assert.match(renderBugReportMarkdown(report), /Suggested next step/);

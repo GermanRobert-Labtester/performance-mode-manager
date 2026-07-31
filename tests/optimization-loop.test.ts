@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 /**
  * Optimization loop — Measure → Recommend → Preview → Apply → Verify → Rollback
  * plus the top-15 feature modules.
@@ -66,7 +65,7 @@ test('benchmark session compares before and after runs', () => {
 });
 
 test('transactional apply commits through pipeline-enabled apply', async () => {
-  const calls = [];
+  const calls: string[] = [];
   const txn = new TransactionalApplyService({
     applyFn: async fix => {
       calls.push(fix.type);
@@ -132,12 +131,13 @@ test('thermal budget controller adapts to workload', () => {
 test('battery forecast estimates runtime and compares actions', () => {
   const base = estimateBatteryRuntime({ chargePct: 50, drainW: 10, capacityWh: 50, onBattery: true });
   assert.equal(base.available, true);
-  assert.ok(base.forecastMinutes > 0);
+  assert.ok((base.forecastMinutes ?? 0) > 0);
   const cmp = comparePowerSavingAction(
     { chargePct: 50, drainW: 12, capacityWh: 50, onBattery: true },
     { chargePct: 50, drainW: 9, capacityWh: 50, onBattery: true },
   );
-  assert.equal(cmp.improved, true);
+  assert.equal(cmp.available, true);
+  assert.equal(cmp.available && cmp.improved, true);
 });
 
 test('per-app policies match processes and build cgroup fixes', () => {
@@ -145,6 +145,7 @@ test('per-app policies match processes and build cgroup fixes', () => {
   const match = matchAppPolicy('steamwebhelper', rules);
   assert.ok(match);
   const fix = buildPolicyFix(match, 4242);
+  assert.ok(fix?.params);
   assert.equal(fix.type, 'setCgroupLimits');
   assert.equal(fix.params.pid, 4242);
 });
@@ -187,6 +188,7 @@ test('boot laboratory parses systemd-analyze output', () => {
     baselineMs: 10000,
   });
   assert.equal(lab.totalMs, 12623);
+  assert.ok(lab.regression);
   assert.equal(lab.regression.regressed, true);
   assert.ok(lab.slowestUnits.length >= 2);
 });
@@ -283,11 +285,24 @@ test('full cycle auto-rolls back when verify reports regression', async () => {
     hardwareFn: async () => ({ cpuVendor: 'intel' }),
     baselineFn: async () => ({}),
   });
-  loop.sessions.set('s1', { id: 's1', before: { opsPerSec: 1000 }, status: 'open' });
+  loop.sessions.set('s1', {
+    id: 's1',
+    label: 'test',
+    startedAt: Date.now(),
+    baseline: { opsPerSec: 1000 },
+    before: { opsPerSec: 1000 },
+    after: null,
+    status: 'open',
+  });
   const result = await loop.runFullCycle(
     { type: 'applyProfile', params: { profileKey: 'balanced' } },
     {
-      measure: { sessionId: 's1', workload: { primary: 'general' }, hardware: { cpuVendor: 'intel' } },
+      measure: {
+        sessionId: 's1',
+        baseline: {},
+        workload: detectWorkload([]),
+        hardware: { cpuVendor: 'intel' },
+      },
       recommend: { recommendations: [] },
     },
   );

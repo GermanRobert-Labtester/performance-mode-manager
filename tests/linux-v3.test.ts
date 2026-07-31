@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -39,9 +38,9 @@ title = "demo"
 kernel = ">= 6.1"
 enabled = true
 `);
-  assert.equal(parsed.meta.title, 'demo');
-  assert.equal(parsed.meta.kernel, '>= 6.1');
-  assert.equal(parsed.meta.enabled, true);
+  assert.equal(parsed.meta?.title, 'demo');
+  assert.equal(parsed.meta?.kernel, '>= 6.1');
+  assert.equal(parsed.meta?.enabled, true);
 });
 
 test('checkKernelCompat honors >= requirement', () => {
@@ -67,8 +66,8 @@ test('PollManager coalesces concurrent polls', async () => {
   }, { intervalMs: 50_000 });
   const [a, b] = await Promise.all([mgr.poll('demo'), mgr.poll('demo')]);
   assert.equal(calls, 1);
-  assert.equal(a.result.n, 1);
-  assert.equal(b.result.n, 1);
+  assert.deepEqual(a?.result, { n: 1 });
+  assert.deepEqual(b?.result, { n: 1 });
 });
 
 test('detectDistroFromOsRelease recognizes fedora', () => {
@@ -86,13 +85,21 @@ test('aggregateHealth scores warning features', () => {
 });
 
 test('synthesizeEncryptionPosture returns feature 195', () => {
-  const out = synthesizeEncryptionPosture({ luks: [], secureBoot: true });
+  const out = synthesizeEncryptionPosture({ luks: [] });
   assert.ok(out.features[195]);
 });
 
 test('deriveSignalsFromSnapshots collects warning signals', () => {
   const signals = deriveSignalsFromSnapshots([{
-    features: { 10: { status: 'warning', narrative: 'network firewall gap' } },
+    available: true,
+    features: {
+      10: {
+        status: 'warning',
+        data: {},
+        narrative: 'network firewall gap',
+        recommendations: [],
+      },
+    },
   }]);
   assert.ok(signals.includes('warning'));
 });
@@ -100,7 +107,8 @@ test('deriveSignalsFromSnapshots collects warning signals', () => {
 test('auditSearchIndex reports registry availability', () => {
   const out = auditSearchIndex();
   assert.equal(out.features[159].status, 'ok');
-  assert.ok(out.features[159].data?.count > 0);
+  const data = out.features[159].data;
+  assert.ok(typeof data === 'object' && data !== null && Number(Reflect.get(data, 'count')) > 0);
 });
 
 test('parsePodmanInfoRootless detects rootless mode', () => {

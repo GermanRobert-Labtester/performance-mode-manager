@@ -13,7 +13,9 @@ export interface TerminalKey {
 export interface KeySessionHost {
   detachRlForRawSession: () => void;
   attachRl: () => void;
-  delay: (ms: number) => Promise<void>;
+  // Promise<unknown>, matching the host's untyped implementation; callers
+  // only ever await it for the pause.
+  delay: (ms: number) => Promise<unknown>;
   hasShutDown?: boolean;
   running?: boolean;
 }
@@ -21,6 +23,44 @@ export interface KeySessionHost {
 export type KeySessionHandler = (
   key: TerminalKey,
 ) => boolean | void | Promise<boolean | void>;
+
+function setupRawMode(): { wasRaw: boolean | undefined; wasPaused: boolean } {
+  const wasRaw = process.stdin.isRaw;
+  const wasPaused = process.stdin.isPaused();
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  process.stdin.resume();
+  return { wasRaw, wasPaused };
+}
+
+function restoreRawMode(wasRaw: boolean | undefined, wasPaused: boolean): void {
+  try {
+    if (process.stdin.isTTY) process.stdin.setRawMode(wasRaw ?? false);
+  } catch {
+    // stdin may already be closed during shutdown
+  }
+  if (wasPaused) process.stdin.pause();
+}
+
+async function dispatchKeys(
+  keys: TerminalKey[],
+  onKey: KeySessionHandler,
+  markDead: () => void,
+): Promise<void> {
+  for (const key of keys) {
+    let keep: boolean | void;
+    try {
+      keep = await onKey(key);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      logWarn('Key session handler failed:', message);
+      keep = false;
+    }
+    if (keep === false) {
+      markDead();
+      return;
+    }
+  }
+}
 
 /**
  * Run a key-driven session. `onKey(key)` returns `false` to end the session.
@@ -31,13 +71,10 @@ export async function runKeySession(
 ): Promise<void> {
   tui.detachRlForRawSession();
 
-  const wasRaw = process.stdin.isRaw;
-  const wasPaused = process.stdin.isPaused();
-  if (process.stdin.isTTY) process.stdin.setRawMode(true);
-  process.stdin.resume();
-
+  const { wasRaw, wasPaused } = setupRawMode();
   const input = createTerminalInput();
   let alive = true;
+  const markDead = () => { alive = false; };
 
   const onData = async (chunk: string | Buffer) => {
     if (!alive || tui.hasShutDown) return;
@@ -49,20 +86,7 @@ export async function runKeySession(
       logWarn('Key session input parse failed:', message);
       return;
     }
-    for (const key of keys) {
-      let keep: boolean | void;
-      try {
-        keep = await onKey(key);
-      } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : String(error);
-        logWarn('Key session handler failed:', message);
-        keep = false;
-      }
-      if (keep === false) {
-        alive = false;
-        return;
-      }
-    }
+    await dispatchKeys(keys, onKey, markDead);
   };
 
   process.stdin.on('data', onData);
@@ -74,12 +98,7 @@ export async function runKeySession(
     alive = false;
     input.reset();
     process.stdin.removeListener('data', onData);
-    try {
-      if (process.stdin.isTTY) process.stdin.setRawMode(wasRaw);
-    } catch {
-      // stdin may already be closed during shutdown
-    }
-    if (wasPaused) process.stdin.pause();
+    restoreRawMode(wasRaw, wasPaused);
     tui.attachRl();
   }
 }

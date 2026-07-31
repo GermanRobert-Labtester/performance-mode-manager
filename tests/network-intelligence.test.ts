@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -22,9 +21,16 @@ test('recommendNetworkSysctl suggests BBR on higher RTT wired links', () => {
 
 test('buildSysctlDropIn formats a drop-in file', () => {
   const dropIn = buildSysctlDropIn([
-    { key: 'net.core.somaxconn', value: 4096, reason: 'test' },
+    { key: 'net.core.somaxconn', value: 4096, current: null, reason: 'test' },
   ]);
+  assert.ok(dropIn);
   assert.match(dropIn.content, /net\.core\.somaxconn = 4096/);
+});
+
+test('buildSysctlDropIn excludes injected keys and values', () => {
+  assert.equal(buildSysctlDropIn([
+    { key: 'net.core.good\nvm.evil', value: '1', current: null, reason: 'invalid' },
+  ]), null);
 });
 
 test('parseIwLink reads Wi-Fi signal', () => {

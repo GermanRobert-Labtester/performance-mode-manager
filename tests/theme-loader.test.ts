@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 // User theme files: ~/.config/performance-mode-manager/themes/*.json
 //
 // These are files the app does not write, hand-edited by users, so the whole
@@ -30,7 +29,7 @@ const VALID = {
   text: '#e2e8f0', muted: '#94a3b8'
 };
 
-async function withThemeDir(files, fn) {
+async function withThemeDir(files: Record<string, unknown>, fn: (dir: string) => Promise<unknown>) {
   const root = mkdtempSync(path.join(tmpdir(), 'pmm-themes-'));
   const dir = path.join(root, 'themes');
   mkdirSync(dir);
@@ -44,7 +43,7 @@ async function withThemeDir(files, fn) {
   }
 }
 
-const load = (dir, warnings = []) =>
+const load = (dir: string, warnings: string[] = []) =>
   loadUserThemes({
     fsPromises, directory: dir, reservedKeys: BUILT_IN_KEYS, logWarn: (...a) => warnings.push(a.join(' '))
   });
@@ -71,6 +70,7 @@ test('parses a valid theme file', () => {
 
 test('falls back to the filename when name is absent', () => {
   const { theme } = parseUserTheme(JSON.stringify({ ...VALID, name: undefined }), 'my-theme');
+  assert.ok(theme);
   assert.equal(theme.palette.name, 'my-theme');
 });
 
@@ -132,13 +132,13 @@ test('rejects malformed JSON without throwing', () => {
 test('a prototype-pollution attempt neither pollutes nor loads', () => {
   const { theme } = parseUserTheme('{"__proto__":{"polluted":true},"constructor":{"x":1}}', 'x');
   assert.equal(theme, null);
-  assert.equal({}.polluted, undefined);
+  assert.equal(Object.hasOwn({}, 'polluted'), false);
 });
 
 test('a __proto__ key alongside a valid palette is still rejected', () => {
   const body = `{"__proto__":{"polluted":true},${JSON.stringify(VALID).slice(1)}`;
   const { theme } = parseUserTheme(body, 'x');
-  assert.equal({}.polluted, undefined);
+  assert.equal(Object.hasOwn({}, 'polluted'), false);
   // Either outcome is safe, but the palette must never carry the key through.
   if (theme) assert.equal(Object.hasOwn(theme.palette, 'polluted'), false);
 });
@@ -155,7 +155,7 @@ test('loads every valid theme in the directory, keyed by filename', async () => 
 
 test('a missing themes directory is not an error', async () => {
   // The overwhelmingly common case: the user has never made one.
-  const warnings = [];
+  const warnings: string[] = [];
   const themes = await loadUserThemes({
     fsPromises, directory: '/nonexistent/pmm/themes', logWarn: (...a) => warnings.push(a.join(' '))
   });
@@ -165,7 +165,7 @@ test('a missing themes directory is not an error', async () => {
 
 test('one bad theme warns and is skipped, and the good ones still load', async () => {
   await withThemeDir({ 'good.json': VALID, 'bad.json': '{ broken', 'alsogood.json': VALID }, async (dir) => {
-    const warnings = [];
+    const warnings: string[] = [];
     const themes = await load(dir, warnings);
     assert.deepEqual(Object.keys(themes).sort(), ['alsogood', 'good'], 'a broken file must not hide the others');
     assert.equal(warnings.length, 1);
@@ -175,17 +175,17 @@ test('one bad theme warns and is skipped, and the good ones still load', async (
 
 test('a file larger than the cap is skipped rather than read', async () => {
   await withThemeDir({ 'huge.json': JSON.stringify({ ...VALID, name: 'x'.repeat(200 * 1024) }) }, async (dir) => {
-    const warnings = [];
+    const warnings: string[] = [];
     assert.deepEqual(await load(dir, warnings), {});
     assert.match(warnings[0], /huge\.json/);
   });
 });
 
 test('no more than MAX_USER_THEMES are loaded', async () => {
-  const files = {};
+  const files: Record<string, unknown> = {};
   for (let i = 0; i < MAX_USER_THEMES + 10; i += 1) files[`theme${i}.json`] = VALID;
   await withThemeDir(files, async (dir) => {
-    const warnings = [];
+    const warnings: string[] = [];
     const themes = await load(dir, warnings);
     // A directory with hundreds of files is a mistake or an attack, not a
     // preference; load a sane prefix and say so.
@@ -196,7 +196,7 @@ test('no more than MAX_USER_THEMES are loaded', async () => {
 
 test('non-JSON files are ignored without a warning', async () => {
   await withThemeDir({ 'good.json': VALID, 'README.md': '# notes', 'theme.json.bak': VALID }, async (dir) => {
-    const warnings = [];
+    const warnings: string[] = [];
     const themes = await load(dir, warnings);
     assert.deepEqual(Object.keys(themes), ['good']);
     assert.deepEqual(warnings, [], 'a stray README is not a broken theme');
@@ -205,7 +205,7 @@ test('non-JSON files are ignored without a warning', async () => {
 
 test('a user theme cannot shadow a built-in theme key', async () => {
   await withThemeDir({ 'dark.json': { ...VALID, name: 'Impostor' } }, async (dir) => {
-    const warnings = [];
+    const warnings: string[] = [];
     const themes = await load(dir, warnings);
     // Letting a file redefine "dark" would make the built-in roster
     // unpredictable and is a confusing way to lose the default theme.

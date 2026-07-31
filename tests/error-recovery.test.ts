@@ -1,4 +1,3 @@
-// @ts-nocheck — partial TS migration: shared/gui remain JS; types tightened incrementally
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RecoveryError, RecoveryManager } from '../branches/shared/error-recovery.js';
@@ -9,9 +8,7 @@ test('RecoveryManager retries transient reads and returns the recovered value', 
   const value = await manager.run('read', async () => {
     attempts += 1;
     if (attempts < 3) {
-      const error = new Error('temporarily unavailable');
-      error.code = 'EAGAIN';
-      throw error;
+      throw Object.assign(new Error('temporarily unavailable'), { code: 'EAGAIN' });
     }
     return 42;
   });
@@ -36,7 +33,10 @@ test('RecoveryManager times out stalled operations', async () => {
   const manager = new RecoveryManager({ retries: 0, timeoutMs: 5 });
   await assert.rejects(
     manager.run('stalled', () => new Promise(() => {})),
-    error => error instanceof RecoveryError && error.cause?.code === 'ETIMEDOUT'
+    error => error instanceof RecoveryError
+      && typeof error.cause === 'object'
+      && error.cause !== null
+      && Reflect.get(error.cause, 'code') === 'ETIMEDOUT'
   );
 });
 
@@ -46,9 +46,7 @@ test('RecoveryManager bounds exponential backoff', async () => {
   const start = Date.now();
   await assert.rejects(
     manager.run('bounded', async () => {
-      const error = new Error('temporarily unavailable');
-      error.code = 'EAGAIN';
-      throw error;
+      throw Object.assign(new Error('temporarily unavailable'), { code: 'EAGAIN' });
     }, {
       onRetry: () => delays.push(Date.now())
     })
@@ -85,9 +83,7 @@ test('RecoveryManager does not retry permanent permission errors', async () => {
   await assert.rejects(
     manager.run('denied', async () => {
       attempts += 1;
-      const error = new Error('permission denied');
-      error.code = 'EACCES';
-      throw error;
+      throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
     }),
     error => error instanceof RecoveryError && error.attempts === 1
   );
